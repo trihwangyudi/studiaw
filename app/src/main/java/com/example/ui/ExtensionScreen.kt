@@ -185,7 +185,7 @@ fun ExtensionScreen(
       Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("Panduan Update di Kemudian Hari", style = MaterialTheme.typography.titleSmall)
         Text(
-          "1. Perubahan adegan, karakter, kamera, atau shader cukup lewat tab Kode Adegan atau Ekstensi (.js) tanpa perlu rebuild APK.\n" +
+          "1. Perubahan adegan, karakter, kamera, atau shader cukup lewat panel 'Kode Skrip Adegan' di tab Studio atau tab Ekstensi (.js) tanpa perlu rebuild APK.\n" +
             "2. Jika ingin mengubah UI aplikasi, kode native Android, atau versi Three.js/muxer yang dibundel, Anda bisa langsung mengubah proyek ini lagi di AI Studio atau mengekspor ZIP/GitHub dan membangun APK baru.",
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,

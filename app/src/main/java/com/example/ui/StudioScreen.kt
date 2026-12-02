@@ -23,11 +23,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AudioFile
@@ -42,12 +39,9 @@ import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Nightlight
-import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -55,7 +49,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -66,17 +59,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.render.FpsOption
 import com.example.render.RenderMode
 import com.example.render.RenderPhase
+import com.example.render.SavedScript
 import com.example.render.SsaaOption
 import com.example.render.VideoResolution
 import java.util.Locale
@@ -89,8 +79,15 @@ fun StudioScreen(
   sceneHasError: Boolean,
   renderPhase: RenderPhase,
   onAttachPreview: (FrameLayout, Context) -> Unit,
+  onCodeChange: (String) -> Unit,
   onRunScene: () -> Unit,
   onTogglePreview: () -> Unit,
+  onImportScript: () -> Unit,
+  onExportScript: () -> Unit,
+  onResetDefault: () -> Unit,
+  onSaveToLibrary: (String) -> Unit,
+  onLoadFromLibrary: (SavedScript) -> Unit,
+  onDeleteFromLibrary: (String) -> Unit,
   onSelectResolution: (VideoResolution) -> Unit,
   onSelectFps: (FpsOption) -> Unit,
   onSelectSsaa: (SsaaOption) -> Unit,
@@ -127,7 +124,7 @@ fun StudioScreen(
       ) {
         Column(
           modifier = Modifier
-            .weight(1.1f)
+            .weight(1.05f)
             .verticalScroll(rememberScrollState()),
           verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -141,10 +138,10 @@ fun StudioScreen(
             onRunScene = onRunScene,
             onTogglePreview = onTogglePreview,
           )
-          RenderStatusSection(
+          UnifiedRenderSection(
+            uiState = uiState,
             renderPhase = renderPhase,
             isRendering = isRendering,
-            hasAudio = uiState.audioConfig.uri != null,
             onStartRender = onStartRender,
             onCancelRender = onCancelRender,
             onDismissResult = onDismissResult,
@@ -155,10 +152,28 @@ fun StudioScreen(
         }
         Column(
           modifier = Modifier
-            .weight(0.9f)
+            .weight(0.95f)
             .verticalScroll(rememberScrollState()),
           verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+          AnimationSectionCard(
+            uiState = uiState,
+            isRendering = isRendering,
+            onCodeChange = onCodeChange,
+            onRunScene = onRunScene,
+            onImportScript = onImportScript,
+            onExportScript = onExportScript,
+            onResetDefault = onResetDefault,
+            onSaveToLibrary = onSaveToLibrary,
+            onLoadFromLibrary = onLoadFromLibrary,
+            onDeleteFromLibrary = onDeleteFromLibrary,
+            onSelectResolution = onSelectResolution,
+            onSelectFps = onSelectFps,
+            onSelectSsaa = onSelectSsaa,
+            onDurationChanged = onDurationChanged,
+            onDurationCommit = onDurationCommit,
+            onSelectMode = onSelectMode,
+          )
           AudioBundleCard(
             uiState = uiState,
             isRendering = isRendering,
@@ -169,19 +184,10 @@ fun StudioScreen(
             onFadeChanged = onAudioFadeChanged,
             onSyncPreviewChanged = onSyncPreviewAudioChanged,
           )
-          RenderSettingsCard(
-            uiState = uiState,
-            isRendering = isRendering,
-            onSelectResolution = onSelectResolution,
-            onSelectFps = onSelectFps,
-            onSelectSsaa = onSelectSsaa,
-            onDurationChanged = onDurationChanged,
-            onDurationCommit = onDurationCommit,
-            onSelectMode = onSelectMode,
-          )
         }
       }
     } else {
+      // Mobile flow: Viewport -> Bagian Animasi -> Bagian Import Audio -> Tombol Render Gabungan di bawah
       Column(
         modifier = Modifier
           .fillMaxSize()
@@ -199,16 +205,23 @@ fun StudioScreen(
           onRunScene = onRunScene,
           onTogglePreview = onTogglePreview,
         )
-        RenderStatusSection(
-          renderPhase = renderPhase,
+        AnimationSectionCard(
+          uiState = uiState,
           isRendering = isRendering,
-          hasAudio = uiState.audioConfig.uri != null,
-          onStartRender = onStartRender,
-          onCancelRender = onCancelRender,
-          onDismissResult = onDismissResult,
-          onPlayVideo = onPlayVideo,
-          onShareVideo = onShareVideo,
-          onSaveVideoAs = onSaveVideoAs,
+          onCodeChange = onCodeChange,
+          onRunScene = onRunScene,
+          onImportScript = onImportScript,
+          onExportScript = onExportScript,
+          onResetDefault = onResetDefault,
+          onSaveToLibrary = onSaveToLibrary,
+          onLoadFromLibrary = onLoadFromLibrary,
+          onDeleteFromLibrary = onDeleteFromLibrary,
+          onSelectResolution = onSelectResolution,
+          onSelectFps = onSelectFps,
+          onSelectSsaa = onSelectSsaa,
+          onDurationChanged = onDurationChanged,
+          onDurationCommit = onDurationCommit,
+          onSelectMode = onSelectMode,
         )
         AudioBundleCard(
           uiState = uiState,
@@ -220,15 +233,16 @@ fun StudioScreen(
           onFadeChanged = onAudioFadeChanged,
           onSyncPreviewChanged = onSyncPreviewAudioChanged,
         )
-        RenderSettingsCard(
+        UnifiedRenderSection(
           uiState = uiState,
+          renderPhase = renderPhase,
           isRendering = isRendering,
-          onSelectResolution = onSelectResolution,
-          onSelectFps = onSelectFps,
-          onSelectSsaa = onSelectSsaa,
-          onDurationChanged = onDurationChanged,
-          onDurationCommit = onDurationCommit,
-          onSelectMode = onSelectMode,
+          onStartRender = onStartRender,
+          onCancelRender = onCancelRender,
+          onDismissResult = onDismissResult,
+          onPlayVideo = onPlayVideo,
+          onShareVideo = onShareVideo,
+          onSaveVideoAs = onSaveVideoAs,
         )
         Spacer(Modifier.height(12.dp))
       }
@@ -259,10 +273,7 @@ private fun ViewportCard(
         horizontalArrangement = Arrangement.SpaceBetween,
       ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          Surface(
-            color = MaterialTheme.colorScheme.primaryContainer,
-            shape = RoundedCornerShape(8.dp),
-          ) {
+          Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(8.dp)) {
             Text(
               text = "${uiState.resolution.shortLabel} • ${uiState.fpsOption.fps} FPS",
               style = MaterialTheme.typography.labelSmall,
@@ -271,10 +282,7 @@ private fun ViewportCard(
             )
           }
           if (uiState.audioConfig.uri != null) {
-            Surface(
-              color = MaterialTheme.colorScheme.secondaryContainer,
-              shape = RoundedCornerShape(8.dp),
-            ) {
+            Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(8.dp)) {
               Row(
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -313,45 +321,32 @@ private fun ViewportCard(
       ) {
         AndroidView(
           factory = { ctx ->
-            FrameLayout(ctx).also { frame ->
-              onAttachPreview(frame, ctx)
-            }
+            FrameLayout(ctx).also { frame -> onAttachPreview(frame, ctx) }
           },
-          modifier = Modifier
-            .then(
-              if (uiState.resolution.isLandscape) {
-                Modifier.fillMaxWidth().aspectRatio(aspect)
-              } else {
-                Modifier.height(310.dp).aspectRatio(aspect)
-              }
-            ),
+          modifier = Modifier.then(
+            if (uiState.resolution.isLandscape) {
+              Modifier.fillMaxWidth().aspectRatio(aspect)
+            } else {
+              Modifier.height(310.dp).aspectRatio(aspect)
+            }
+          ),
         )
       }
 
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
+      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         FilledTonalButton(
           onClick = onRunScene,
           enabled = engineReady && !isRendering,
-          modifier = Modifier
-            .weight(1f)
-            .heightIn(min = 48.dp)
-            .testTag("run_scene_button"),
+          modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("run_scene_button"),
         ) {
           Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
           Spacer(Modifier.width(6.dp))
           Text("Jalankan")
         }
-
         FilledTonalButton(
           onClick = onTogglePreview,
           enabled = engineReady && !isRendering && !sceneHasError,
-          modifier = Modifier
-            .weight(1f)
-            .heightIn(min = 48.dp)
-            .testTag("toggle_preview_button"),
+          modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("toggle_preview_button"),
         ) {
           Icon(
             imageVector = if (uiState.isPreviewPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
@@ -363,10 +358,7 @@ private fun ViewportCard(
         }
       }
 
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-      ) {
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Icon(
           imageVector = if (sceneHasError) Icons.Outlined.ErrorOutline else Icons.Default.CheckCircle,
           contentDescription = null,
@@ -386,10 +378,123 @@ private fun ViewportCard(
 }
 
 @Composable
-private fun RenderStatusSection(
+private fun AudioBundleCard(
+  uiState: StudioUiState,
+  isRendering: Boolean,
+  onPickAudio: () -> Unit,
+  onClearAudio: () -> Unit,
+  onMatchDuration: () -> Unit,
+  onLoopChanged: (Boolean) -> Unit,
+  onFadeChanged: (Boolean) -> Unit,
+  onSyncPreviewChanged: (Boolean) -> Unit,
+) {
+  val audio = uiState.audioConfig
+  val durationFormatted = remember(audio.durationMs) {
+    if (audio.durationMs <= 0L) "Durasi tidak diketahui"
+    else {
+      val totalSec = audio.durationMs / 1000
+      String.format(Locale.US, "%02d:%02d (%d dtk)", totalSec / 60, totalSec % 60, totalSec)
+    }
+  }
+
+  Card(
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+    shape = MaterialTheme.shapes.large,
+  ) {
+    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Icon(Icons.Default.AudioFile, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+        Column {
+          Text("Bagian Audio (Opsional)", style = MaterialTheme.typography.titleMedium)
+          Text(
+            "Impor MP3, M4A, WAV, atau OGG untuk digabung saat render",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+      }
+
+      if (audio.uri == null) {
+        OutlinedButton(
+          onClick = onPickAudio,
+          enabled = !isRendering,
+          modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("pick_audio_button"),
+        ) {
+          Icon(Icons.Outlined.GraphicEq, contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(Modifier.width(8.dp))
+          Text("Impor File Audio")
+        }
+      } else {
+        Surface(
+          color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+          shape = MaterialTheme.shapes.medium,
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Column(modifier = Modifier.weight(1f)) {
+              Text(audio.displayName, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+              Text(durationFormatted, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            IconButton(onClick = onClearAudio, enabled = !isRendering) {
+              Icon(Icons.Default.Close, contentDescription = "Hapus audio")
+            }
+          }
+        }
+
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          OutlinedButton(
+            onClick = onPickAudio,
+            enabled = !isRendering,
+            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+          ) { Text("Ganti Audio") }
+          if (audio.durationMs > 0L) {
+            FilledTonalButton(
+              onClick = onMatchDuration,
+              enabled = !isRendering,
+              modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("match_audio_duration_button"),
+            ) { Text("Samakan Durasi") }
+          }
+        }
+
+        AnimatedVisibility(visible = true) {
+          Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            ToggleRow("Ulangi audio jika lebih pendek", audio.loopIfShorter, !isRendering, onLoopChanged)
+            ToggleRow("Fade-out lembut di akhir (1.5 dtk)", audio.fadeOutEnd, !isRendering, onFadeChanged)
+            ToggleRow("Putar audio saat Pratinjau", audio.syncPreviewAudio, !isRendering, onSyncPreviewChanged)
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun ToggleRow(
+  label: String,
+  checked: Boolean,
+  enabled: Boolean,
+  onCheckedChange: (Boolean) -> Unit,
+) {
+  Row(
+    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.SpaceBetween,
+  ) {
+    Text(label, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f).padding(end = 8.dp))
+    Switch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
+  }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun UnifiedRenderSection(
+  uiState: StudioUiState,
   renderPhase: RenderPhase,
   isRendering: Boolean,
-  hasAudio: Boolean,
   onStartRender: () -> Unit,
   onCancelRender: () -> Unit,
   onDismissResult: () -> Unit,
@@ -397,6 +502,8 @@ private fun RenderStatusSection(
   onShareVideo: (Uri, String) -> Unit,
   onSaveVideoAs: (Uri, String) -> Unit,
 ) {
+  val hasAudio = uiState.audioConfig.uri != null
+
   Card(
     colors = CardDefaults.cardColors(
       containerColor = if (isRendering) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
@@ -406,26 +513,44 @@ private fun RenderStatusSection(
     shape = MaterialTheme.shapes.large,
   ) {
     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+      Text("Render Hasil Akhir", style = MaterialTheme.typography.titleMedium)
+
+      FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(8.dp)) {
+          Text(
+            text = "Animasi: ${uiState.resolution.shortLabel} • ${uiState.fpsOption.fps} FPS • ${uiState.durationSec} dtk",
+            style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+          )
+        }
+        Surface(
+          color = if (hasAudio) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+          shape = RoundedCornerShape(8.dp),
+        ) {
+          Text(
+            text = if (hasAudio) "Audio: ${uiState.audioConfig.displayName}" else "Audio: Tidak ada (Video saja)",
+            style = MaterialTheme.typography.labelSmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+          )
+        }
+      }
+
       if (!isRendering) {
         Button(
           onClick = onStartRender,
-          modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 52.dp)
-            .testTag("start_render_button"),
+          modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp).testTag("start_render_button"),
           shape = MaterialTheme.shapes.medium,
         ) {
           Icon(Icons.Default.Movie, contentDescription = null)
           Spacer(Modifier.width(8.dp))
           Text(
-            text = if (hasAudio) "Render & Gabungkan Audio (MP4)" else "Render Video MP4",
+            text = if (hasAudio) "Render Video (Animasi + Audio MP4)" else "Render Video (Animasi MP4)",
             style = MaterialTheme.typography.labelLarge,
           )
         }
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
           Icon(
             imageVector = Icons.Outlined.Nightlight,
             contentDescription = null,
@@ -433,7 +558,7 @@ private fun RenderStatusSection(
             tint = MaterialTheme.colorScheme.tertiary,
           )
           Text(
-            text = "Didukung Foreground Service & Virtual Display: render tetap berjalan meski layar padam.",
+            text = "Render otomatis menggabungkan animasi & suara (jika ada) dan tetap berjalan saat layar padam.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
@@ -447,19 +572,14 @@ private fun RenderStatusSection(
           OutlinedButton(
             onClick = onCancelRender,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("cancel_render_button"),
-          ) {
-            Text("Batalkan Render")
-          }
+          ) { Text("Batalkan Render") }
         }
         is RenderPhase.RenderingFrames -> {
           val pct = (renderPhase.progress * 100).toInt()
           val etaText = if (renderPhase.etaSeconds >= 0) "Sisa ~${renderPhase.etaSeconds} dtk" else "Menghitung ETA…"
           Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("Merender Frame ($pct%)", style = MaterialTheme.typography.titleSmall)
-            Text(
-              "${renderPhase.currentFrame}/${renderPhase.totalFrames}",
-              style = MaterialTheme.typography.labelSmall,
-            )
+            Text("${renderPhase.currentFrame}/${renderPhase.totalFrames}", style = MaterialTheme.typography.labelSmall)
           }
           LinearProgressIndicator(
             progress = { renderPhase.progress },
@@ -473,9 +593,7 @@ private fun RenderStatusSection(
           OutlinedButton(
             onClick = onCancelRender,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("cancel_render_button"),
-          ) {
-            Text("Batalkan Render")
-          }
+          ) { Text("Batalkan Render") }
         }
         is RenderPhase.MuxingAudio -> {
           Text(renderPhase.message, style = MaterialTheme.typography.titleSmall)
@@ -541,10 +659,7 @@ private fun RenderStatusSection(
           }
         }
         is RenderPhase.Error -> {
-          Surface(
-            color = MaterialTheme.colorScheme.errorContainer,
-            shape = MaterialTheme.shapes.medium,
-          ) {
+          Surface(color = MaterialTheme.colorScheme.errorContainer, shape = MaterialTheme.shapes.medium) {
             Row(
               modifier = Modifier.fillMaxWidth().padding(12.dp),
               verticalAlignment = Alignment.CenterVertically,
@@ -556,9 +671,7 @@ private fun RenderStatusSection(
                 color = MaterialTheme.colorScheme.onErrorContainer,
                 modifier = Modifier.weight(1f),
               )
-              TextButton(onClick = onDismissResult) {
-                Text("Tutup")
-              }
+              TextButton(onClick = onDismissResult) { Text("Tutup") }
             }
           }
         }
@@ -568,257 +681,11 @@ private fun RenderStatusSection(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
           ) {
-            Text(
-              "Render dibatalkan.",
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Text("Render dibatalkan.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             TextButton(onClick = onDismissResult) { Text("OK") }
           }
         }
         RenderPhase.Idle -> Unit
-      }
-    }
-  }
-}
-
-@Composable
-private fun AudioBundleCard(
-  uiState: StudioUiState,
-  isRendering: Boolean,
-  onPickAudio: () -> Unit,
-  onClearAudio: () -> Unit,
-  onMatchDuration: () -> Unit,
-  onLoopChanged: (Boolean) -> Unit,
-  onFadeChanged: (Boolean) -> Unit,
-  onSyncPreviewChanged: (Boolean) -> Unit,
-) {
-  val audio = uiState.audioConfig
-  val durationFormatted = remember(audio.durationMs) {
-    if (audio.durationMs <= 0L) "Durasi tidak diketahui"
-    else {
-      val totalSec = audio.durationMs / 1000
-      val m = totalSec / 60
-      val s = totalSec % 60
-      String.format(Locale.US, "%02d:%02d (%d dtk)", m, s, totalSec)
-    }
-  }
-
-  Card(
-    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
-    shape = MaterialTheme.shapes.large,
-  ) {
-    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-      ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          Icon(Icons.Default.AudioFile, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
-          Column {
-            Text("Audio Bundling (1x Render)", style = MaterialTheme.typography.titleMedium)
-            Text(
-              "Gabungkan MP3, M4A, WAV, OGG langsung ke MP4",
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          }
-        }
-      }
-
-      if (audio.uri == null) {
-        OutlinedButton(
-          onClick = onPickAudio,
-          enabled = !isRendering,
-          modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("pick_audio_button"),
-        ) {
-          Icon(Icons.Outlined.GraphicEq, contentDescription = null, modifier = Modifier.size(18.dp))
-          Spacer(Modifier.width(8.dp))
-          Text("Impor File Audio")
-        }
-      } else {
-        Surface(
-          color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
-          shape = MaterialTheme.shapes.medium,
-        ) {
-          Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-          ) {
-            Column(modifier = Modifier.weight(1f)) {
-              Text(
-                text = audio.displayName,
-                style = MaterialTheme.typography.titleSmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-              Text(
-                text = durationFormatted,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
-            IconButton(onClick = onClearAudio, enabled = !isRendering) {
-              Icon(Icons.Default.Close, contentDescription = "Hapus audio")
-            }
-          }
-        }
-
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          OutlinedButton(
-            onClick = onPickAudio,
-            enabled = !isRendering,
-            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-          ) {
-            Text("Ganti Audio")
-          }
-          if (audio.durationMs > 0L) {
-            FilledTonalButton(
-              onClick = onMatchDuration,
-              enabled = !isRendering,
-              modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("match_audio_duration_button"),
-            ) {
-              Text("Samakan Durasi")
-            }
-          }
-        }
-
-        AnimatedVisibility(visible = true) {
-          Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            ToggleRow("Ulangi audio jika lebih pendek dari video", audio.loopIfShorter, !isRendering, onLoopChanged)
-            ToggleRow("Fade-out lembut di akhir video (1.5 dtk)", audio.fadeOutEnd, !isRendering, onFadeChanged)
-            ToggleRow("Putar audio saat Pratinjau adegan", audio.syncPreviewAudio, !isRendering, onSyncPreviewChanged)
-          }
-        }
-      }
-    }
-  }
-}
-
-@Composable
-private fun ToggleRow(
-  label: String,
-  checked: Boolean,
-  enabled: Boolean,
-  onCheckedChange: (Boolean) -> Unit,
-) {
-  Row(
-    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.SpaceBetween,
-  ) {
-    Text(
-      text = label,
-      style = MaterialTheme.typography.bodySmall,
-      modifier = Modifier.weight(1f).padding(end = 8.dp),
-    )
-    Switch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
-  }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun RenderSettingsCard(
-  uiState: StudioUiState,
-  isRendering: Boolean,
-  onSelectResolution: (VideoResolution) -> Unit,
-  onSelectFps: (FpsOption) -> Unit,
-  onSelectSsaa: (SsaaOption) -> Unit,
-  onDurationChanged: (String) -> Unit,
-  onDurationCommit: () -> Unit,
-  onSelectMode: (RenderMode) -> Unit,
-) {
-  val focusManager = LocalFocusManager.current
-  Card(
-    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
-    shape = MaterialTheme.shapes.large,
-  ) {
-    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Icon(Icons.Outlined.Tune, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-        Text("Pengaturan Render", style = MaterialTheme.typography.titleMedium)
-      }
-
-      Text("Resolusi", style = MaterialTheme.typography.labelMedium)
-      FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        VideoResolution.entries.forEach { res ->
-          FilterChip(
-            selected = uiState.resolution == res,
-            onClick = { onSelectResolution(res) },
-            enabled = !isRendering,
-            label = { Text(res.shortLabel) },
-          )
-        }
-      }
-
-      Text("Frame Rate", style = MaterialTheme.typography.labelMedium)
-      FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        FpsOption.entries.forEach { opt ->
-          FilterChip(
-            selected = uiState.fpsOption == opt,
-            onClick = { onSelectFps(opt) },
-            enabled = !isRendering,
-            label = { Text("${opt.fps} FPS") },
-          )
-        }
-      }
-
-      Text("Detail & Anti-Aliasing (SSAA)", style = MaterialTheme.typography.labelMedium)
-      FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        SsaaOption.entries.forEach { opt ->
-          FilterChip(
-            selected = uiState.ssaaOption == opt,
-            onClick = { onSelectSsaa(opt) },
-            enabled = !isRendering,
-            label = { Text(opt.label) },
-          )
-        }
-      }
-
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        OutlinedTextField(
-          value = uiState.durationSecText,
-          onValueChange = onDurationChanged,
-          enabled = !isRendering,
-          label = { Text("Durasi (detik)") },
-          singleLine = true,
-          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
-          keyboardActions = KeyboardActions(onDone = {
-            focusManager.clearFocus()
-            onDurationCommit()
-          }),
-          modifier = Modifier.weight(1f).testTag("duration_input"),
-        )
-        FilledTonalButton(
-          onClick = {
-            focusManager.clearFocus()
-            onDurationCommit()
-          },
-          enabled = !isRendering,
-          modifier = Modifier.heightIn(min = 48.dp),
-        ) {
-          Text("Terapkan")
-        }
-      }
-
-      Text("Mode Encode", style = MaterialTheme.typography.labelMedium)
-      FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        RenderMode.entries.forEach { mode ->
-          FilterChip(
-            selected = uiState.renderMode == mode,
-            onClick = { onSelectMode(mode) },
-            enabled = !isRendering,
-            label = { Text(mode.label) },
-          )
-        }
       }
     }
   }

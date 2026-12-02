@@ -23,6 +23,18 @@ import org.json.JSONObject
 import java.io.File
 import java.io.RandomAccessFile
 
+data class PendingRenderJob(
+  val code: String,
+  val extCode: String,
+  val width: Int,
+  val height: Int,
+  val ssaa: Float,
+  val durationSec: Int,
+  val fps: Int,
+  val modeCode: String,
+  val audioConfig: AudioBundleConfig?,
+)
+
 class EngineHost private constructor(private val appContext: Context) {
 
   private val mainHandler = Handler(Looper.getMainLooper())
@@ -46,6 +58,9 @@ class EngineHost private constructor(private val appContext: Context) {
   val renderPhase: StateFlow<RenderPhase> = _renderPhase.asStateFlow()
 
   private var pendingRunPayload: RunPayload? = null
+
+  @Volatile
+  var pendingRenderJob: PendingRenderJob? = null
 
   private var streamFile: File? = null
   private var streamRaf: RandomAccessFile? = null
@@ -213,24 +228,20 @@ class EngineHost private constructor(private val appContext: Context) {
     }
   }
 
-  fun startRenderInWebView(
-    code: String,
-    extCode: String,
-    width: Int,
-    height: Int,
-    ssaa: Float,
-    durationSec: Int,
-    fps: Int,
-    modeCode: String,
-  ) {
+  fun startRenderInWebView(job: PendingRenderJob) {
     mainHandler.post {
-      val wv = ensureWebView()
-      wv.onResume()
-      wv.resumeTimers()
-      val js = "window.AndroidStudio && window.AndroidStudio.startRender(" +
-        "${JSONObject.quote(code)}, ${JSONObject.quote(extCode)}, " +
-        "$width, $height, $ssaa, $durationSec, $fps, ${JSONObject.quote(modeCode)});"
-      wv.evaluateJavascript(js, null)
+      try {
+        val wv = ensureWebView()
+        wv.onResume()
+        wv.resumeTimers()
+        val js = "window.AndroidStudio && window.AndroidStudio.startRender(" +
+          "${JSONObject.quote(job.code)}, ${JSONObject.quote(job.extCode)}, " +
+          "${job.width}, ${job.height}, ${job.ssaa}, ${job.durationSec}, ${job.fps}, ${JSONObject.quote(job.modeCode)});"
+        wv.evaluateJavascript(js, null)
+      } catch (t: Throwable) {
+        _renderPhase.value = RenderPhase.Error("Gagal memulai render WebView: ${t.message}")
+        renderCallbacks?.onError("Gagal memulai render WebView: ${t.message}")
+      }
     }
   }
 

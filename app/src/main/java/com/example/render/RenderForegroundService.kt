@@ -8,17 +8,18 @@ import android.app.Presentation
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.os.PowerManager
 import android.widget.FrameLayout
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
@@ -54,119 +55,122 @@ class RenderForegroundService : Service() {
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    // Always satisfy startForeground contract immediately to prevent ForegroundServiceDidNotStartInTimeException
+    val initialNotif = buildProgressNotification(
+      title = "Menyiapkan Render Three.js…",
+      detail = "Layar boleh dimatikan, proses berjalan di latar belakang",
+      progress = 0,
+      indeterminate = true,
+    )
+    try {
+      val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+      } else {
+        0
+      }
+      ServiceCompat.startForeground(this, NOTIF_ID_PROGRESS, initialNotif, fgsType)
+    } catch (t: Throwable) {
+      engineHost.updateRenderPhase(RenderPhase.Error("Gagal memulai layanan latar belakang: ${t.message}"))
+      stopSelf()
+      return START_NOT_STICKY
+    }
+
     if (intent?.action == ACTION_CANCEL) {
       engineHost.cancelRenderInWebView()
       cleanupAndStop(RenderPhase.Cancelled)
       return START_NOT_STICKY
     }
 
-    val code = intent?.getStringExtra(EXTRA_CODE) ?: return START_NOT_STICKY
-    val extCode = intent.getStringExtra(EXTRA_EXT_CODE) ?: ""
-    activeWidth = intent.getIntExtra(EXTRA_WIDTH, 1920)
-    activeHeight = intent.getIntExtra(EXTRA_HEIGHT, 1080)
-    val ssaa = intent.getFloatExtra(EXTRA_SSAA, 1.35f)
-    activeDuration = intent.getIntExtra(EXTRA_DURATION, 24)
-    activeFps = intent.getIntExtra(EXTRA_FPS, 24)
-    val modeCode = intent.getStringExtra(EXTRA_MODE) ?: "off"
+    val job = engineHost.pendingRenderJob
+    if (job == null) {
+      cleanupAndStop(RenderPhase.Error("Data adegan render tidak tersedia. Silakan coba jalankan ulang."))
+      return START_NOT_STICKY
+    }
+    engineHost.pendingRenderJob = null
 
-    val audioUriStr = intent.getStringExtra(EXTRA_AUDIO_URI)
-    activeAudioConfig = if (!audioUriStr.isNullOrBlank()) {
-      AudioBundleConfig(
-        uri = Uri.parse(audioUriStr),
-        displayName = intent.getStringExtra(EXTRA_AUDIO_NAME) ?: "Audio",
-        loopIfShorter = intent.getBooleanExtra(EXTRA_AUDIO_LOOP, true),
-        fadeOutEnd = intent.getBooleanExtra(EXTRA_AUDIO_FADE, true),
-      )
-    } else null
+    activeWidth = job.width
+    activeHeight = job.height
+    activeDuration = job.durationSec
+    activeFps = job.fps
+    activeAudioConfig = job.audioConfig
 
-    startForeground(
-      NOTIF_ID_PROGRESS,
-      buildProgressNotification(
-        title = "Menyiapkan Render Three.js…",
-        detail = "Layar boleh dimatikan, proses berjalan di latar belakang",
-        progress = 0,
-        indeterminate = true,
-      ),
-    )
+    try {
+      acquireWakeLock()
+      setupVirtualDisplayHost()
 
-    acquireWakeLock()
-    setupVirtualDisplayHost()
-
-    engineHost.updateRenderPhase(RenderPhase.Preparing("Menyiapkan kanvas & encoder latar belakang…"))
-    engineHost.renderCallbacks = object : EngineHost.RenderCallbacks {
-      override fun onProgress(progress: Float, frame: Int, total: Int, etaSec: Int) {
-        val pct = (progress * 100).toInt().coerceIn(0, 100)
-        val etaTxt = if (etaSec >= 0) " • Sisa ~${etaSec} dtk" else ""
-        notificationManager.notify(
-          NOTIF_ID_PROGRESS,
-          buildProgressNotification(
-            title = "Merender Animasi ($pct%)",
-            detail = "Frame $frame/$total$etaTxt (Layar padam aman)",
-            progress = pct,
-            indeterminate = false,
-          ),
-        )
-      }
-
-      override fun onVideoReady(rawFile: File, ext: String) {
-        serviceScope.launch {
-          try {
-            val result = VideoAudioMuxer.finalizeAndExport(
-              context = applicationContext,
-              rawVideoFile = rawFile,
-              rawExt = ext,
-              audioConfig = activeAudioConfig,
-              targetDurationSec = activeDuration,
-              width = activeWidth,
-              height = activeHeight,
-              fps = activeFps,
-            ) { pct, msg ->
-              engineHost.updateRenderPhase(RenderPhase.MuxingAudio(pct, msg))
-              notificationManager.notify(
-                NOTIF_ID_PROGRESS,
-                buildProgressNotification(
-                  title = "Menggabungkan & Menyimpan MP4",
-                  detail = msg,
-                  progress = (pct * 100).toInt(),
-                  indeterminate = false,
-                ),
-              )
-            }
-            rawFile.delete()
-            val completed = RenderPhase.Completed(
-              outputUri = result.uri,
-              fileName = result.fileName,
-              fileSizeBytes = result.sizeBytes,
-              hasAudio = result.hasAudio,
-              locationLabel = result.locationLabel,
+      engineHost.updateRenderPhase(RenderPhase.Preparing("Menyiapkan kanvas & encoder latar belakang…"))
+      engineHost.renderCallbacks = object : EngineHost.RenderCallbacks {
+        override fun onProgress(progress: Float, frame: Int, total: Int, etaSec: Int) {
+          val pct = (progress * 100).toInt().coerceIn(0, 100)
+          val etaTxt = if (etaSec >= 0) " • Sisa ~${etaSec} dtk" else ""
+          runCatching {
+            notificationManager.notify(
+              NOTIF_ID_PROGRESS,
+              buildProgressNotification(
+                title = "Merender Animasi ($pct%)",
+                detail = "Frame $frame/$total$etaTxt (Layar padam aman)",
+                progress = pct,
+                indeterminate = false,
+              ),
             )
-            postCompletionNotification(result.fileName, result.hasAudio)
-            cleanupAndStop(completed)
-          } catch (e: Exception) {
-            cleanupAndStop(RenderPhase.Error("Gagal menggabungkan MP4/Audio: ${e.message}"))
           }
+        }
+
+        override fun onVideoReady(rawFile: File, ext: String) {
+          serviceScope.launch {
+            try {
+              val result = VideoAudioMuxer.finalizeAndExport(
+                context = applicationContext,
+                rawVideoFile = rawFile,
+                rawExt = ext,
+                audioConfig = activeAudioConfig,
+                targetDurationSec = activeDuration,
+                width = activeWidth,
+                height = activeHeight,
+                fps = activeFps,
+              ) { pct, msg ->
+                engineHost.updateRenderPhase(RenderPhase.MuxingAudio(pct, msg))
+                runCatching {
+                  notificationManager.notify(
+                    NOTIF_ID_PROGRESS,
+                    buildProgressNotification(
+                      title = "Menggabungkan & Menyimpan MP4",
+                      detail = msg,
+                      progress = (pct * 100).toInt(),
+                      indeterminate = false,
+                    ),
+                  )
+                }
+              }
+              rawFile.delete()
+              val completed = RenderPhase.Completed(
+                outputUri = result.uri,
+                fileName = result.fileName,
+                fileSizeBytes = result.sizeBytes,
+                hasAudio = result.hasAudio,
+                locationLabel = result.locationLabel,
+              )
+              postCompletionNotification(result.fileName, result.hasAudio)
+              cleanupAndStop(completed)
+            } catch (t: Throwable) {
+              cleanupAndStop(RenderPhase.Error("Gagal menggabungkan MP4/Audio: ${t.message}"))
+            }
+          }
+        }
+
+        override fun onError(message: String) {
+          cleanupAndStop(RenderPhase.Error(message))
+        }
+
+        override fun onCancelled() {
+          cleanupAndStop(RenderPhase.Cancelled)
         }
       }
 
-      override fun onError(message: String) {
-        cleanupAndStop(RenderPhase.Error(message))
-      }
-
-      override fun onCancelled() {
-        cleanupAndStop(RenderPhase.Cancelled)
-      }
+      engineHost.startRenderInWebView(job)
+    } catch (t: Throwable) {
+      cleanupAndStop(RenderPhase.Error("Gagal memulai proses render: ${t.message}"))
     }
-
-    engineHost.startRenderInWebView(
-      code = code,
-      extCode = extCode,
-      width = activeWidth,
-      height = activeHeight,
-      ssaa = ssaa,
-      durationSec = activeDuration,
-      fps = activeFps,
-      modeCode = modeCode,
-    )
 
     return START_NOT_STICKY
   }
@@ -176,7 +180,7 @@ class RenderForegroundService : Service() {
     val pm = getSystemService(PowerManager::class.java)
     wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "GhibliStudio:RenderWakeLock").apply {
       setReferenceCounted(false)
-      acquire(60 * 60 * 1000L) // max 60 min safety timeout
+      acquire(60 * 60 * 1000L)
     }
   }
 
@@ -197,22 +201,24 @@ class RenderForegroundService : Service() {
         0,
       )
       virtualDisplay = vd
-      val pres = OffscreenPresentation(this, vd.display)
+      val displayContext = createDisplayContext(vd.display)
+      val pres = OffscreenPresentation(displayContext, vd.display)
       pres.show()
       presentation = pres
       engineHost.attachOffscreenContainer(pres.container)
-    } catch (_: Exception) {
+    } catch (_: Throwable) {
       // Fallback safely: PARTIAL_WAKE_LOCK + ForegroundService still keep CPU alive
+      teardownVirtualDisplayHost()
     }
   }
 
   private fun teardownVirtualDisplayHost() {
     engineHost.attachOffscreenContainer(null)
-    try { presentation?.dismiss() } catch (_: Exception) {}
+    runCatching { presentation?.dismiss() }
     presentation = null
-    try { virtualDisplay?.release() } catch (_: Exception) {}
+    runCatching { virtualDisplay?.release() }
     virtualDisplay = null
-    try { imageReader?.close() } catch (_: Exception) {}
+    runCatching { imageReader?.close() }
     imageReader = null
   }
 
@@ -220,19 +226,21 @@ class RenderForegroundService : Service() {
     engineHost.renderCallbacks = null
     engineHost.updateRenderPhase(finalPhase)
     teardownVirtualDisplayHost()
-    try {
+    runCatching {
       if (wakeLock?.isHeld == true) wakeLock?.release()
-    } catch (_: Exception) {}
+    }
     wakeLock = null
-    stopForeground(STOP_FOREGROUND_REMOVE)
+    runCatching {
+      ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+    }
     stopSelf()
   }
 
   override fun onDestroy() {
     teardownVirtualDisplayHost()
-    try {
+    runCatching {
       if (wakeLock?.isHeld == true) wakeLock?.release()
-    } catch (_: Exception) {}
+    }
     serviceScope.cancel()
     super.onDestroy()
   }
@@ -309,7 +317,7 @@ class RenderForegroundService : Service() {
       .setContentIntent(openIntent)
       .setAutoCancel(true)
       .build()
-    notificationManager.notify(NOTIF_ID_DONE, notif)
+    runCatching { notificationManager.notify(NOTIF_ID_DONE, notif) }
   }
 
   private class OffscreenPresentation(
@@ -332,19 +340,6 @@ class RenderForegroundService : Service() {
     const val ACTION_START = "com.example.render.START"
     const val ACTION_CANCEL = "com.example.render.CANCEL"
 
-    const val EXTRA_CODE = "code"
-    const val EXTRA_EXT_CODE = "ext_code"
-    const val EXTRA_WIDTH = "width"
-    const val EXTRA_HEIGHT = "height"
-    const val EXTRA_SSAA = "ssaa"
-    const val EXTRA_DURATION = "duration"
-    const val EXTRA_FPS = "fps"
-    const val EXTRA_MODE = "mode"
-    const val EXTRA_AUDIO_URI = "audio_uri"
-    const val EXTRA_AUDIO_NAME = "audio_name"
-    const val EXTRA_AUDIO_LOOP = "audio_loop"
-    const val EXTRA_AUDIO_FADE = "audio_fade"
-
     fun startRender(
       context: Context,
       code: String,
@@ -357,22 +352,20 @@ class RenderForegroundService : Service() {
       modeCode: String,
       audioConfig: AudioBundleConfig?,
     ) {
+      val host = EngineHost.get(context)
+      host.pendingRenderJob = PendingRenderJob(
+        code = code,
+        extCode = extCode,
+        width = width,
+        height = height,
+        ssaa = ssaa,
+        durationSec = durationSec,
+        fps = fps,
+        modeCode = modeCode,
+        audioConfig = audioConfig,
+      )
       val intent = Intent(context, RenderForegroundService::class.java).apply {
         action = ACTION_START
-        putExtra(EXTRA_CODE, code)
-        putExtra(EXTRA_EXT_CODE, extCode)
-        putExtra(EXTRA_WIDTH, width)
-        putExtra(EXTRA_HEIGHT, height)
-        putExtra(EXTRA_SSAA, ssaa)
-        putExtra(EXTRA_DURATION, durationSec)
-        putExtra(EXTRA_FPS, fps)
-        putExtra(EXTRA_MODE, modeCode)
-        audioConfig?.uri?.let { uri ->
-          putExtra(EXTRA_AUDIO_URI, uri.toString())
-          putExtra(EXTRA_AUDIO_NAME, audioConfig.displayName)
-          putExtra(EXTRA_AUDIO_LOOP, audioConfig.loopIfShorter)
-          putExtra(EXTRA_AUDIO_FADE, audioConfig.fadeOutEnd)
-        }
       }
       ContextCompat.startForegroundService(context, intent)
     }
@@ -381,7 +374,7 @@ class RenderForegroundService : Service() {
       val intent = Intent(context, RenderForegroundService::class.java).apply {
         action = ACTION_CANCEL
       }
-      context.startService(intent)
+      runCatching { context.startService(intent) }
     }
   }
 }

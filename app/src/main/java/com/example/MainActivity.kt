@@ -22,10 +22,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Movie
-import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -56,7 +54,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.ui.EditorScreen
 import com.example.ui.ExtensionScreen
 import com.example.ui.StudioScreen
 import com.example.ui.StudioViewModel
@@ -145,7 +142,6 @@ private fun GhibliStudioApp(viewModel: StudioViewModel) {
 
   val tabs = listOf(
     Triple(stringResource(R.string.tab_studio), Icons.Filled.Movie, Icons.Outlined.Movie),
-    Triple(stringResource(R.string.tab_editor), Icons.Filled.Code, Icons.Outlined.Code),
     Triple(stringResource(R.string.tab_engine), Icons.Filled.Extension, Icons.Outlined.Extension),
   )
 
@@ -219,8 +215,15 @@ private fun GhibliStudioApp(viewModel: StudioViewModel) {
               sceneHasError = sceneHasError,
               renderPhase = renderPhase,
               onAttachPreview = { container, ctx -> viewModel.attachPreviewContainer(container, ctx) },
+              onCodeChange = { viewModel.updateCode(it) },
               onRunScene = { viewModel.runScene() },
               onTogglePreview = { viewModel.togglePreview() },
+              onImportScript = { importScriptLauncher.launch(arrayOf("*/*")) },
+              onExportScript = { exportScriptLauncher.launch("anime_ghibli_scene.js") },
+              onResetDefault = { viewModel.resetToDefaultScene() },
+              onSaveToLibrary = { viewModel.saveToLocalLibrary(it) },
+              onLoadFromLibrary = { viewModel.loadFromLocalLibrary(it) },
+              onDeleteFromLibrary = { viewModel.deleteFromLocalLibrary(it) },
               onSelectResolution = { viewModel.setResolution(it) },
               onSelectFps = { viewModel.setFps(it) },
               onSelectSsaa = { viewModel.setSsaa(it) },
@@ -263,25 +266,7 @@ private fun GhibliStudioApp(viewModel: StudioViewModel) {
                 saveVideoAsLauncher.launch(name)
               },
             )
-            1 -> EditorScreen(
-              code = uiState.code,
-              savedScripts = uiState.savedScripts,
-              onCodeChange = { viewModel.updateCode(it) },
-              onRunCodeAndPreview = {
-                viewModel.runScene()
-                selectedTab = 0
-              },
-              onImportScript = { importScriptLauncher.launch(arrayOf("*/*")) },
-              onExportScript = { exportScriptLauncher.launch("anime_ghibli_scene.js") },
-              onResetDefault = { viewModel.resetToDefaultScene() },
-              onSaveToLibrary = { viewModel.saveToLocalLibrary(it) },
-              onLoadFromLibrary = {
-                viewModel.loadFromLocalLibrary(it)
-                selectedTab = 0
-              },
-              onDeleteFromLibrary = { viewModel.deleteFromLocalLibrary(it) },
-            )
-            2 -> ExtensionScreen(
+            else -> ExtensionScreen(
               extensionCode = uiState.customExtensionCode,
               notificationsGranted = notificationsGranted,
               onExtensionCodeChange = { viewModel.updateExtensionCode(it) },
