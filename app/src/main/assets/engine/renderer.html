@@ -38,8 +38,10 @@
   let rendering = false;
   let cancelRequested = false;
   let curW = 1920, curH = 1080, curFps = 24, curDur = 24, curSsaa = 1.35;
+  let previewTimeOffset = 0;
   let previewStart = 0;
   let rafId = 0;
+  let lastReportedTime = -1;
 
   function initRenderer() {
     if (renderer) return true;
@@ -62,6 +64,13 @@
   function notifyStatus(ok, message) {
     if (window.AndroidBridge && window.AndroidBridge.onSceneStatus) {
       window.AndroidBridge.onSceneStatus(!!ok, String(message || ""));
+    }
+  }
+
+  function reportPreviewTime(t) {
+    if (Math.abs(t - lastReportedTime) >= 0.08 && window.AndroidBridge && window.AndroidBridge.onPreviewTime) {
+      lastReportedTime = t;
+      window.AndroidBridge.onPreviewTime(t);
     }
   }
 
@@ -90,9 +99,11 @@
 
   function previewLoop(now) {
     if (!playing || !frameFn || rendering) return;
-    const t = ((now - previewStart) / 1000) % curDur;
+    const elapsed = (now - previewStart) / 1000;
+    const t = (previewTimeOffset + elapsed) % curDur;
     try {
       frameFn(t, Math.round(t * curFps));
+      reportPreviewTime(t);
     } catch (e) {
       playing = false;
       notifyStatus(false, "Galat pratinjau: " + e.message);
@@ -114,20 +125,36 @@
       }
     },
 
-    loadAndRun(code, extCode, w, h, ssaa, dur, fps) {
+    loadAndRun(code, extCode, w, h, ssaa, dur, fps, isPreview) {
       if (!initRenderer()) return false;
       playing = false;
-      if (rafId) cancelAnimationFrame(rafId);
-      curSsaa = ssaa || 1.35;
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
       curDur = Math.max(1, dur || 24);
       curFps = Math.max(1, fps || 24);
+
+      // Keep live preview responsive on mobile GPUs while preserving full resolution/SSAA for actual render
+      let runW = w || 1920;
+      let runH = h || 1080;
+      let runSsaa = ssaa || 1.35;
+      if (isPreview) {
+        const maxSide = 960;
+        const scale = Math.min(1, maxSide / Math.max(runW, runH));
+        runW = Math.max(2, Math.round((runW * scale) / 2) * 2);
+        runH = Math.max(2, Math.round((runH * scale) / 2) * 2);
+        runSsaa = 1.0;
+      }
+      curSsaa = runSsaa;
+
       try {
         window.GhibliEngine.cleanup();
         if (extCode && extCode.trim()) {
           const extFn = new Function("THREE", "GhibliEngine", "AnimeEngine", extCode);
           extFn(THREE, window.GhibliEngine, window.AnimeEngine);
         }
-        resizeCanvas(w || 1920, h || 1080);
+        resizeCanvas(runW, runH);
         const fn = new Function(
           "THREE", "renderer", "W", "H", "AnimeEngine", "GhibliEngine", "SSAA", "DURATION",
           code
@@ -139,8 +166,13 @@
         if (typeof frameFn !== "function") {
           throw new Error("Kode harus mengembalikan fungsi (t, i).");
         }
-        frameFn(0, 0);
-        notifyStatus(true, "Siap (" + curW + "x" + curH + " @ " + curFps + " FPS)");
+        // Render slightly past t=0 for preview thumbnail so scenes with intro fade-in are clearly visible
+        const initialT = isPreview && curDur > 2 ? Math.min(1.8, curDur * 0.12) : 0;
+        previewTimeOffset = initialT;
+        frameFn(initialT, Math.round(initialT * curFps));
+        reportPreviewTime(initialT);
+        const labelRes = (w || runW) + "x" + (h || runH);
+        notifyStatus(true, "Siap (" + labelRes + " @ " + curFps + " FPS)");
         return true;
       } catch (e) {
         frameFn = null;
@@ -153,19 +185,25 @@
       if (rendering) return;
       curDur = Math.max(1, dur || curDur);
       curFps = Math.max(1, fps || curFps);
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
       playing = !!shouldPlay && !!frameFn;
       if (playing) {
         previewStart = performance.now();
         rafId = requestAnimationFrame(previewLoop);
-      } else if (rafId) {
-        cancelAnimationFrame(rafId);
       }
     },
 
     seekTime(t) {
       if (!frameFn || rendering) return;
+      const clamped = Math.max(0, Math.min(curDur, t));
+      previewTimeOffset = clamped;
+      previewStart = performance.now();
       try {
-        frameFn(t, Math.round(t * curFps));
+        frameFn(clamped, Math.round(clamped * curFps));
+        reportPreviewTime(clamped);
       } catch (e) {}
     },
 
@@ -178,10 +216,13 @@
       rendering = true;
       cancelRequested = false;
       playing = false;
-      if (rafId) cancelAnimationFrame(rafId);
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
 
       try {
-        const ok = this.loadAndRun(code, extCode, w, h, ssaa, dur, fps);
+        const ok = this.loadAndRun(code, extCode, w, h, ssaa, dur, fps, false);
         if (!ok || !frameFn) {
           throw new Error("Perbaiki galat kode sebelum merender.");
         }

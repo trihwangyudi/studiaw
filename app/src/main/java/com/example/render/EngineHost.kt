@@ -57,6 +57,9 @@ class EngineHost private constructor(private val appContext: Context) {
   private val _renderPhase = MutableStateFlow<RenderPhase>(RenderPhase.Idle)
   val renderPhase: StateFlow<RenderPhase> = _renderPhase.asStateFlow()
 
+  private val _previewTimeSec = MutableStateFlow(0f)
+  val previewTimeSec: StateFlow<Float> = _previewTimeSec.asStateFlow()
+
   private var pendingRunPayload: RunPayload? = null
 
   @Volatile
@@ -156,6 +159,20 @@ class EngineHost private constructor(private val appContext: Context) {
     }
   }
 
+  fun onActivityForegrounded(activityContext: Context) {
+    mainHandler.post {
+      isActivityVisible = true
+      contextWrapper.baseContext = activityContext
+      val container = activityContainer
+      if (container != null) {
+        reparentWebView(container)
+      } else {
+        webView?.onResume()
+        webView?.resumeTimers()
+      }
+    }
+  }
+
   fun onActivityBackgrounded() {
     mainHandler.post {
       isActivityVisible = false
@@ -196,6 +213,8 @@ class EngineHost private constructor(private val appContext: Context) {
     }
     wv.onResume()
     wv.resumeTimers()
+    wv.requestLayout()
+    wv.invalidate()
   }
 
   fun runScene(
@@ -212,17 +231,34 @@ class EngineHost private constructor(private val appContext: Context) {
     if (!_engineReady.value) return
     mainHandler.post {
       val wv = ensureWebView()
+      wv.onResume()
+      wv.resumeTimers()
       val js = "window.AndroidStudio && window.AndroidStudio.loadAndRun(" +
         "${JSONObject.quote(code)}, ${JSONObject.quote(extCode)}, " +
-        "$width, $height, $ssaa, $durationSec, $fps);"
+        "$width, $height, $ssaa, $durationSec, $fps, true);"
       wv.evaluateJavascript(js, null)
     }
   }
 
   fun setPlaying(playing: Boolean, durationSec: Int, fps: Int) {
     mainHandler.post {
-      ensureWebView().evaluateJavascript(
+      val wv = ensureWebView()
+      wv.onResume()
+      wv.resumeTimers()
+      wv.evaluateJavascript(
         "window.AndroidStudio && window.AndroidStudio.setPlaying($playing, $durationSec, $fps);",
+        null,
+      )
+    }
+  }
+
+  fun seekPreviewTime(timeSec: Float) {
+    mainHandler.post {
+      val wv = ensureWebView()
+      wv.onResume()
+      wv.resumeTimers()
+      wv.evaluateJavascript(
+        "window.AndroidStudio && window.AndroidStudio.seekTime($timeSec);",
         null,
       )
     }
@@ -286,6 +322,11 @@ class EngineHost private constructor(private val appContext: Context) {
         _sceneHasError.value = !ok
         _sceneStatus.value = message
       }
+    }
+
+    @JavascriptInterface
+    fun onPreviewTime(timeSec: Float) {
+      _previewTimeSec.value = timeSec
     }
 
     @JavascriptInterface

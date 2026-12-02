@@ -49,6 +49,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -78,7 +79,9 @@ fun StudioScreen(
   sceneStatus: String,
   sceneHasError: Boolean,
   renderPhase: RenderPhase,
+  previewTimeSec: Float,
   onAttachPreview: (FrameLayout, Context) -> Unit,
+  onSeekPreview: (Float) -> Unit,
   onCodeChange: (String) -> Unit,
   onRunScene: () -> Unit,
   onTogglePreview: () -> Unit,
@@ -134,7 +137,9 @@ fun StudioScreen(
             sceneStatus = sceneStatus,
             sceneHasError = sceneHasError,
             isRendering = isRendering,
+            previewTimeSec = previewTimeSec,
             onAttachPreview = onAttachPreview,
+            onSeekPreview = onSeekPreview,
             onRunScene = onRunScene,
             onTogglePreview = onTogglePreview,
           )
@@ -201,7 +206,9 @@ fun StudioScreen(
           sceneStatus = sceneStatus,
           sceneHasError = sceneHasError,
           isRendering = isRendering,
+          previewTimeSec = previewTimeSec,
           onAttachPreview = onAttachPreview,
+          onSeekPreview = onSeekPreview,
           onRunScene = onRunScene,
           onTogglePreview = onTogglePreview,
         )
@@ -257,7 +264,9 @@ private fun ViewportCard(
   sceneStatus: String,
   sceneHasError: Boolean,
   isRendering: Boolean,
+  previewTimeSec: Float,
   onAttachPreview: (FrameLayout, Context) -> Unit,
+  onSeekPreview: (Float) -> Unit,
   onRunScene: () -> Unit,
   onTogglePreview: () -> Unit,
 ) {
@@ -315,7 +324,6 @@ private fun ViewportCard(
         modifier = Modifier
           .fillMaxWidth()
           .heightIn(min = 190.dp, max = if (uiState.resolution.isLandscape) 260.dp else 320.dp)
-          .clip(RoundedCornerShape(14.dp))
           .background(Color(0xFF0D0F0E)),
         contentAlignment = Alignment.Center,
       ) {
@@ -330,6 +338,25 @@ private fun ViewportCard(
               Modifier.height(310.dp).aspectRatio(aspect)
             }
           ),
+        )
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Slider(
+          value = previewTimeSec.coerceIn(0f, uiState.durationSec.toFloat()),
+          onValueChange = { onSeekPreview(it) },
+          valueRange = 0f..uiState.durationSec.toFloat().coerceAtLeast(1f),
+          enabled = engineReady && !isRendering && !sceneHasError,
+          modifier = Modifier.weight(1f).testTag("preview_seek_slider"),
+        )
+        Text(
+          text = String.format(Locale.US, "%.1fs / %ds", previewTimeSec, uiState.durationSec),
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
       }
 

@@ -57,6 +57,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   val sceneStatus: StateFlow<String> = engineHost.sceneStatus
   val sceneHasError: StateFlow<Boolean> = engineHost.sceneHasError
   val renderPhase: StateFlow<RenderPhase> = engineHost.renderPhase
+  val previewTimeSec: StateFlow<Float> = engineHost.previewTimeSec
 
   fun attachPreviewContainer(container: FrameLayout, activityContext: android.content.Context) {
     engineHost.attachActivityContainer(container, activityContext)
@@ -72,11 +73,19 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     )
   }
 
+  fun onActivityStart(activityContext: android.content.Context) {
+    engineHost.onActivityForegrounded(activityContext)
+  }
+
   fun onActivityStop() {
     if (_uiState.value.isPreviewPlaying) {
       togglePreview()
     }
     engineHost.onActivityBackgrounded()
+  }
+
+  fun seekPreview(timeSec: Float) {
+    engineHost.seekPreviewTime(timeSec)
   }
 
   fun updateCode(newCode: String) {

@@ -72,6 +72,11 @@ class MainActivity : ComponentActivity() {
     }
   }
 
+  override fun onStart() {
+    super.onStart()
+    viewModel.onActivityStart(this)
+  }
+
   override fun onStop() {
     super.onStop()
     viewModel.onActivityStop()
@@ -87,6 +92,7 @@ private fun GhibliStudioApp(viewModel: StudioViewModel) {
   val sceneStatus by viewModel.sceneStatus.collectAsStateWithLifecycle()
   val sceneHasError by viewModel.sceneHasError.collectAsStateWithLifecycle()
   val renderPhase by viewModel.renderPhase.collectAsStateWithLifecycle()
+  val previewTimeSec by viewModel.previewTimeSec.collectAsStateWithLifecycle()
 
   var selectedTab by rememberSaveable { mutableIntStateOf(0) }
   BackHandler(enabled = selectedTab != 0) { selectedTab = 0 }
@@ -214,7 +220,9 @@ private fun GhibliStudioApp(viewModel: StudioViewModel) {
               sceneStatus = sceneStatus,
               sceneHasError = sceneHasError,
               renderPhase = renderPhase,
+              previewTimeSec = previewTimeSec,
               onAttachPreview = { container, ctx -> viewModel.attachPreviewContainer(container, ctx) },
+              onSeekPreview = { viewModel.seekPreview(it) },
               onCodeChange = { viewModel.updateCode(it) },
               onRunScene = { viewModel.runScene() },
               onTogglePreview = { viewModel.togglePreview() },
