@@ -4,11 +4,14 @@ import android.app.Application
 import android.net.Uri
 import android.widget.FrameLayout
 import androidx.lifecycle.AndroidViewModel
+import com.example.render.AnimationSourceType
 import com.example.render.AudioBundleConfig
 import com.example.render.AudioPreviewPlayer
 import com.example.render.BatchSizeOption
 import com.example.render.EngineHost
 import com.example.render.FpsOption
+import com.example.render.LottieBgOption
+import com.example.render.LottieMeta
 import com.example.render.RenderForegroundService
 import com.example.render.RenderMode
 import com.example.render.RenderPhase
@@ -20,10 +23,15 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 data class StudioUiState(
+  val sourceType: AnimationSourceType = AnimationSourceType.THREEJS,
   val code: String = "",
+  val lottieJson: String = "",
+  val lottieBgOption: LottieBgOption = LottieBgOption.WHITE,
+  val lottieMeta: LottieMeta? = null,
   val customExtensionCode: String = "",
   val resolution: VideoResolution = VideoResolution.FHD_1080,
   val fpsOption: FpsOption = FpsOption.FPS_24,
@@ -38,6 +46,9 @@ data class StudioUiState(
 ) {
   val durationSec: Int
     get() = (durationSecText.toIntOrNull() ?: 24).coerceIn(1, 7200)
+
+  val activeContent: String
+    get() = if (sourceType == AnimationSourceType.LOTTIE) lottieJson else code
 }
 
 class StudioViewModel(application: Application) : AndroidViewModel(application) {
@@ -46,9 +57,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   private val engineHost = EngineHost.get(appContext)
   private val audioPreview = AudioPreviewPlayer(appContext)
 
+  private val initialLottie = repo.loadCurrentLottie()
   private val _uiState = MutableStateFlow(
     StudioUiState(
+      sourceType = repo.loadSourceType(),
       code = repo.loadCurrentCode(),
+      lottieJson = initialLottie,
+      lottieMeta = repo.parseLottieMeta(initialLottie),
       customExtensionCode = repo.loadCustomExtension(),
       savedScripts = repo.getSavedScripts(),
     )
@@ -65,8 +80,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     engineHost.attachActivityContainer(container, activityContext)
     val s = _uiState.value
     engineHost.runScene(
-      code = s.code,
+      sourceType = s.sourceType,
+      code = s.activeContent,
       extCode = s.customExtensionCode,
+      lottieBgHex = s.lottieBgOption.hex,
       width = s.resolution.width,
       height = s.resolution.height,
       ssaa = s.ssaaOption.value,
@@ -90,9 +107,37 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     engineHost.seekPreviewTime(timeSec)
   }
 
-  fun updateCode(newCode: String) {
-    _uiState.update { it.copy(code = newCode) }
-    repo.saveCurrentCode(newCode)
+  fun setSourceType(type: AnimationSourceType) {
+    if (_uiState.value.sourceType == type) return
+    _uiState.update { it.copy(sourceType = type) }
+    repo.saveSourceType(type)
+    runScene()
+  }
+
+  fun setLottieBg(option: LottieBgOption) {
+    _uiState.update { it.copy(lottieBgOption = option) }
+    if (_uiState.value.sourceType == AnimationSourceType.LOTTIE) {
+      runScene()
+    }
+  }
+
+  fun matchDurationToLottie() {
+    val meta = _uiState.value.lottieMeta ?: return
+    val sec = ceil(meta.cycleSec).toInt().coerceIn(1, 7200)
+    _uiState.update { it.copy(durationSecText = sec.toString()) }
+    runScene()
+    showMessage("Durasi disamakan dengan 1 siklus Lottie ($sec detik).")
+  }
+
+  fun updateCode(newText: String) {
+    if (_uiState.value.sourceType == AnimationSourceType.LOTTIE) {
+      val meta = repo.parseLottieMeta(newText)
+      _uiState.update { it.copy(lottieJson = newText, lottieMeta = meta) }
+      repo.saveCurrentLottie(newText)
+    } else {
+      _uiState.update { it.copy(code = newText) }
+      repo.saveCurrentCode(newText)
+    }
   }
 
   fun updateExtensionCode(newExt: String) {
@@ -142,10 +187,16 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   fun runScene() {
     stopPreviewOnly()
     val s = _uiState.value
-    repo.saveCurrentCode(s.code)
+    if (s.sourceType == AnimationSourceType.LOTTIE) {
+      repo.saveCurrentLottie(s.lottieJson)
+    } else {
+      repo.saveCurrentCode(s.code)
+    }
     engineHost.runScene(
-      code = s.code,
+      sourceType = s.sourceType,
+      code = s.activeContent,
       extCode = s.customExtensionCode,
+      lottieBgHex = s.lottieBgOption.hex,
       width = s.resolution.width,
       height = s.resolution.height,
       ssaa = s.ssaaOption.value,
@@ -175,29 +226,60 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun resetToDefaultScene() {
-    val defCode = repo.loadDefaultScene()
-    updateCode(defCode)
-    runScene()
-    showMessage("Adegan default Ghibli dimuat.")
+    if (_uiState.value.sourceType == AnimationSourceType.LOTTIE) {
+      val defLottie = repo.loadDefaultLottie()
+      updateCode(defLottie)
+      runScene()
+      showMessage("Contoh Lottie bawaan dimuat.")
+    } else {
+      val defCode = repo.loadDefaultScene()
+      updateCode(defCode)
+      runScene()
+      showMessage("Adegan default Three.js dimuat.")
+    }
   }
 
   fun importScriptFromUri(uri: Uri) {
     try {
       val text = repo.readTextFromUri(uri)
-      updateCode(text)
+      _uiState.update { it.copy(sourceType = AnimationSourceType.THREEJS, code = text) }
+      repo.saveSourceType(AnimationSourceType.THREEJS)
+      repo.saveCurrentCode(text)
       runScene()
-      showMessage("Skrip .js berhasil diimpor dan dijalankan.")
+      showMessage("Skrip Three.js (.js) berhasil diimpor dan dijalankan.")
     } catch (e: Exception) {
       showMessage("Gagal mengimpor skrip: ${e.message}")
     }
   }
 
+  fun importLottieFromUri(uri: Uri) {
+    try {
+      val text = repo.readTextFromUri(uri)
+      val meta = repo.parseLottieMeta(text)
+        ?: throw IllegalArgumentException("File bukan format Lottie JSON yang valid.")
+      _uiState.update {
+        it.copy(
+          sourceType = AnimationSourceType.LOTTIE,
+          lottieJson = text,
+          lottieMeta = meta,
+        )
+      }
+      repo.saveSourceType(AnimationSourceType.LOTTIE)
+      repo.saveCurrentLottie(text)
+      runScene()
+      showMessage("Lottie '${meta.name}' (${meta.width}x${meta.height}) dimuat.")
+    } catch (e: Exception) {
+      showMessage("Gagal mengimpor Lottie: ${e.message}")
+    }
+  }
+
   fun exportScriptToUri(uri: Uri) {
     try {
-      repo.writeTextToUri(uri, _uiState.value.code)
-      showMessage("Skrip .js berhasil diekspor.")
+      repo.writeTextToUri(uri, _uiState.value.activeContent)
+      val label = if (_uiState.value.sourceType == AnimationSourceType.LOTTIE) "Lottie .json" else "Skrip .js"
+      showMessage("$label berhasil diekspor.")
     } catch (e: Exception) {
-      showMessage("Gagal mengekspor skrip: ${e.message}")
+      showMessage("Gagal mengekspor file: ${e.message}")
     }
   }
 
@@ -213,13 +295,29 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun saveToLocalLibrary(title: String) {
-    val updated = repo.saveScriptToLibrary(title, _uiState.value.code)
+    val s = _uiState.value
+    val updated = repo.saveScriptToLibrary(title, s.activeContent, s.sourceType)
     _uiState.update { it.copy(savedScripts = updated) }
     showMessage("Disimpan ke pustaka adegan.")
   }
 
   fun loadFromLocalLibrary(item: SavedScript) {
-    updateCode(item.code)
+    if (item.sourceType == AnimationSourceType.LOTTIE) {
+      val meta = repo.parseLottieMeta(item.code)
+      _uiState.update {
+        it.copy(
+          sourceType = AnimationSourceType.LOTTIE,
+          lottieJson = item.code,
+          lottieMeta = meta,
+        )
+      }
+      repo.saveSourceType(AnimationSourceType.LOTTIE)
+      repo.saveCurrentLottie(item.code)
+    } else {
+      _uiState.update { it.copy(sourceType = AnimationSourceType.THREEJS, code = item.code) }
+      repo.saveSourceType(AnimationSourceType.THREEJS)
+      repo.saveCurrentCode(item.code)
+    }
     runScene()
     showMessage("Adegan '${item.title}' dimuat.")
   }
@@ -273,11 +371,17 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   fun startBackgroundRender() {
     stopPreviewOnly()
     val s = _uiState.value
-    repo.saveCurrentCode(s.code)
+    if (s.sourceType == AnimationSourceType.LOTTIE) {
+      repo.saveCurrentLottie(s.lottieJson)
+    } else {
+      repo.saveCurrentCode(s.code)
+    }
     RenderForegroundService.startRender(
       context = appContext,
-      code = s.code,
+      sourceType = s.sourceType,
+      code = s.activeContent,
       extCode = s.customExtensionCode,
+      lottieBgHex = s.lottieBgOption.hex,
       width = s.resolution.width,
       height = s.resolution.height,
       ssaa = s.ssaaOption.value,

@@ -31,6 +31,25 @@ enum class RenderMode(val code: String, val label: String) {
   REALTIME("rt", "Real-time (Rekam kanvas)"),
 }
 
+enum class AnimationSourceType(val code: String, val label: String) {
+  THREEJS("THREEJS", "Three.js (.js)"),
+  LOTTIE("LOTTIE", "Lottie (.json)"),
+}
+
+enum class LottieBgOption(val hex: String, val label: String) {
+  WHITE("#FFFFFF", "Putih"),
+  DARK("#0D0F0E", "Gelap"),
+  CREAM("#F6F3EB", "Krem"),
+}
+
+data class LottieMeta(
+  val name: String = "Lottie",
+  val width: Int = 500,
+  val height: Int = 500,
+  val fps: Double = 30.0,
+  val cycleSec: Double = 3.0,
+)
+
 enum class BatchSizeOption(val frames: Int, val label: String) {
   BALANCED_5000(5000, "5.000 frame/batch (Standar)"),
   ULTRA_LOW_RAM_2500(2500, "2.500 frame/batch (Hemat RAM)"),
@@ -51,6 +70,7 @@ data class SavedScript(
   val title: String,
   val code: String,
   val updatedAt: Long,
+  val sourceType: AnimationSourceType = AnimationSourceType.THREEJS,
 )
 
 sealed interface RenderPhase {

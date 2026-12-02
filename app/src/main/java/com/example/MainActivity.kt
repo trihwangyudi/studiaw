@@ -57,6 +57,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.render.AnimationSourceType
 import com.example.ui.ExtensionScreen
 import com.example.ui.StudioScreen
 import com.example.ui.StudioViewModel
@@ -121,8 +122,12 @@ private fun GhibliStudioApp(viewModel: StudioViewModel) {
     contract = ActivityResultContracts.OpenDocument(),
   ) { uri -> uri?.let { viewModel.importScriptFromUri(it) } }
 
+  val importLottieLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocument(),
+  ) { uri -> uri?.let { viewModel.importLottieFromUri(it) } }
+
   val exportScriptLauncher = rememberLauncherForActivityResult(
-    contract = ActivityResultContracts.CreateDocument("text/javascript"),
+    contract = ActivityResultContracts.CreateDocument("*/*"),
   ) { uri -> uri?.let { viewModel.exportScriptToUri(it) } }
 
   val importExtLauncher = rememberLauncherForActivityResult(
@@ -242,7 +247,18 @@ private fun GhibliStudioApp(viewModel: StudioViewModel) {
               onRunScene = { viewModel.runScene() },
               onTogglePreview = { viewModel.togglePreview() },
               onImportScript = { importScriptLauncher.launch(arrayOf("*/*")) },
-              onExportScript = { exportScriptLauncher.launch("anime_ghibli_scene.js") },
+              onImportLottie = { importLottieLauncher.launch(arrayOf("application/json", "text/*", "*/*")) },
+              onSelectSourceType = { viewModel.setSourceType(it) },
+              onSelectLottieBg = { viewModel.setLottieBg(it) },
+              onMatchDurationToLottie = { viewModel.matchDurationToLottie() },
+              onExportScript = {
+                val extName = if (uiState.sourceType == AnimationSourceType.LOTTIE) {
+                  "animasi_lottie.json"
+                } else {
+                  "animasi_threejs.js"
+                }
+                exportScriptLauncher.launch(extName)
+              },
               onResetDefault = { viewModel.resetToDefaultScene() },
               onSaveToLibrary = { viewModel.saveToLocalLibrary(it) },
               onLoadFromLibrary = { viewModel.loadFromLocalLibrary(it) },

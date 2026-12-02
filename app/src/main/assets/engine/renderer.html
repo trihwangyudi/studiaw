@@ -25,13 +25,20 @@
 </style>
 <script src="lib/three.min.js"></script>
 <script src="lib/mp4-muxer.js"></script>
+<script src="lib/lottie_engine.js"></script>
 <script src="ghibli_engine.js"></script>
 </head>
 <body>
 <canvas id="cv"></canvas>
+<canvas id="cvLottie" style="display:none;"></canvas>
 <script>
 (function () {
   const cv = document.getElementById("cv");
+  const cvLottie = document.getElementById("cvLottie");
+  let activeCanvas = cv;
+  let lottieCtx = cvLottie.getContext("2d");
+  let ssaaCanvas = null;
+  let ssaaCtx = null;
   let renderer = null;
   let frameFn = null;
   let playing = false;
@@ -74,18 +81,30 @@
     }
   }
 
+  function applyCanvasStyle(el, w, h) {
+    el.style.aspectRatio = w + " / " + h;
+    if (w >= h) {
+      el.style.width = "100%";
+      el.style.height = "auto";
+    } else {
+      el.style.width = "auto";
+      el.style.height = "100%";
+    }
+  }
+
   function resizeCanvas(w, h) {
     curW = w;
     curH = h;
     renderer.setSize(w, h, false);
-    cv.style.aspectRatio = w + " / " + h;
-    if (w >= h) {
-      cv.style.width = "100%";
-      cv.style.height = "auto";
-    } else {
-      cv.style.width = "auto";
-      cv.style.height = "100%";
-    }
+    applyCanvasStyle(cv, w, h);
+  }
+
+  function resizeLottieCanvas(w, h) {
+    curW = w;
+    curH = h;
+    cvLottie.width = w;
+    cvLottie.height = h;
+    applyCanvasStyle(cvLottie, w, h);
   }
 
   function uint8ToBase64(bytes) {
@@ -132,6 +151,10 @@
         cancelAnimationFrame(rafId);
         rafId = 0;
       }
+      activeCanvas = cv;
+      cv.style.display = "block";
+      cvLottie.style.display = "none";
+
       curDur = Math.max(1, dur || 24);
       curFps = Math.max(1, fps || 24);
 
@@ -172,11 +195,81 @@
         frameFn(initialT, Math.round(initialT * curFps));
         reportPreviewTime(initialT);
         const labelRes = (w || runW) + "x" + (h || runH);
-        notifyStatus(true, "Siap (" + labelRes + " @ " + curFps + " FPS)");
+        notifyStatus(true, "Three.js Siap (" + labelRes + " @ " + curFps + " FPS)");
         return true;
       } catch (e) {
         frameFn = null;
         notifyStatus(false, "Galat skrip: " + e.message);
+        return false;
+      }
+    },
+
+    loadAndRunLottie(jsonStr, bgColor, w, h, ssaa, dur, fps, isPreview) {
+      playing = false;
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      activeCanvas = cvLottie;
+      cvLottie.style.display = "block";
+      cv.style.display = "none";
+
+      curDur = Math.max(1, dur || 24);
+      curFps = Math.max(1, fps || 24);
+
+      let runW = w || 1920;
+      let runH = h || 1080;
+      let runSsaa = ssaa || 1.0;
+      if (isPreview) {
+        const maxSide = 960;
+        const scale = Math.min(1, maxSide / Math.max(runW, runH));
+        runW = Math.max(2, Math.round((runW * scale) / 2) * 2);
+        runH = Math.max(2, Math.round((runH * scale) / 2) * 2);
+        runSsaa = 1.0;
+      }
+      curSsaa = runSsaa;
+
+      try {
+        window.GhibliEngine && window.GhibliEngine.cleanup();
+        if (!window.StudiawLottie) {
+          throw new Error("lottie_engine.js gagal dimuat.");
+        }
+        const data = JSON.parse(jsonStr);
+        const player = new window.StudiawLottie.LottiePlayer(data);
+        resizeLottieCanvas(runW, runH);
+
+        const useSupersample = !isPreview && runSsaa > 1.05;
+        let ssW = runW, ssH = runH;
+        if (useSupersample) {
+          ssW = Math.round(runW * runSsaa);
+          ssH = Math.round(runH * runSsaa);
+          if (!ssaaCanvas) ssaaCanvas = document.createElement("canvas");
+          ssaaCanvas.width = ssW;
+          ssaaCanvas.height = ssH;
+          ssaaCtx = ssaaCanvas.getContext("2d");
+        }
+
+        const bg = bgColor || "#FFFFFF";
+        frameFn = (t, i) => {
+          if (useSupersample && ssaaCtx) {
+            player.renderAtTime(ssaaCtx, ssW, ssH, t, bg);
+            lottieCtx.imageSmoothingEnabled = true;
+            lottieCtx.imageSmoothingQuality = "high";
+            lottieCtx.drawImage(ssaaCanvas, 0, 0, runW, runH);
+          } else {
+            player.renderAtTime(lottieCtx, runW, runH, t, bg);
+          }
+        };
+
+        previewTimeOffset = 0;
+        frameFn(0, 0);
+        reportPreviewTime(0);
+        const labelRes = (w || runW) + "x" + (h || runH);
+        notifyStatus(true, "Lottie Siap: " + player.name + " (" + labelRes + " @ " + curFps + " FPS)");
+        return true;
+      } catch (e) {
+        frameFn = null;
+        notifyStatus(false, "Galat Lottie JSON: " + e.message);
         return false;
       }
     },
@@ -211,7 +304,7 @@
       cancelRequested = true;
     },
 
-    async startRender(code, extCode, w, h, ssaa, dur, fps, mode, batchSize) {
+    async startRender(sourceType, codeOrJson, extCode, lottieBg, w, h, ssaa, dur, fps, mode, batchSize) {
       if (rendering) return;
       rendering = true;
       cancelRequested = false;
@@ -222,9 +315,11 @@
       }
 
       try {
-        const ok = this.loadAndRun(code, extCode, w, h, ssaa, dur, fps, false);
+        const ok = (sourceType === "LOTTIE")
+          ? this.loadAndRunLottie(codeOrJson, lottieBg, w, h, ssaa, dur, fps, false)
+          : this.loadAndRun(codeOrJson, extCode, w, h, ssaa, dur, fps, false);
         if (!ok || !frameFn) {
-          throw new Error("Perbaiki galat kode sebelum merender.");
+          throw new Error("Perbaiki galat adegan sebelum merender.");
         }
 
         const f = curFps;
@@ -315,7 +410,7 @@
 
         frameFn(i / f, i);
         const localIdx = i - batchStart;
-        const vf = new VideoFrame(cv, {
+        const vf = new VideoFrame(activeCanvas, {
           timestamp: Math.round((localIdx * 1e6) / f),
           duration: Math.round(1e6 / f)
         });
@@ -369,7 +464,7 @@
     ].find(t => window.MediaRecorder && MediaRecorder.isTypeSupported(t));
     if (!mime) throw new Error("Perekam video tidak didukung di WebView perangkat ini.");
 
-    const mr = new MediaRecorder(cv.captureStream(f), {
+    const mr = new MediaRecorder(activeCanvas.captureStream(f), {
       mimeType: mime,
       videoBitsPerSecond: 14_000_000
     });

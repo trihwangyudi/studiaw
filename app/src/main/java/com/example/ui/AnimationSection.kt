@@ -61,13 +61,16 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.render.AnimationSourceType
 import com.example.render.BatchSizeOption
 import com.example.render.FpsOption
+import com.example.render.LottieBgOption
 import com.example.render.RenderMode
 import com.example.render.SavedScript
 import com.example.render.SsaaOption
 import com.example.render.VideoResolution
 import com.example.ui.theme.JetBrainsMonoFamily
+import java.util.Locale
 import kotlin.math.ceil
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -78,6 +81,10 @@ fun AnimationSectionCard(
   onCodeChange: (String) -> Unit,
   onRunScene: () -> Unit,
   onImportScript: () -> Unit,
+  onImportLottie: () -> Unit,
+  onSelectSourceType: (AnimationSourceType) -> Unit,
+  onSelectLottieBg: (LottieBgOption) -> Unit,
+  onMatchDurationToLottie: () -> Unit,
   onExportScript: () -> Unit,
   onResetDefault: () -> Unit,
   onSaveToLibrary: (String) -> Unit,
@@ -107,29 +114,55 @@ fun AnimationSectionCard(
       Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Icon(Icons.Outlined.Animation, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
         Column {
-          Text("Bagian Animasi (Three.js)", style = MaterialTheme.typography.titleMedium)
+          Text("Bagian Animasi (Three.js & Lottie)", style = MaterialTheme.typography.titleMedium)
           Text(
-            "Impor skrip .js, edit kode, dan atur kualitas visual",
+            "Impor skrip Three.js (.js) atau animasi Lottie (.json)",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
         }
       }
 
-      // Primary file actions right on the main Studio screen
+      // Active source switcher (Three.js vs Lottie JSON)
+      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        AnimationSourceType.entries.forEach { src ->
+          FilterChip(
+            selected = uiState.sourceType == src,
+            onClick = { onSelectSourceType(src) },
+            enabled = !isRendering,
+            label = { Text(src.label) },
+            modifier = Modifier.testTag("source_chip_${src.code}"),
+          )
+        }
+      }
+
+      // Side-by-side primary import buttons: Three.js (.js) + Lottie (.json)
+      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilledTonalButton(
+          onClick = onImportScript,
+          enabled = !isRendering,
+          modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("import_script_button"),
+        ) {
+          Icon(Icons.Default.FileOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(Modifier.width(6.dp))
+          Text("Impor .js", maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        FilledTonalButton(
+          onClick = onImportLottie,
+          enabled = !isRendering,
+          modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("import_lottie_button"),
+        ) {
+          Icon(Icons.Default.FileOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(Modifier.width(6.dp))
+          Text("Impor Lottie", maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+      }
+
+      // Secondary file actions
       FlowRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        FilledTonalButton(
-          onClick = onImportScript,
-          enabled = !isRendering,
-          modifier = Modifier.heightIn(min = 48.dp).testTag("import_script_button"),
-        ) {
-          Icon(Icons.Default.FileOpen, contentDescription = null, modifier = Modifier.size(18.dp))
-          Spacer(Modifier.width(6.dp))
-          Text("Impor File (.js)")
-        }
         OutlinedButton(
           onClick = onExportScript,
           enabled = !isRendering,
@@ -137,7 +170,7 @@ fun AnimationSectionCard(
         ) {
           Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(18.dp))
           Spacer(Modifier.width(6.dp))
-          Text("Ekspor .js")
+          Text(if (uiState.sourceType == AnimationSourceType.LOTTIE) "Ekspor .json" else "Ekspor .js")
         }
         OutlinedButton(
           onClick = { showLibraryDialog = true },
@@ -159,7 +192,71 @@ fun AnimationSectionCard(
         }
       }
 
-      // Expandable Code Editor Header
+      if (uiState.sourceType == AnimationSourceType.LOTTIE) {
+        val meta = uiState.lottieMeta
+        Surface(
+          color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+          shape = MaterialTheme.shapes.medium,
+        ) {
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+              Column(modifier = Modifier.weight(1f)) {
+                Text(
+                  text = meta?.name ?: "Lottie JSON",
+                  style = MaterialTheme.typography.titleSmall,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+                if (meta != null) {
+                  Text(
+                    text = String.format(
+                      Locale.US,
+                      "%dx%d • %.0f FPS asli • %.1f dtk/siklus (Loop)",
+                      meta.width,
+                      meta.height,
+                      meta.fps,
+                      meta.cycleSec,
+                    ),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+              }
+              if (meta != null) {
+                TextButton(
+                  onClick = onMatchDurationToLottie,
+                  enabled = !isRendering,
+                  modifier = Modifier.testTag("match_lottie_duration_button"),
+                ) {
+                  Text("1 Siklus (${ceil(meta.cycleSec).toInt()}d)")
+                }
+              }
+            }
+            Text("Latar Kanvas Lottie", style = MaterialTheme.typography.labelSmall)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              LottieBgOption.entries.forEach { bg ->
+                FilterChip(
+                  selected = uiState.lottieBgOption == bg,
+                  onClick = { onSelectLottieBg(bg) },
+                  enabled = !isRendering,
+                  label = { Text(bg.label) },
+                )
+              }
+            }
+          }
+        }
+      }
+
+      // Expandable Code / JSON Editor Header
+      val activeText = uiState.activeContent
+      val isLottie = uiState.sourceType == AnimationSourceType.LOTTIE
       Surface(
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
         shape = MaterialTheme.shapes.medium,
@@ -180,9 +277,12 @@ fun AnimationSectionCard(
           Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Icon(Icons.Default.Code, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
             Column {
-              Text("Kode Skrip Adegan", style = MaterialTheme.typography.titleSmall)
               Text(
-                "${uiState.code.lines().size} baris • Ketuk untuk ${if (isCodeExpanded) "tutup" else "lihat/edit"}",
+                if (isLottie) "Data Lottie JSON" else "Kode Skrip Adegan",
+                style = MaterialTheme.typography.titleSmall,
+              )
+              Text(
+                "${activeText.lines().size} baris • Ketuk untuk ${if (isCodeExpanded) "tutup" else "lihat/edit"}",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
@@ -198,7 +298,7 @@ fun AnimationSectionCard(
       AnimatedVisibility(visible = isCodeExpanded) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
           OutlinedTextField(
-            value = uiState.code,
+            value = activeText,
             onValueChange = onCodeChange,
             enabled = !isRendering,
             textStyle = TextStyle(
@@ -208,7 +308,9 @@ fun AnimationSectionCard(
             ),
             minLines = 10,
             maxLines = 20,
-            label = { Text("Kode JavaScript Three.js (t, i)") },
+            label = {
+              Text(if (isLottie) "Data Animasi Lottie (.json)" else "Kode JavaScript Three.js (t, i)")
+            },
             modifier = Modifier.fillMaxWidth().testTag("code_editor_input"),
           )
           Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -219,7 +321,7 @@ fun AnimationSectionCard(
             ) {
               Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
               Spacer(Modifier.width(4.dp))
-              Text("Jalankan Kode")
+              Text(if (isLottie) "Muat Ulang Lottie" else "Jalankan Kode")
             }
             OutlinedButton(
               onClick = { showSaveDialog = true },

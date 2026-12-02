@@ -351,8 +351,10 @@ class RenderForegroundService : Service() {
 
     fun startRender(
       context: Context,
+      sourceType: AnimationSourceType,
       code: String,
       extCode: String,
+      lottieBgHex: String,
       width: Int,
       height: Int,
       ssaa: Float,
@@ -364,8 +366,10 @@ class RenderForegroundService : Service() {
     ) {
       val host = EngineHost.get(context)
       host.pendingRenderJob = PendingRenderJob(
+        sourceType = sourceType,
         code = code,
         extCode = extCode,
+        lottieBgHex = lottieBgHex,
         width = width,
         height = height,
         ssaa = ssaa,

@@ -64,8 +64,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.example.render.AnimationSourceType
 import com.example.render.BatchSizeOption
 import com.example.render.FpsOption
+import com.example.render.LottieBgOption
 import com.example.render.RenderMode
 import com.example.render.RenderPhase
 import com.example.render.SavedScript
@@ -87,6 +89,10 @@ fun StudioScreen(
   onRunScene: () -> Unit,
   onTogglePreview: () -> Unit,
   onImportScript: () -> Unit,
+  onImportLottie: () -> Unit,
+  onSelectSourceType: (AnimationSourceType) -> Unit,
+  onSelectLottieBg: (LottieBgOption) -> Unit,
+  onMatchDurationToLottie: () -> Unit,
   onExportScript: () -> Unit,
   onResetDefault: () -> Unit,
   onSaveToLibrary: (String) -> Unit,
@@ -169,6 +175,10 @@ fun StudioScreen(
             onCodeChange = onCodeChange,
             onRunScene = onRunScene,
             onImportScript = onImportScript,
+            onImportLottie = onImportLottie,
+            onSelectSourceType = onSelectSourceType,
+            onSelectLottieBg = onSelectLottieBg,
+            onMatchDurationToLottie = onMatchDurationToLottie,
             onExportScript = onExportScript,
             onResetDefault = onResetDefault,
             onSaveToLibrary = onSaveToLibrary,
@@ -221,6 +231,10 @@ fun StudioScreen(
           onCodeChange = onCodeChange,
           onRunScene = onRunScene,
           onImportScript = onImportScript,
+          onImportLottie = onImportLottie,
+          onSelectSourceType = onSelectSourceType,
+          onSelectLottieBg = onSelectLottieBg,
+          onMatchDurationToLottie = onMatchDurationToLottie,
           onExportScript = onExportScript,
           onResetDefault = onResetDefault,
           onSaveToLibrary = onSaveToLibrary,
@@ -548,8 +562,9 @@ private fun UnifiedRenderSection(
 
       FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(8.dp)) {
+          val srcName = if (uiState.sourceType == AnimationSourceType.LOTTIE) "Lottie" else "Three.js"
           Text(
-            text = "Animasi: ${uiState.resolution.shortLabel} • ${uiState.fpsOption.fps} FPS • ${uiState.durationSec} dtk",
+            text = "$srcName: ${uiState.resolution.shortLabel} • ${uiState.fpsOption.fps} FPS • ${uiState.durationSec} dtk",
             style = MaterialTheme.typography.labelSmall,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
           )

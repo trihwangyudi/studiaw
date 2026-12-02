@@ -25,8 +25,10 @@ import java.io.RandomAccessFile
 import java.util.Locale
 
 data class PendingRenderJob(
+  val sourceType: AnimationSourceType = AnimationSourceType.THREEJS,
   val code: String,
   val extCode: String,
+  val lottieBgHex: String = "#FFFFFF",
   val width: Int,
   val height: Int,
   val ssaa: Float,
@@ -83,8 +85,10 @@ class EngineHost private constructor(private val appContext: Context) {
   }
 
   private data class RunPayload(
+    val sourceType: AnimationSourceType,
     val code: String,
     val extCode: String,
+    val lottieBgHex: String,
     val width: Int,
     val height: Int,
     val ssaa: Float,
@@ -222,24 +226,32 @@ class EngineHost private constructor(private val appContext: Context) {
   }
 
   fun runScene(
+    sourceType: AnimationSourceType,
     code: String,
     extCode: String,
+    lottieBgHex: String,
     width: Int,
     height: Int,
     ssaa: Float,
     durationSec: Int,
     fps: Int,
   ) {
-    val payload = RunPayload(code, extCode, width, height, ssaa, durationSec, fps)
+    val payload = RunPayload(sourceType, code, extCode, lottieBgHex, width, height, ssaa, durationSec, fps)
     pendingRunPayload = payload
     if (!_engineReady.value) return
     mainHandler.post {
       val wv = ensureWebView()
       wv.onResume()
       wv.resumeTimers()
-      val js = "window.AndroidStudio && window.AndroidStudio.loadAndRun(" +
-        "${JSONObject.quote(code)}, ${JSONObject.quote(extCode)}, " +
-        "$width, $height, $ssaa, $durationSec, $fps, true);"
+      val js = if (sourceType == AnimationSourceType.LOTTIE) {
+        "window.AndroidStudio && window.AndroidStudio.loadAndRunLottie(" +
+          "${JSONObject.quote(code)}, ${JSONObject.quote(lottieBgHex)}, " +
+          "$width, $height, $ssaa, $durationSec, $fps, true);"
+      } else {
+        "window.AndroidStudio && window.AndroidStudio.loadAndRun(" +
+          "${JSONObject.quote(code)}, ${JSONObject.quote(extCode)}, " +
+          "$width, $height, $ssaa, $durationSec, $fps, true);"
+      }
       wv.evaluateJavascript(js, null)
     }
   }
@@ -275,8 +287,10 @@ class EngineHost private constructor(private val appContext: Context) {
         wv.onResume()
         wv.resumeTimers()
         val js = "window.AndroidStudio && window.AndroidStudio.startRender(" +
-          "${JSONObject.quote(job.code)}, ${JSONObject.quote(job.extCode)}, " +
-          "${job.width}, ${job.height}, ${job.ssaa}, ${job.durationSec}, ${job.fps}, ${JSONObject.quote(job.modeCode)}, ${job.batchSizeFrames});"
+          "${JSONObject.quote(job.sourceType.code)}, ${JSONObject.quote(job.code)}, " +
+          "${JSONObject.quote(job.extCode)}, ${JSONObject.quote(job.lottieBgHex)}, " +
+          "${job.width}, ${job.height}, ${job.ssaa}, ${job.durationSec}, ${job.fps}, " +
+          "${JSONObject.quote(job.modeCode)}, ${job.batchSizeFrames});"
         wv.evaluateJavascript(js, null)
       } catch (t: Throwable) {
         _renderPhase.value = RenderPhase.Error("Gagal memulai render WebView: ${t.message}")
@@ -315,7 +329,17 @@ class EngineHost private constructor(private val appContext: Context) {
         _sceneHasError.value = false
         _sceneStatus.value = "GhibliEngine 2.5D siap."
         pendingRunPayload?.let { p ->
-          runScene(p.code, p.extCode, p.width, p.height, p.ssaa, p.durationSec, p.fps)
+          runScene(
+            sourceType = p.sourceType,
+            code = p.code,
+            extCode = p.extCode,
+            lottieBgHex = p.lottieBgHex,
+            width = p.width,
+            height = p.height,
+            ssaa = p.ssaa,
+            durationSec = p.durationSec,
+            fps = p.fps,
+          )
         }
       }
     }

@@ -18,12 +18,53 @@ class ScriptRepository(private val context: Context) {
     return context.assets.open("engine/default_scene.js").bufferedReader().use { it.readText() }
   }
 
+  fun loadDefaultLottie(): String {
+    return context.assets.open("engine/default_lottie.json").bufferedReader().use { it.readText() }
+  }
+
   fun loadCurrentCode(): String {
     return prefs.getString("current_scene_code", null) ?: loadDefaultScene()
   }
 
   fun saveCurrentCode(code: String) {
     prefs.edit().putString("current_scene_code", code).apply()
+  }
+
+  fun loadCurrentLottie(): String {
+    return prefs.getString("current_lottie_json", null) ?: loadDefaultLottie()
+  }
+
+  fun saveCurrentLottie(json: String) {
+    prefs.edit().putString("current_lottie_json", json).apply()
+  }
+
+  fun loadSourceType(): AnimationSourceType {
+    val raw = prefs.getString("current_source_type", AnimationSourceType.THREEJS.code)
+    return AnimationSourceType.entries.firstOrNull { it.code == raw } ?: AnimationSourceType.THREEJS
+  }
+
+  fun saveSourceType(type: AnimationSourceType) {
+    prefs.edit().putString("current_source_type", type.code).apply()
+  }
+
+  fun parseLottieMeta(jsonStr: String): LottieMeta? {
+    return try {
+      val obj = JSONObject(jsonStr)
+      if (!obj.has("layers")) return null
+      val fr = obj.optDouble("fr", 30.0).takeIf { it > 0.0 } ?: 30.0
+      val ip = obj.optDouble("ip", 0.0)
+      val op = obj.optDouble("op", ip + 90.0)
+      val span = (op - ip).coerceAtLeast(1.0)
+      LottieMeta(
+        name = obj.optString("nm", "Animasi Lottie").ifBlank { "Animasi Lottie" },
+        width = obj.optInt("w", 500).coerceAtLeast(1),
+        height = obj.optInt("h", 500).coerceAtLeast(1),
+        fps = fr,
+        cycleSec = span / fr,
+      )
+    } catch (_: Exception) {
+      null
+    }
   }
 
   fun loadCustomExtension(): String {
@@ -45,12 +86,16 @@ class ScriptRepository(private val context: Context) {
       buildList {
         for (i in 0 until arr.length()) {
           val obj = arr.getJSONObject(i)
+          val rawType = obj.optString("sourceType", AnimationSourceType.THREEJS.code)
+          val srcType = AnimationSourceType.entries.firstOrNull { it.code == rawType }
+            ?: AnimationSourceType.THREEJS
           add(
             SavedScript(
               id = obj.getString("id"),
               title = obj.getString("title"),
               code = obj.getString("code"),
               updatedAt = obj.optLong("updatedAt", System.currentTimeMillis()),
+              sourceType = srcType,
             )
           )
         }
@@ -60,7 +105,11 @@ class ScriptRepository(private val context: Context) {
     }
   }
 
-  fun saveScriptToLibrary(title: String, code: String): List<SavedScript> {
+  fun saveScriptToLibrary(
+    title: String,
+    code: String,
+    sourceType: AnimationSourceType = AnimationSourceType.THREEJS,
+  ): List<SavedScript> {
     val list = getSavedScripts().toMutableList()
     val cleanTitle = title.trim().ifBlank { "Adegan Tanpa Judul" }
     val existingIdx = list.indexOfFirst { it.title.equals(cleanTitle, ignoreCase = true) }
@@ -69,6 +118,7 @@ class ScriptRepository(private val context: Context) {
       title = cleanTitle,
       code = code,
       updatedAt = System.currentTimeMillis(),
+      sourceType = sourceType,
     )
     if (existingIdx >= 0) list[existingIdx] = item else list.add(0, item)
     writeScripts(list)
@@ -90,6 +140,7 @@ class ScriptRepository(private val context: Context) {
           put("title", item.title)
           put("code", item.code)
           put("updatedAt", item.updatedAt)
+          put("sourceType", item.sourceType.code)
         }
       )
     }
