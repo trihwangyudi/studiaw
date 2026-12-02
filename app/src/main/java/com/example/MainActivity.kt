@@ -1,12 +1,14 @@
 package com.example
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -40,6 +42,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -140,6 +143,18 @@ private fun GhibliStudioApp(viewModel: StudioViewModel) {
     pendingExportVideoUri = null
   }
 
+  val activity = context as? Activity
+  DisposableEffect(uiState.isPreviewPlaying, activity) {
+    if (uiState.isPreviewPlaying) {
+      activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    } else {
+      activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+    onDispose {
+      activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+  }
+
   LaunchedEffect(uiState.toastMessage) {
     val msg = uiState.toastMessage ?: return@LaunchedEffect
     snackbarHostState.showSnackbar(msg)
@@ -238,6 +253,7 @@ private fun GhibliStudioApp(viewModel: StudioViewModel) {
               onDurationChanged = { viewModel.setDurationText(it) },
               onDurationCommit = { viewModel.commitDurationAndRun() },
               onSelectMode = { viewModel.setRenderMode(it) },
+              onSelectBatchSize = { viewModel.setBatchSize(it) },
               onPickAudio = { pickAudioLauncher.launch(arrayOf("audio/*")) },
               onClearAudio = { viewModel.clearAudio() },
               onMatchDurationToAudio = { viewModel.matchDurationToAudio() },

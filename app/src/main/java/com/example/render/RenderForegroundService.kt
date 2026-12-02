@@ -100,15 +100,23 @@ class RenderForegroundService : Service() {
 
       engineHost.updateRenderPhase(RenderPhase.Preparing("Menyiapkan kanvas & encoder latar belakang…"))
       engineHost.renderCallbacks = object : EngineHost.RenderCallbacks {
-        override fun onProgress(progress: Float, frame: Int, total: Int, etaSec: Int) {
+        override fun onProgress(
+          progress: Float,
+          frame: Int,
+          total: Int,
+          etaSec: Int,
+          currentBatch: Int,
+          totalBatches: Int,
+        ) {
           val pct = (progress * 100).toInt().coerceIn(0, 100)
           val etaTxt = if (etaSec >= 0) " • Sisa ~${etaSec} dtk" else ""
+          val batchTxt = if (totalBatches > 1) "Batch $currentBatch/$totalBatches • " else ""
           runCatching {
             notificationManager.notify(
               NOTIF_ID_PROGRESS,
               buildProgressNotification(
                 title = "Merender Animasi ($pct%)",
-                detail = "Frame $frame/$total$etaTxt (Layar padam aman)",
+                detail = "${batchTxt}Frame $frame/$total$etaTxt (Layar padam aman)",
                 progress = pct,
                 indeterminate = false,
               ),
@@ -116,12 +124,12 @@ class RenderForegroundService : Service() {
           }
         }
 
-        override fun onVideoReady(rawFile: File, ext: String) {
+        override fun onVideoBatchesReady(batchFiles: List<File>, ext: String) {
           serviceScope.launch {
             try {
               val result = VideoAudioMuxer.finalizeAndExport(
                 context = applicationContext,
-                rawVideoFile = rawFile,
+                rawVideoBatches = batchFiles,
                 rawExt = ext,
                 audioConfig = activeAudioConfig,
                 targetDurationSec = activeDuration,
@@ -134,7 +142,7 @@ class RenderForegroundService : Service() {
                   notificationManager.notify(
                     NOTIF_ID_PROGRESS,
                     buildProgressNotification(
-                      title = "Menggabungkan & Menyimpan MP4",
+                      title = "Menyatukan & Menyimpan MP4",
                       detail = msg,
                       progress = (pct * 100).toInt(),
                       indeterminate = false,
@@ -142,7 +150,7 @@ class RenderForegroundService : Service() {
                   )
                 }
               }
-              rawFile.delete()
+              batchFiles.forEach { runCatching { it.delete() } }
               val completed = RenderPhase.Completed(
                 outputUri = result.uri,
                 fileName = result.fileName,
@@ -153,6 +161,7 @@ class RenderForegroundService : Service() {
               postCompletionNotification(result.fileName, result.hasAudio)
               cleanupAndStop(completed)
             } catch (t: Throwable) {
+              batchFiles.forEach { runCatching { it.delete() } }
               cleanupAndStop(RenderPhase.Error("Gagal menggabungkan MP4/Audio: ${t.message}"))
             }
           }
@@ -178,9 +187,9 @@ class RenderForegroundService : Service() {
   private fun acquireWakeLock() {
     if (wakeLock?.isHeld == true) return
     val pm = getSystemService(PowerManager::class.java)
-    wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "GhibliStudio:RenderWakeLock").apply {
+    wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "StudiawInc:RenderWakeLock").apply {
       setReferenceCounted(false)
-      acquire(60 * 60 * 1000L)
+      acquire(4 * 60 * 60 * 1000L)
     }
   }
 
@@ -193,7 +202,7 @@ class RenderForegroundService : Service() {
       val reader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2)
       imageReader = reader
       val vd = dm.createVirtualDisplay(
-        "GhibliStudioOffscreen",
+        "StudiawIncOffscreen",
         w,
         h,
         160,
@@ -313,7 +322,7 @@ class RenderForegroundService : Service() {
     val notif = NotificationCompat.Builder(this, CHANNEL_ID_DONE)
       .setSmallIcon(android.R.drawable.stat_sys_download_done)
       .setContentTitle("Render Selesai!")
-      .setContentText("$fileName$audioBadge tersimpan di Movies/Ghibli Studio")
+      .setContentText("$fileName$audioBadge tersimpan di Movies/studiaw inc")
       .setContentIntent(openIntent)
       .setAutoCancel(true)
       .build()
@@ -350,6 +359,7 @@ class RenderForegroundService : Service() {
       durationSec: Int,
       fps: Int,
       modeCode: String,
+      batchSizeFrames: Int,
       audioConfig: AudioBundleConfig?,
     ) {
       val host = EngineHost.get(context)
@@ -362,6 +372,7 @@ class RenderForegroundService : Service() {
         durationSec = durationSec,
         fps = fps,
         modeCode = modeCode,
+        batchSizeFrames = batchSizeFrames,
         audioConfig = audioConfig,
       )
       val intent = Intent(context, RenderForegroundService::class.java).apply {

@@ -29,7 +29,7 @@ object VideoAudioMuxer {
 
   fun finalizeAndExport(
     context: Context,
-    rawVideoFile: File,
+    rawVideoBatches: List<File>,
     rawExt: String,
     audioConfig: AudioBundleConfig?,
     targetDurationSec: Int,
@@ -38,17 +38,19 @@ object VideoAudioMuxer {
     fps: Int,
     onStatus: (Float, String) -> Unit,
   ): ExportResult {
-    val safeName = "ghibli_2.5d_${width}x${height}_${fps}fps_${System.currentTimeMillis() / 1000}"
-    val hasAudioUri = audioConfig?.uri != null && rawExt.equals("mp4", ignoreCase = true)
+    require(rawVideoBatches.isNotEmpty()) { "Tidak ada file batch video untuk digabungkan." }
+    val safeName = "studiaw_${width}x${height}_${fps}fps_${System.currentTimeMillis() / 1000}"
+    val isMp4 = rawExt.equals("mp4", ignoreCase = true)
+    val hasAudioUri = audioConfig?.uri != null && isMp4
 
-    val finalTempFile = File(context.cacheDir, "final_output.${if (hasAudioUri || rawExt == "mp4") "mp4" else rawExt}")
+    val finalTempFile = File(context.cacheDir, "final_output.${if (hasAudioUri || isMp4) "mp4" else rawExt}")
     if (finalTempFile.exists()) finalTempFile.delete()
 
     var actuallyMergedAudio = false
+    val targetDurationUs = targetDurationSec.coerceAtLeast(1) * 1_000_000L
 
     if (hasAudioUri) {
       val audioUri = audioConfig!!.uri!!
-      val targetDurationUs = targetDurationSec.coerceAtLeast(1) * 1_000_000L
       val tempAacFile = File(context.cacheDir, "temp_audio_aac.m4a")
       if (tempAacFile.exists()) tempAacFile.delete()
 
@@ -60,30 +62,50 @@ object VideoAudioMuxer {
         targetDurationUs = targetDurationUs,
         loopIfShorter = audioConfig.loopIfShorter,
         fadeOutEnd = audioConfig.fadeOutEnd,
-        onProgress = { p -> onStatus(0.15f + p * 0.45f, "Memproses audio (${(p * 100).toInt()}%)…") },
+        onProgress = { p -> onStatus(0.15f + p * 0.40f, "Memproses audio (${(p * 100).toInt()}%)…") },
       )
 
       if (audioPrepared) {
-        onStatus(0.65f, "Menggabungkan video & audio menjadi MP4…")
-        muxVideoAndAudioMp4(
-          videoFile = rawVideoFile,
+        val batchTxt = if (rawVideoBatches.size > 1) "${rawVideoBatches.size} batch video + audio" else "video + audio"
+        onStatus(0.60f, "Menggabungkan $batchTxt menjadi MP4…")
+        muxBatchesAndOptionalAudioMp4(
+          videoBatches = rawVideoBatches,
           audioFile = tempAacFile,
           outFile = finalTempFile,
           targetDurationUs = targetDurationUs,
-          onProgress = { p -> onStatus(0.65f + p * 0.25f, "Menggabungkan trek (${(p * 100).toInt()}%)…") },
+          fps = fps,
+          onProgress = { p -> onStatus(0.60f + p * 0.30f, "Menyatukan trek (${(p * 100).toInt()}%)…") },
         )
         actuallyMergedAudio = true
       } else {
-        // Fallback: copy video cleanly if audio file had no readable audio track
-        onStatus(0.65f, "Trek audio tidak terbaca, menyimpan video saja…")
-        remuxVideoOnlyMp4(rawVideoFile, finalTempFile)
+        onStatus(0.60f, "Trek audio tidak terbaca, menyatukan batch video saja…")
+        muxBatchesAndOptionalAudioMp4(
+          videoBatches = rawVideoBatches,
+          audioFile = null,
+          outFile = finalTempFile,
+          targetDurationUs = targetDurationUs,
+          fps = fps,
+          onProgress = { p -> onStatus(0.60f + p * 0.30f, "Menyatukan batch video (${(p * 100).toInt()}%)…") },
+        )
       }
       tempAacFile.delete()
-    } else if (rawExt.equals("mp4", ignoreCase = true)) {
-      onStatus(0.55f, "Menyusun struktur MP4 standar…")
-      remuxVideoOnlyMp4(rawVideoFile, finalTempFile)
+    } else if (isMp4) {
+      val msg = if (rawVideoBatches.size > 1) {
+        "Menyatukan ${rawVideoBatches.size} batch menjadi 1 MP4…"
+      } else {
+        "Menyusun struktur MP4 standar…"
+      }
+      onStatus(0.45f, msg)
+      muxBatchesAndOptionalAudioMp4(
+        videoBatches = rawVideoBatches,
+        audioFile = null,
+        outFile = finalTempFile,
+        targetDurationUs = targetDurationUs,
+        fps = fps,
+        onProgress = { p -> onStatus(0.45f + p * 0.45f, "Menyatukan batch MP4 (${(p * 100).toInt()}%)…") },
+      )
     } else {
-      rawVideoFile.copyTo(finalTempFile, overwrite = true)
+      rawVideoBatches.first().copyTo(finalTempFile, overwrite = true)
     }
 
     onStatus(0.92f, "Menyimpan hasil ke folder Movies…")
@@ -98,106 +120,125 @@ object VideoAudioMuxer {
     )
   }
 
-  private fun remuxVideoOnlyMp4(videoFile: File, outFile: File) {
-    val extractor = MediaExtractor()
-    var muxer: MediaMuxer? = null
-    try {
-      extractor.setDataSource(videoFile.absolutePath)
-      val videoIdx = findTrackIndex(extractor, "video/")
-      if (videoIdx < 0) {
-        videoFile.copyTo(outFile, overwrite = true)
-        return
-      }
-      extractor.selectTrack(videoIdx)
-      val format = extractor.getTrackFormat(videoIdx)
-      muxer = MediaMuxer(outFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-      val outTrack = muxer.addTrack(format)
-      muxer.start()
-
-      val buffer = ByteBuffer.allocate(1024 * 1024)
-      val info = MediaCodec.BufferInfo()
-      while (true) {
-        val sampleSize = extractor.readSampleData(buffer, 0)
-        if (sampleSize < 0) break
-        info.offset = 0
-        info.size = sampleSize
-        info.presentationTimeUs = extractor.sampleTime
-        info.flags = mapExtractorFlags(extractor.sampleFlags)
-        muxer.writeSampleData(outTrack, buffer, info)
-        extractor.advance()
-      }
-      muxer.stop()
-    } finally {
-      try { muxer?.release() } catch (_: Exception) {}
-      try { extractor.release() } catch (_: Exception) {}
-    }
-  }
-
-  private fun muxVideoAndAudioMp4(
-    videoFile: File,
-    audioFile: File,
+  private fun muxBatchesAndOptionalAudioMp4(
+    videoBatches: List<File>,
+    audioFile: File?,
     outFile: File,
     targetDurationUs: Long,
+    fps: Int,
     onProgress: (Float) -> Unit,
   ) {
-    val vExtractor = MediaExtractor()
-    val aExtractor = MediaExtractor()
+    var vExtractor: MediaExtractor? = null
+    val aExtractor = if (audioFile != null) MediaExtractor() else null
     var muxer: MediaMuxer? = null
+
     try {
-      vExtractor.setDataSource(videoFile.absolutePath)
-      aExtractor.setDataSource(audioFile.absolutePath)
-
-      val vTrackIdx = findTrackIndex(vExtractor, "video/")
-      val aTrackIdx = findTrackIndex(aExtractor, "audio/")
-      if (vTrackIdx < 0) throw IllegalStateException("Trek video tidak ditemukan.")
-      if (aTrackIdx < 0) {
-        remuxVideoOnlyMp4(videoFile, outFile)
-        return
+      val firstExtractor = MediaExtractor()
+      firstExtractor.setDataSource(videoBatches[0].absolutePath)
+      val firstVIdx = findTrackIndex(firstExtractor, "video/")
+      if (firstVIdx < 0) {
+        firstExtractor.release()
+        throw IllegalStateException("Trek video tidak ditemukan pada batch pertama.")
       }
-
-      vExtractor.selectTrack(vTrackIdx)
-      aExtractor.selectTrack(aTrackIdx)
+      firstExtractor.selectTrack(firstVIdx)
+      vExtractor = firstExtractor
 
       muxer = MediaMuxer(outFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-      val outVideoTrack = muxer.addTrack(vExtractor.getTrackFormat(vTrackIdx))
-      val outAudioTrack = muxer.addTrack(aExtractor.getTrackFormat(aTrackIdx))
+      val outVideoTrack = muxer.addTrack(firstExtractor.getTrackFormat(firstVIdx))
+
+      var outAudioTrack = -1
+      if (aExtractor != null && audioFile != null) {
+        aExtractor.setDataSource(audioFile.absolutePath)
+        val aIdx = findTrackIndex(aExtractor, "audio/")
+        if (aIdx >= 0) {
+          aExtractor.selectTrack(aIdx)
+          outAudioTrack = muxer.addTrack(aExtractor.getTrackFormat(aIdx))
+        }
+      }
+
       muxer.start()
 
       val vBuf = ByteBuffer.allocate(1024 * 1024)
       val aBuf = ByteBuffer.allocate(256 * 1024)
       val info = MediaCodec.BufferInfo()
 
+      val frameStepUs = (1_000_000.0 / fps.coerceAtLeast(1)).toLong().coerceAtLeast(1000L)
+      var batchIdx = 0
+      var batchPtsOffsetUs = 0L
+      var lastWrittenVideoPtsUs = -1L
+
       var videoDone = false
-      var audioDone = false
+      var audioDone = outAudioTrack < 0
       var lastReportedPct = -1f
 
-      while (!videoDone || !audioDone) {
-        val vTime = if (!videoDone) vExtractor.sampleTime else Long.MAX_VALUE
-        val aTime = if (!audioDone) aExtractor.sampleTime else Long.MAX_VALUE
+      fun advanceToNextBatch(): Boolean {
+        try { vExtractor?.release() } catch (_: Exception) {}
+        vExtractor = null
+        while (true) {
+          batchIdx++
+          if (batchIdx >= videoBatches.size) return false
+          batchPtsOffsetUs = if (lastWrittenVideoPtsUs >= 0L) lastWrittenVideoPtsUs + frameStepUs else 0L
+          val nextExt = MediaExtractor()
+          nextExt.setDataSource(videoBatches[batchIdx].absolutePath)
+          val vIdx = findTrackIndex(nextExt, "video/")
+          if (vIdx >= 0) {
+            nextExt.selectTrack(vIdx)
+            if (nextExt.sampleTime >= 0L) {
+              vExtractor = nextExt
+              return true
+            }
+          }
+          nextExt.release()
+        }
+      }
 
-        if (vTime < 0L) videoDone = true
-        if (aTime < 0L || aTime > targetDurationUs) audioDone = true
+      while (!videoDone || !audioDone) {
+        var vTime = Long.MAX_VALUE
+        if (!videoDone) {
+          var rawVTime = vExtractor?.sampleTime ?: -1L
+          if (rawVTime < 0L) {
+            if (!advanceToNextBatch()) {
+              videoDone = true
+            } else {
+              rawVTime = vExtractor?.sampleTime ?: -1L
+            }
+          }
+          if (!videoDone && rawVTime >= 0L) {
+            vTime = maxOf(batchPtsOffsetUs + rawVTime, lastWrittenVideoPtsUs + 1L)
+          }
+        }
+
+        val aTime = if (!audioDone && aExtractor != null) aExtractor.sampleTime else Long.MAX_VALUE
+        if (!audioDone && (aTime < 0L || aTime > targetDurationUs)) {
+          audioDone = true
+        }
         if (videoDone && audioDone) break
 
         val writeVideo = !videoDone && (audioDone || vTime <= aTime)
         if (writeVideo) {
-          val size = vExtractor.readSampleData(vBuf, 0)
+          val ext = vExtractor
+          val size = ext?.readSampleData(vBuf, 0) ?: -1
           if (size < 0) {
-            videoDone = true
+            if (!advanceToNextBatch()) {
+              videoDone = true
+            }
           } else {
             info.offset = 0
             info.size = size
             info.presentationTimeUs = vTime
-            info.flags = mapExtractorFlags(vExtractor.sampleFlags)
+            info.flags = mapExtractorFlags(ext!!.sampleFlags)
             muxer.writeSampleData(outVideoTrack, vBuf, info)
-            vExtractor.advance()
-            val pct = (vTime.toFloat() / targetDurationUs.toFloat()).coerceIn(0f, 1f)
-            if (pct - lastReportedPct >= 0.05f) {
+            lastWrittenVideoPtsUs = vTime
+            ext.advance()
+
+            val totalApproxUs = maxOf(targetDurationUs, vTime)
+            val pct = (vTime.toFloat() / totalApproxUs.toFloat()).coerceIn(0f, 1f)
+            if (pct - lastReportedPct >= 0.04f) {
               lastReportedPct = pct
               onProgress(pct)
             }
           }
-        } else if (!audioDone) {
+        } else if (!audioDone && aExtractor != null) {
           val size = aExtractor.readSampleData(aBuf, 0)
           if (size < 0) {
             audioDone = true
@@ -211,12 +252,13 @@ object VideoAudioMuxer {
           }
         }
       }
+
       muxer.stop()
       onProgress(1f)
     } finally {
       try { muxer?.release() } catch (_: Exception) {}
-      try { vExtractor.release() } catch (_: Exception) {}
-      try { aExtractor.release() } catch (_: Exception) {}
+      try { vExtractor?.release() } catch (_: Exception) {}
+      try { aExtractor?.release() } catch (_: Exception) {}
     }
   }
 
@@ -545,7 +587,7 @@ object VideoAudioMuxer {
       val values = ContentValues().apply {
         put(MediaStore.Video.Media.DISPLAY_NAME, fileName)
         put(MediaStore.Video.Media.MIME_TYPE, mimeType)
-        put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/Ghibli Studio")
+        put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/studiaw inc")
         put(MediaStore.Video.Media.IS_PENDING, 1)
       }
       val resolver = context.contentResolver
@@ -563,13 +605,13 @@ object VideoAudioMuxer {
           fileName = fileName,
           sizeBytes = sizeBytes,
           hasAudio = hasAudio,
-          locationLabel = "Movies/Ghibli Studio/$fileName",
+          locationLabel = "Movies/studiaw inc/$fileName",
         )
       }
     }
 
     // Fallback for API 24-28 (no storage permission needed)
-    val moviesDir = File(context.getExternalFilesDir(Environment.DIRECTORY_MOVIES), "GhibliStudio")
+    val moviesDir = File(context.getExternalFilesDir(Environment.DIRECTORY_MOVIES), "studiaw inc")
     moviesDir.mkdirs()
     val dest = File(moviesDir, fileName)
     sourceFile.copyTo(dest, overwrite = true)

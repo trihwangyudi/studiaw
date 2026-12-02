@@ -64,6 +64,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.example.render.BatchSizeOption
 import com.example.render.FpsOption
 import com.example.render.RenderMode
 import com.example.render.RenderPhase
@@ -97,6 +98,7 @@ fun StudioScreen(
   onDurationChanged: (String) -> Unit,
   onDurationCommit: () -> Unit,
   onSelectMode: (RenderMode) -> Unit,
+  onSelectBatchSize: (BatchSizeOption) -> Unit,
   onPickAudio: () -> Unit,
   onClearAudio: () -> Unit,
   onMatchDurationToAudio: () -> Unit,
@@ -178,6 +180,7 @@ fun StudioScreen(
             onDurationChanged = onDurationChanged,
             onDurationCommit = onDurationCommit,
             onSelectMode = onSelectMode,
+            onSelectBatchSize = onSelectBatchSize,
           )
           AudioBundleCard(
             uiState = uiState,
@@ -229,6 +232,7 @@ fun StudioScreen(
           onDurationChanged = onDurationChanged,
           onDurationCommit = onDurationCommit,
           onSelectMode = onSelectMode,
+          onSelectBatchSize = onSelectBatchSize,
         )
         AudioBundleCard(
           uiState = uiState,
@@ -604,8 +608,13 @@ private fun UnifiedRenderSection(
         is RenderPhase.RenderingFrames -> {
           val pct = (renderPhase.progress * 100).toInt()
           val etaText = if (renderPhase.etaSeconds >= 0) "Sisa ~${renderPhase.etaSeconds} dtk" else "Menghitung ETA…"
+          val batchPrefix = if (renderPhase.totalBatches > 1) {
+            "Batch ${renderPhase.currentBatch}/${renderPhase.totalBatches} • "
+          } else {
+            ""
+          }
           Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Merender Frame ($pct%)", style = MaterialTheme.typography.titleSmall)
+            Text("${batchPrefix}Merender ($pct%)", style = MaterialTheme.typography.titleSmall)
             Text("${renderPhase.currentFrame}/${renderPhase.totalFrames}", style = MaterialTheme.typography.labelSmall)
           }
           LinearProgressIndicator(

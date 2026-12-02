@@ -6,6 +6,7 @@ import android.widget.FrameLayout
 import androidx.lifecycle.AndroidViewModel
 import com.example.render.AudioBundleConfig
 import com.example.render.AudioPreviewPlayer
+import com.example.render.BatchSizeOption
 import com.example.render.EngineHost
 import com.example.render.FpsOption
 import com.example.render.RenderForegroundService
@@ -29,13 +30,14 @@ data class StudioUiState(
   val ssaaOption: SsaaOption = SsaaOption.SMOOTH_135X,
   val durationSecText: String = "24",
   val renderMode: RenderMode = RenderMode.OFFLINE_MP4,
+  val batchSizeOption: BatchSizeOption = BatchSizeOption.BALANCED_5000,
   val isPreviewPlaying: Boolean = false,
   val audioConfig: AudioBundleConfig = AudioBundleConfig(),
   val savedScripts: List<SavedScript> = emptyList(),
   val toastMessage: String? = null,
 ) {
   val durationSec: Int
-    get() = (durationSecText.toIntOrNull() ?: 24).coerceIn(1, 600)
+    get() = (durationSecText.toIntOrNull() ?: 24).coerceIn(1, 7200)
 }
 
 class StudioViewModel(application: Application) : AndroidViewModel(application) {
@@ -119,7 +121,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun setDurationText(text: String) {
-    val filtered = text.filter { it.isDigit() }.take(3)
+    val filtered = text.filter { it.isDigit() }.take(4)
     _uiState.update { it.copy(durationSecText = filtered) }
   }
 
@@ -131,6 +133,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
   fun setRenderMode(mode: RenderMode) {
     _uiState.update { it.copy(renderMode = mode) }
+  }
+
+  fun setBatchSize(option: BatchSizeOption) {
+    _uiState.update { it.copy(batchSizeOption = option) }
   }
 
   fun runScene() {
@@ -258,7 +264,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   fun matchDurationToAudio() {
     val durMs = _uiState.value.audioConfig.durationMs
     if (durMs <= 0L) return
-    val sec = (durMs / 1000.0).roundToInt().coerceIn(1, 600)
+    val sec = (durMs / 1000.0).roundToInt().coerceIn(1, 7200)
     _uiState.update { it.copy(durationSecText = sec.toString()) }
     runScene()
     showMessage("Durasi video disamakan dengan audio ($sec detik).")
@@ -278,6 +284,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
       durationSec = s.durationSec,
       fps = s.fpsOption.fps,
       modeCode = s.renderMode.code,
+      batchSizeFrames = s.batchSizeOption.frames,
       audioConfig = if (s.audioConfig.uri != null) s.audioConfig else null,
     )
   }

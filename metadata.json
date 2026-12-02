@@ -1,5 +1,5 @@
 {
-  "name": "Ghibli Studio",
+  "name": "studiaw inc",
   "description": "Studio animasi 2.5D berbasis Three.js dan GhibliEngine dengan render latar belakang saat layar padam serta penggabungan audio ke MP4.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

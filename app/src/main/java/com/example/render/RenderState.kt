@@ -31,6 +31,12 @@ enum class RenderMode(val code: String, val label: String) {
   REALTIME("rt", "Real-time (Rekam kanvas)"),
 }
 
+enum class BatchSizeOption(val frames: Int, val label: String) {
+  BALANCED_5000(5000, "5.000 frame/batch (Standar)"),
+  ULTRA_LOW_RAM_2500(2500, "2.500 frame/batch (Hemat RAM)"),
+  OFF(0, "Tanpa Batch (1 file)"),
+}
+
 data class AudioBundleConfig(
   val uri: Uri? = null,
   val displayName: String = "",
@@ -57,6 +63,8 @@ sealed interface RenderPhase {
     val currentFrame: Int,
     val totalFrames: Int,
     val etaSeconds: Int,
+    val currentBatch: Int = 1,
+    val totalBatches: Int = 1,
   ) : RenderPhase
 
   data class MuxingAudio(

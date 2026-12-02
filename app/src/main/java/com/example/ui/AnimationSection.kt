@@ -61,12 +61,14 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.render.BatchSizeOption
 import com.example.render.FpsOption
 import com.example.render.RenderMode
 import com.example.render.SavedScript
 import com.example.render.SsaaOption
 import com.example.render.VideoResolution
 import com.example.ui.theme.JetBrainsMonoFamily
+import kotlin.math.ceil
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -87,6 +89,7 @@ fun AnimationSectionCard(
   onDurationChanged: (String) -> Unit,
   onDurationCommit: () -> Unit,
   onSelectMode: (RenderMode) -> Unit,
+  onSelectBatchSize: (BatchSizeOption) -> Unit,
 ) {
   val focusManager = LocalFocusManager.current
   var isCodeExpanded by rememberSaveable { mutableStateOf(false) }
@@ -335,6 +338,17 @@ fun AnimationSectionCard(
             }
           }
 
+          val totalFrames = uiState.durationSec * uiState.fpsOption.fps
+          val batchFrames = uiState.batchSizeOption.frames
+          val totalBatches = if (batchFrames > 0) ceil(totalFrames.toDouble() / batchFrames).toInt().coerceAtLeast(1) else 1
+          val mins = uiState.durationSec / 60
+          val remSecs = uiState.durationSec % 60
+          Text(
+            text = "Total: $mins mnt $remSecs dtk • $totalFrames frame • $totalBatches batch",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.secondary,
+          )
+
           Text("Mode Encode", style = MaterialTheme.typography.labelMedium)
           FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             RenderMode.entries.forEach { mode ->
@@ -344,6 +358,20 @@ fun AnimationSectionCard(
                 enabled = !isRendering,
                 label = { Text(mode.label) },
               )
+            }
+          }
+
+          if (uiState.renderMode == RenderMode.OFFLINE_MP4) {
+            Text("Pembagian Batch Render (Hemat RAM)", style = MaterialTheme.typography.labelMedium)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+              BatchSizeOption.entries.forEach { opt ->
+                FilterChip(
+                  selected = uiState.batchSizeOption == opt,
+                  onClick = { onSelectBatchSize(opt) },
+                  enabled = !isRendering,
+                  label = { Text(opt.label) },
+                )
+              }
             }
           }
         }

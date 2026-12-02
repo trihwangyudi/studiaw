@@ -211,7 +211,7 @@
       cancelRequested = true;
     },
 
-    async startRender(code, extCode, w, h, ssaa, dur, fps, mode) {
+    async startRender(code, extCode, w, h, ssaa, dur, fps, mode, batchSize) {
       if (rendering) return;
       rendering = true;
       cancelRequested = false;
@@ -232,7 +232,7 @@
         const canWebCodecs = !!(window.VideoEncoder && window.VideoFrame && window.Mp4Muxer);
 
         if (mode === "off" && canWebCodecs) {
-          await runOfflineWebCodecs(f, durationSec);
+          await runOfflineWebCodecs(f, durationSec, batchSize);
         } else {
           await runRealtimeRecorder(f, durationSec);
         }
@@ -250,8 +250,11 @@
     }
   };
 
-  async function runOfflineWebCodecs(f, durationSec) {
+  async function runOfflineWebCodecs(f, durationSec, batchSize) {
     const total = Math.max(1, Math.round(f * durationSec));
+    const effectiveBatch = (batchSize && batchSize > 0) ? Math.max(240, batchSize) : total;
+    const totalBatches = Math.max(1, Math.ceil(total / effectiveBatch));
+
     const bitrate = Math.min(16_000_000, Math.max(5_000_000, Math.round(curW * curH * f * 0.12)));
     const baseCfg = {
       width: curW,
@@ -276,69 +279,86 @@
       throw new Error("Encoder H.264 tidak didukung pada resolusi ini. Coba turunkan ke 1280x720 atau gunakan mode Real-time.");
     }
 
-    window.AndroidBridge.beginVideoStream("mp4");
-
-    const mux = new Mp4Muxer.Muxer({
-      target: new Mp4Muxer.StreamTarget({
-        onData: (data, position) => {
-          window.AndroidBridge.writeVideoChunk(uint8ToBase64(data), position);
-        },
-        chunked: true,
-        chunkSize: 512 * 1024
-      }),
-      video: { codec: "avc", width: curW, height: curH },
-      fastStart: false
-    });
-
-    let encError = null;
-    const enc = new VideoEncoder({
-      output: (chunk, meta) => mux.addVideoChunk(chunk, meta),
-      error: (e) => { encError = e; }
-    });
-    enc.configure(cfg);
-
     const tStart = performance.now();
-    for (let i = 0; i < total; i++) {
-      if (cancelRequested) {
-        try { enc.close(); } catch (e) {}
-        throw new Error("CANCELLED");
-      }
-      if (encError) throw encError;
 
-      frameFn(i / f, i);
-      const vf = new VideoFrame(cv, {
-        timestamp: Math.round((i * 1e6) / f),
-        duration: Math.round(1e6 / f)
+    for (let b = 0; b < totalBatches; b++) {
+      const batchStart = b * effectiveBatch;
+      const batchEnd = Math.min(total, batchStart + effectiveBatch);
+
+      window.AndroidBridge.beginVideoBatch(b, "mp4");
+
+      let mux = new Mp4Muxer.Muxer({
+        target: new Mp4Muxer.StreamTarget({
+          onData: (data, position) => {
+            window.AndroidBridge.writeVideoChunk(uint8ToBase64(data), position);
+          },
+          chunked: true,
+          chunkSize: 512 * 1024
+        }),
+        video: { codec: "avc", width: curW, height: curH },
+        fastStart: false
       });
-      enc.encode(vf, { keyFrame: i % (f * 2) === 0 });
-      vf.close();
 
-      while (enc.encodeQueueSize > 4) {
+      let encError = null;
+      let enc = new VideoEncoder({
+        output: (chunk, meta) => mux.addVideoChunk(chunk, meta),
+        error: (e) => { encError = e; }
+      });
+      enc.configure(cfg);
+
+      for (let i = batchStart; i < batchEnd; i++) {
         if (cancelRequested) {
           try { enc.close(); } catch (e) {}
           throw new Error("CANCELLED");
         }
-        await new Promise(r => setTimeout(r, 4));
+        if (encError) throw encError;
+
+        frameFn(i / f, i);
+        const localIdx = i - batchStart;
+        const vf = new VideoFrame(cv, {
+          timestamp: Math.round((localIdx * 1e6) / f),
+          duration: Math.round(1e6 / f)
+        });
+        enc.encode(vf, { keyFrame: localIdx === 0 || (localIdx % (f * 2) === 0) });
+        vf.close();
+
+        while (enc.encodeQueueSize > 4) {
+          if (cancelRequested) {
+            try { enc.close(); } catch (e) {}
+            throw new Error("CANCELLED");
+          }
+          await new Promise(r => setTimeout(r, 4));
+        }
+
+        if (i % 4 === 0 || i === batchEnd - 1) {
+          const pct = (i + 1) / total;
+          const elapsed = (performance.now() - tStart) / 1000;
+          const eta = i > 6 ? Math.max(0, Math.round((elapsed / (i + 1)) * (total - i - 1))) : -1;
+          window.AndroidBridge.onRenderProgress(pct, i + 1, total, eta, b + 1, totalBatches);
+          await new Promise(r => setTimeout(r, 0));
+        }
       }
 
-      if (i % 4 === 0 || i === total - 1) {
-        const pct = (i + 1) / total;
-        const elapsed = (performance.now() - tStart) / 1000;
-        const eta = i > 6 ? Math.max(0, Math.round((elapsed / (i + 1)) * (total - i - 1))) : -1;
-        window.AndroidBridge.onRenderProgress(pct, i + 1, total, eta);
-        await new Promise(r => setTimeout(r, 0));
+      if (cancelRequested) {
+        try { enc.close(); } catch (e) {}
+        throw new Error("CANCELLED");
+      }
+
+      await enc.flush();
+      enc.close();
+      mux.finalize();
+      enc = null;
+      mux = null;
+
+      window.AndroidBridge.finishVideoBatch(b, "mp4");
+
+      // Yield briefly between batches so Chromium GC & hardware encoder release RAM cleanly
+      if (b < totalBatches - 1) {
+        await new Promise(r => setTimeout(r, 220));
       }
     }
 
-    if (cancelRequested) {
-      try { enc.close(); } catch (e) {}
-      throw new Error("CANCELLED");
-    }
-
-    await enc.flush();
-    enc.close();
-    mux.finalize();
-    window.AndroidBridge.finishVideoStream("mp4");
+    window.AndroidBridge.finishAllVideoBatches("mp4");
   }
 
   async function runRealtimeRecorder(f, durationSec) {
@@ -369,7 +389,7 @@
         const t = (now - t0) / 1000;
         if (t >= durationSec) { resolve(); return; }
         frameFn(t, Math.round(t * f));
-        window.AndroidBridge.onRenderProgress(Math.min(0.99, t / durationSec), Math.round(t * f), Math.round(durationSec * f), Math.max(0, Math.round(durationSec - t)));
+        window.AndroidBridge.onRenderProgress(Math.min(0.99, t / durationSec), Math.round(t * f), Math.round(durationSec * f), Math.max(0, Math.round(durationSec - t)), 1, 1);
         setTimeout(() => step(performance.now()), Math.max(4, Math.floor(1000 / f)));
       }
       step(performance.now());
@@ -380,13 +400,14 @@
     const ext = mime.includes("mp4") ? "mp4" : "webm";
     const blob = new Blob(parts, { type: mime.split(";")[0] });
     const buf = new Uint8Array(await blob.arrayBuffer());
-    window.AndroidBridge.beginVideoStream(ext);
+    window.AndroidBridge.beginVideoBatch(0, ext);
     const SLICE = 512 * 1024;
     for (let off = 0; off < buf.length; off += SLICE) {
       const slice = buf.subarray(off, Math.min(buf.length, off + SLICE));
       window.AndroidBridge.writeVideoChunk(uint8ToBase64(slice), off);
     }
-    window.AndroidBridge.finishVideoStream(ext);
+    window.AndroidBridge.finishVideoBatch(0, ext);
+    window.AndroidBridge.finishAllVideoBatches(ext);
   }
 
   window.addEventListener("load", () => {

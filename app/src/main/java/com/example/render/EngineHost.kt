@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
 import java.io.File
 import java.io.RandomAccessFile
+import java.util.Locale
 
 data class PendingRenderJob(
   val code: String,
@@ -32,6 +33,7 @@ data class PendingRenderJob(
   val durationSec: Int,
   val fps: Int,
   val modeCode: String,
+  val batchSizeFrames: Int,
   val audioConfig: AudioBundleConfig?,
 )
 
@@ -65,6 +67,8 @@ class EngineHost private constructor(private val appContext: Context) {
   @Volatile
   var pendingRenderJob: PendingRenderJob? = null
 
+  private val batchesDir by lazy { File(appContext.cacheDir, "render_batches") }
+  private val completedBatchFiles = mutableListOf<File>()
   private var streamFile: File? = null
   private var streamRaf: RandomAccessFile? = null
   private val streamLock = Any()
@@ -72,8 +76,8 @@ class EngineHost private constructor(private val appContext: Context) {
   var renderCallbacks: RenderCallbacks? = null
 
   interface RenderCallbacks {
-    fun onProgress(progress: Float, frame: Int, total: Int, etaSec: Int)
-    fun onVideoReady(rawFile: File, ext: String)
+    fun onProgress(progress: Float, frame: Int, total: Int, etaSec: Int, currentBatch: Int, totalBatches: Int)
+    fun onVideoBatchesReady(batchFiles: List<File>, ext: String)
     fun onError(message: String)
     fun onCancelled()
   }
@@ -272,7 +276,7 @@ class EngineHost private constructor(private val appContext: Context) {
         wv.resumeTimers()
         val js = "window.AndroidStudio && window.AndroidStudio.startRender(" +
           "${JSONObject.quote(job.code)}, ${JSONObject.quote(job.extCode)}, " +
-          "${job.width}, ${job.height}, ${job.ssaa}, ${job.durationSec}, ${job.fps}, ${JSONObject.quote(job.modeCode)});"
+          "${job.width}, ${job.height}, ${job.ssaa}, ${job.durationSec}, ${job.fps}, ${JSONObject.quote(job.modeCode)}, ${job.batchSizeFrames});"
         wv.evaluateJavascript(js, null)
       } catch (t: Throwable) {
         _renderPhase.value = RenderPhase.Error("Gagal memulai render WebView: ${t.message}")
@@ -330,11 +334,18 @@ class EngineHost private constructor(private val appContext: Context) {
     }
 
     @JavascriptInterface
-    fun beginVideoStream(ext: String) {
+    fun beginVideoBatch(batchIndex: Int, ext: String) {
       synchronized(streamLock) {
         try { streamRaf?.close() } catch (_: Exception) {}
+        streamRaf = null
+        streamFile = null
+        if (batchIndex == 0) {
+          completedBatchFiles.clear()
+          batchesDir.listFiles()?.forEach { it.delete() }
+        }
+        batchesDir.mkdirs()
         val cleanExt = if (ext.equals("webm", ignoreCase = true)) "webm" else "mp4"
-        val outFile = File(appContext.cacheDir, "render_video_raw.$cleanExt")
+        val outFile = File(batchesDir, String.format(Locale.US, "batch_%04d.%s", batchIndex, cleanExt))
         if (outFile.exists()) outFile.delete()
         streamFile = outFile
         streamRaf = RandomAccessFile(outFile, "rw")
@@ -354,51 +365,71 @@ class EngineHost private constructor(private val appContext: Context) {
     }
 
     @JavascriptInterface
-    fun finishVideoStream(ext: String) {
-      val readyFile: File?
+    fun finishVideoBatch(batchIndex: Int, ext: String) {
       synchronized(streamLock) {
         try { streamRaf?.fd?.sync() } catch (_: Exception) {}
         try { streamRaf?.close() } catch (_: Exception) {}
         streamRaf = null
-        readyFile = streamFile
-      }
-      if (readyFile != null && readyFile.exists()) {
-        renderCallbacks?.onVideoReady(readyFile, ext)
-      } else {
-        renderCallbacks?.onError("File hasil render sementara tidak ditemukan.")
+        val ready = streamFile
+        streamFile = null
+        if (ready != null && ready.exists() && ready.length() > 0L) {
+          completedBatchFiles.add(ready)
+        }
       }
     }
 
     @JavascriptInterface
-    fun onRenderProgress(progress: Float, frame: Int, total: Int, etaSec: Int) {
+    fun finishAllVideoBatches(ext: String) {
+      val files = synchronized(streamLock) {
+        try { streamRaf?.close() } catch (_: Exception) {}
+        streamRaf = null
+        streamFile = null
+        completedBatchFiles.filter { it.exists() && it.length() > 0L }
+      }
+      if (files.isNotEmpty()) {
+        renderCallbacks?.onVideoBatchesReady(files, ext)
+      } else {
+        renderCallbacks?.onError("File hasil render batch tidak ditemukan.")
+      }
+    }
+
+    @JavascriptInterface
+    fun onRenderProgress(progress: Float, frame: Int, total: Int, etaSec: Int, currentBatch: Int, totalBatches: Int) {
       val phase = RenderPhase.RenderingFrames(
         progress = progress.coerceIn(0f, 1f),
         currentFrame = frame,
         totalFrames = total,
         etaSeconds = etaSec,
+        currentBatch = currentBatch.coerceAtLeast(1),
+        totalBatches = totalBatches.coerceAtLeast(1),
       )
       _renderPhase.value = phase
-      renderCallbacks?.onProgress(progress, frame, total, etaSec)
+      renderCallbacks?.onProgress(progress, frame, total, etaSec, phase.currentBatch, phase.totalBatches)
     }
 
     @JavascriptInterface
     fun onRenderError(message: String) {
-      synchronized(streamLock) {
-        try { streamRaf?.close() } catch (_: Exception) {}
-        streamRaf = null
-      }
+      cleanupStreamFilesLocked()
       _renderPhase.value = RenderPhase.Error(message)
       renderCallbacks?.onError(message)
     }
 
     @JavascriptInterface
     fun onRenderCancelled() {
-      synchronized(streamLock) {
-        try { streamRaf?.close() } catch (_: Exception) {}
-        streamRaf = null
-      }
+      cleanupStreamFilesLocked()
       _renderPhase.value = RenderPhase.Cancelled
       renderCallbacks?.onCancelled()
+    }
+  }
+
+  private fun cleanupStreamFilesLocked() {
+    synchronized(streamLock) {
+      try { streamRaf?.close() } catch (_: Exception) {}
+      streamRaf = null
+      streamFile = null
+      completedBatchFiles.forEach { runCatching { it.delete() } }
+      completedBatchFiles.clear()
+      batchesDir.listFiles()?.forEach { runCatching { it.delete() } }
     }
   }
 

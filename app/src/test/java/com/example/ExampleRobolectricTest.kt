@@ -23,7 +23,7 @@ class ExampleRobolectricTest {
   @Test
   fun `app name and default scene assets load cleanly`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
-    assertEquals("Ghibli Studio", context.getString(R.string.app_name))
+    assertEquals("studiaw inc", context.getString(R.string.app_name))
     val repo = ScriptRepository(context)
     val defaultScene = repo.loadDefaultScene()
     assertTrue(defaultScene.contains("GhibliEngine"))
@@ -42,6 +42,7 @@ class ExampleRobolectricTest {
       durationSec = 5,
       fps = 24,
       modeCode = "off",
+      batchSizeFrames = 5000,
       audioConfig = null,
     )
 

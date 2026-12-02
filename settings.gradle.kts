@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Ghibli Studio"
+rootProject.name = "studiaw inc"
 
 include(":app")
