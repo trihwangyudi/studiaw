@@ -1,0 +1,80 @@
+package com.example.render
+
+import android.net.Uri
+
+enum class VideoResolution(
+  val label: String,
+  val shortLabel: String,
+  val width: Int,
+  val height: Int,
+  val isLandscape: Boolean,
+) {
+  HD_720("1280×720 (HD 16:9)", "720p", 1280, 720, true),
+  FHD_1080("1920×1080 (Full HD 16:9)", "1080p", 1920, 1080, true),
+  SHORTS_720("720×1280 (Shorts 9:16)", "720p Vert", 720, 1280, false),
+  SHORTS_1080("1080×1920 (Full HD 9:16)", "1080p Vert", 1080, 1920, false),
+}
+
+enum class FpsOption(val fps: Int, val label: String) {
+  FPS_24(24, "24 FPS (Anime Klasik)"),
+  FPS_30(30, "30 FPS (Mulus)"),
+  FPS_60(60, "60 FPS (Ultra Mulus)"),
+}
+
+enum class SsaaOption(val value: Float, val label: String) {
+  FAST_1X(1.0f, "1.0x (Cepat & Hemat RAM)"),
+  SMOOTH_135X(1.35f, "1.35x (Halus 2.5D + DOF)"),
+}
+
+enum class RenderMode(val code: String, val label: String) {
+  OFFLINE_MP4("off", "Offline MP4 (Frame demi frame)"),
+  REALTIME("rt", "Real-time (Rekam kanvas)"),
+}
+
+data class AudioBundleConfig(
+  val uri: Uri? = null,
+  val displayName: String = "",
+  val durationMs: Long = 0L,
+  val loopIfShorter: Boolean = true,
+  val fadeOutEnd: Boolean = true,
+  val syncPreviewAudio: Boolean = true,
+)
+
+data class SavedScript(
+  val id: String,
+  val title: String,
+  val code: String,
+  val updatedAt: Long,
+)
+
+sealed interface RenderPhase {
+  data object Idle : RenderPhase
+
+  data class Preparing(val message: String = "Menyiapkan mesin render…") : RenderPhase
+
+  data class RenderingFrames(
+    val progress: Float,
+    val currentFrame: Int,
+    val totalFrames: Int,
+    val etaSeconds: Int,
+  ) : RenderPhase
+
+  data class MuxingAudio(
+    val progress: Float,
+    val message: String,
+  ) : RenderPhase
+
+  data class SavingOutput(val message: String = "Menyimpan MP4 ke Galeri…") : RenderPhase
+
+  data class Completed(
+    val outputUri: Uri,
+    val fileName: String,
+    val fileSizeBytes: Long,
+    val hasAudio: Boolean,
+    val locationLabel: String,
+  ) : RenderPhase
+
+  data object Cancelled : RenderPhase
+
+  data class Error(val message: String) : RenderPhase
+}

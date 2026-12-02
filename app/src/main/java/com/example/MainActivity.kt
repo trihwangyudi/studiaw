@@ -1,0 +1,315 @@
+package com.example
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.Extension
+import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.ui.EditorScreen
+import com.example.ui.ExtensionScreen
+import com.example.ui.StudioScreen
+import com.example.ui.StudioViewModel
+import com.example.ui.theme.GhibliStudioTheme
+
+class MainActivity : ComponentActivity() {
+  private val viewModel: StudioViewModel by viewModels()
+
+  override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(savedInstanceState)
+    enableEdgeToEdge()
+    setContent {
+      GhibliStudioTheme {
+        GhibliStudioApp(viewModel = viewModel)
+      }
+    }
+  }
+
+  override fun onStop() {
+    super.onStop()
+    viewModel.onActivityStop()
+  }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun GhibliStudioApp(viewModel: StudioViewModel) {
+  val context = LocalContext.current
+  val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+  val engineReady by viewModel.engineReady.collectAsStateWithLifecycle()
+  val sceneStatus by viewModel.sceneStatus.collectAsStateWithLifecycle()
+  val sceneHasError by viewModel.sceneHasError.collectAsStateWithLifecycle()
+  val renderPhase by viewModel.renderPhase.collectAsStateWithLifecycle()
+
+  var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+  BackHandler(enabled = selectedTab != 0) { selectedTab = 0 }
+  val snackbarHostState = remember { SnackbarHostState() }
+
+  var pendingExportVideoUri by remember { mutableStateOf<Uri?>(null) }
+
+  var notificationsGranted by remember {
+    mutableStateOf(
+      Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+        PackageManager.PERMISSION_GRANTED
+    )
+  }
+
+  val notifPermissionLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.RequestPermission(),
+  ) { granted ->
+    notificationsGranted = granted
+  }
+
+  val importScriptLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocument(),
+  ) { uri -> uri?.let { viewModel.importScriptFromUri(it) } }
+
+  val exportScriptLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.CreateDocument("text/javascript"),
+  ) { uri -> uri?.let { viewModel.exportScriptToUri(it) } }
+
+  val importExtLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocument(),
+  ) { uri -> uri?.let { viewModel.importExtensionFromUri(it) } }
+
+  val pickAudioLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocument(),
+  ) { uri -> uri?.let { viewModel.importAudioFromUri(it) } }
+
+  val saveVideoAsLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.CreateDocument("video/mp4"),
+  ) { destUri ->
+    val src = pendingExportVideoUri
+    if (destUri != null && src != null) {
+      viewModel.exportCompletedVideoToUri(src, destUri)
+    }
+    pendingExportVideoUri = null
+  }
+
+  LaunchedEffect(uiState.toastMessage) {
+    val msg = uiState.toastMessage ?: return@LaunchedEffect
+    snackbarHostState.showSnackbar(msg)
+    viewModel.clearMessage()
+  }
+
+  val tabs = listOf(
+    Triple(stringResource(R.string.tab_studio), Icons.Filled.Movie, Icons.Outlined.Movie),
+    Triple(stringResource(R.string.tab_editor), Icons.Filled.Code, Icons.Outlined.Code),
+    Triple(stringResource(R.string.tab_engine), Icons.Filled.Extension, Icons.Outlined.Extension),
+  )
+
+  BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    val useRail = maxWidth >= 840.dp
+    Scaffold(
+      topBar = {
+        TopAppBar(
+          title = {
+            Text(
+              text = stringResource(R.string.app_name),
+              style = MaterialTheme.typography.titleLarge,
+            )
+          },
+          colors = TopAppBarDefaults.topAppBarColors(
+            containerColor = MaterialTheme.colorScheme.background,
+          ),
+        )
+      },
+      snackbarHost = { SnackbarHost(snackbarHostState) },
+      bottomBar = {
+        if (!useRail) {
+          NavigationBar(windowInsets = WindowInsets.navigationBars) {
+            tabs.forEachIndexed { idx, (label, activeIcon, inactiveIcon) ->
+              NavigationBarItem(
+                selected = selectedTab == idx,
+                onClick = { selectedTab = idx },
+                icon = {
+                  Icon(
+                    imageVector = if (selectedTab == idx) activeIcon else inactiveIcon,
+                    contentDescription = label,
+                  )
+                },
+                label = { Text(label) },
+                modifier = Modifier.testTag("nav_tab_$idx"),
+              )
+            }
+          }
+        }
+      },
+    ) { innerPadding ->
+      Row(
+        modifier = Modifier
+          .fillMaxSize()
+          .padding(innerPadding),
+      ) {
+        if (useRail) {
+          NavigationRail {
+            tabs.forEachIndexed { idx, (label, activeIcon, inactiveIcon) ->
+              NavigationRailItem(
+                selected = selectedTab == idx,
+                onClick = { selectedTab = idx },
+                icon = {
+                  Icon(
+                    imageVector = if (selectedTab == idx) activeIcon else inactiveIcon,
+                    contentDescription = label,
+                  )
+                },
+                label = { Text(label) },
+                modifier = Modifier.testTag("rail_tab_$idx"),
+              )
+            }
+          }
+        }
+        Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+          when (selectedTab) {
+            0 -> StudioScreen(
+              uiState = uiState,
+              engineReady = engineReady,
+              sceneStatus = sceneStatus,
+              sceneHasError = sceneHasError,
+              renderPhase = renderPhase,
+              onAttachPreview = { container, ctx -> viewModel.attachPreviewContainer(container, ctx) },
+              onRunScene = { viewModel.runScene() },
+              onTogglePreview = { viewModel.togglePreview() },
+              onSelectResolution = { viewModel.setResolution(it) },
+              onSelectFps = { viewModel.setFps(it) },
+              onSelectSsaa = { viewModel.setSsaa(it) },
+              onDurationChanged = { viewModel.setDurationText(it) },
+              onDurationCommit = { viewModel.commitDurationAndRun() },
+              onSelectMode = { viewModel.setRenderMode(it) },
+              onPickAudio = { pickAudioLauncher.launch(arrayOf("audio/*")) },
+              onClearAudio = { viewModel.clearAudio() },
+              onMatchDurationToAudio = { viewModel.matchDurationToAudio() },
+              onAudioLoopChanged = { viewModel.setAudioLoop(it) },
+              onAudioFadeChanged = { viewModel.setAudioFadeOut(it) },
+              onSyncPreviewAudioChanged = { viewModel.setSyncPreviewAudio(it) },
+              onStartRender = {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notificationsGranted) {
+                  notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+                viewModel.startBackgroundRender()
+              },
+              onCancelRender = { viewModel.cancelBackgroundRender() },
+              onDismissResult = { viewModel.dismissRenderResult() },
+              onPlayVideo = { uri ->
+                val intent = Intent(Intent.ACTION_VIEW).apply {
+                  setDataAndType(uri, "video/*")
+                  addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                runCatching { context.startActivity(intent) }
+                  .onFailure { viewModel.showMessage("Tidak ada pemutar video tersedia.") }
+              },
+              onShareVideo = { uri, name ->
+                val share = Intent(Intent.ACTION_SEND).apply {
+                  type = "video/*"
+                  putExtra(Intent.EXTRA_STREAM, uri)
+                  putExtra(Intent.EXTRA_SUBJECT, name)
+                  addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                context.startActivity(Intent.createChooser(share, "Bagikan Video Render"))
+              },
+              onSaveVideoAs = { uri, name ->
+                pendingExportVideoUri = uri
+                saveVideoAsLauncher.launch(name)
+              },
+            )
+            1 -> EditorScreen(
+              code = uiState.code,
+              savedScripts = uiState.savedScripts,
+              onCodeChange = { viewModel.updateCode(it) },
+              onRunCodeAndPreview = {
+                viewModel.runScene()
+                selectedTab = 0
+              },
+              onImportScript = { importScriptLauncher.launch(arrayOf("*/*")) },
+              onExportScript = { exportScriptLauncher.launch("anime_ghibli_scene.js") },
+              onResetDefault = { viewModel.resetToDefaultScene() },
+              onSaveToLibrary = { viewModel.saveToLocalLibrary(it) },
+              onLoadFromLibrary = {
+                viewModel.loadFromLocalLibrary(it)
+                selectedTab = 0
+              },
+              onDeleteFromLibrary = { viewModel.deleteFromLocalLibrary(it) },
+            )
+            2 -> ExtensionScreen(
+              extensionCode = uiState.customExtensionCode,
+              notificationsGranted = notificationsGranted,
+              onExtensionCodeChange = { viewModel.updateExtensionCode(it) },
+              onApplyExtension = {
+                viewModel.applyAndRunExtension()
+                selectedTab = 0
+              },
+              onImportExtension = { importExtLauncher.launch(arrayOf("*/*")) },
+              onClearExtension = {
+                viewModel.updateExtensionCode("")
+                viewModel.runScene()
+              },
+              onRequestNotificationPermission = {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                  notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+              },
+              onOpenBatterySettings = {
+                runCatching {
+                  context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                }.onFailure {
+                  context.startActivity(Intent(Settings.ACTION_SETTINGS))
+                }
+              },
+            )
+          }
+        }
+      }
+    }
+  }
+}

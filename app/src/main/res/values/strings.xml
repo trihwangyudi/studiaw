@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">Ghibli Studio</string>
+    <string name="notif_channel_render_name">Proses Render Video</string>
+    <string name="notif_channel_render_desc">Menampilkan progres render Three.js dan penggabungan audio di latar belakang</string>
+    <string name="action_cancel">Batal</string>
+    <string name="tab_studio">Studio</string>
+    <string name="tab_editor">Kode Adegan</string>
+    <string name="tab_engine">Ekstensi</string>
+</resources>

@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    background: #0d0f0e;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  canvas {
+    display: block;
+    max-width: 100%;
+    max-height: 100%;
+    object-fit: contain;
+    background: #090a09;
+  }
+</style>
+<script src="lib/three.min.js"></script>
+<script src="lib/mp4-muxer.js"></script>
+<script src="ghibli_engine.js"></script>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<script>
+(function () {
+  const cv = document.getElementById("cv");
+  let renderer = null;
+  let frameFn = null;
+  let playing = false;
+  let rendering = false;
+  let cancelRequested = false;
+  let curW = 1920, curH = 1080, curFps = 24, curDur = 24, curSsaa = 1.35;
+  let previewStart = 0;
+  let rafId = 0;
+
+  function initRenderer() {
+    if (renderer) return true;
+    if (!window.THREE) {
+      notifyStatus(false, "three.min.js gagal dimuat.");
+      return false;
+    }
+    renderer = new THREE.WebGLRenderer({
+      canvas: cv,
+      antialias: true,
+      preserveDrawingBuffer: true,
+      powerPreference: "high-performance"
+    });
+    renderer.setPixelRatio(1);
+    renderer.autoClear = false;
+    renderer.outputEncoding = THREE.sRGBEncoding;
+    return true;
+  }
+
+  function notifyStatus(ok, message) {
+    if (window.AndroidBridge && window.AndroidBridge.onSceneStatus) {
+      window.AndroidBridge.onSceneStatus(!!ok, String(message || ""));
+    }
+  }
+
+  function resizeCanvas(w, h) {
+    curW = w;
+    curH = h;
+    renderer.setSize(w, h, false);
+    cv.style.aspectRatio = w + " / " + h;
+    if (w >= h) {
+      cv.style.width = "100%";
+      cv.style.height = "auto";
+    } else {
+      cv.style.width = "auto";
+      cv.style.height = "100%";
+    }
+  }
+
+  function uint8ToBase64(bytes) {
+    let bin = "";
+    const CHUNK = 0x8000;
+    for (let i = 0; i < bytes.length; i += CHUNK) {
+      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + CHUNK));
+    }
+    return btoa(bin);
+  }
+
+  function previewLoop(now) {
+    if (!playing || !frameFn || rendering) return;
+    const t = ((now - previewStart) / 1000) % curDur;
+    try {
+      frameFn(t, Math.round(t * curFps));
+    } catch (e) {
+      playing = false;
+      notifyStatus(false, "Galat pratinjau: " + e.message);
+      return;
+    }
+    rafId = requestAnimationFrame(previewLoop);
+  }
+
+  window.AndroidStudio = {
+    applyExtension(extCode) {
+      if (!extCode || !extCode.trim()) return true;
+      try {
+        const fn = new Function("THREE", "GhibliEngine", "AnimeEngine", extCode);
+        fn(THREE, window.GhibliEngine, window.AnimeEngine);
+        return true;
+      } catch (e) {
+        notifyStatus(false, "Galat ekstensi JS: " + e.message);
+        return false;
+      }
+    },
+
+    loadAndRun(code, extCode, w, h, ssaa, dur, fps) {
+      if (!initRenderer()) return false;
+      playing = false;
+      if (rafId) cancelAnimationFrame(rafId);
+      curSsaa = ssaa || 1.35;
+      curDur = Math.max(1, dur || 24);
+      curFps = Math.max(1, fps || 24);
+      try {
+        window.GhibliEngine.cleanup();
+        if (extCode && extCode.trim()) {
+          const extFn = new Function("THREE", "GhibliEngine", "AnimeEngine", extCode);
+          extFn(THREE, window.GhibliEngine, window.AnimeEngine);
+        }
+        resizeCanvas(w || 1920, h || 1080);
+        const fn = new Function(
+          "THREE", "renderer", "W", "H", "AnimeEngine", "GhibliEngine", "SSAA", "DURATION",
+          code
+        );
+        frameFn = fn(
+          THREE, renderer, curW, curH,
+          window.AnimeEngine, window.GhibliEngine, curSsaa, curDur
+        );
+        if (typeof frameFn !== "function") {
+          throw new Error("Kode harus mengembalikan fungsi (t, i).");
+        }
+        frameFn(0, 0);
+        notifyStatus(true, "Siap (" + curW + "x" + curH + " @ " + curFps + " FPS)");
+        return true;
+      } catch (e) {
+        frameFn = null;
+        notifyStatus(false, "Galat skrip: " + e.message);
+        return false;
+      }
+    },
+
+    setPlaying(shouldPlay, dur, fps) {
+      if (rendering) return;
+      curDur = Math.max(1, dur || curDur);
+      curFps = Math.max(1, fps || curFps);
+      playing = !!shouldPlay && !!frameFn;
+      if (playing) {
+        previewStart = performance.now();
+        rafId = requestAnimationFrame(previewLoop);
+      } else if (rafId) {
+        cancelAnimationFrame(rafId);
+      }
+    },
+
+    seekTime(t) {
+      if (!frameFn || rendering) return;
+      try {
+        frameFn(t, Math.round(t * curFps));
+      } catch (e) {}
+    },
+
+    cancelRender() {
+      cancelRequested = true;
+    },
+
+    async startRender(code, extCode, w, h, ssaa, dur, fps, mode) {
+      if (rendering) return;
+      rendering = true;
+      cancelRequested = false;
+      playing = false;
+      if (rafId) cancelAnimationFrame(rafId);
+
+      try {
+        const ok = this.loadAndRun(code, extCode, w, h, ssaa, dur, fps);
+        if (!ok || !frameFn) {
+          throw new Error("Perbaiki galat kode sebelum merender.");
+        }
+
+        const f = curFps;
+        const durationSec = curDur;
+        const canWebCodecs = !!(window.VideoEncoder && window.VideoFrame && window.Mp4Muxer);
+
+        if (mode === "off" && canWebCodecs) {
+          await runOfflineWebCodecs(f, durationSec);
+        } else {
+          await runRealtimeRecorder(f, durationSec);
+        }
+      } catch (e) {
+        if (cancelRequested) {
+          if (window.AndroidBridge && window.AndroidBridge.onRenderCancelled) {
+            window.AndroidBridge.onRenderCancelled();
+          }
+        } else if (window.AndroidBridge && window.AndroidBridge.onRenderError) {
+          window.AndroidBridge.onRenderError(String(e && e.message ? e.message : e));
+        }
+      } finally {
+        rendering = false;
+      }
+    }
+  };
+
+  async function runOfflineWebCodecs(f, durationSec) {
+    const total = Math.max(1, Math.round(f * durationSec));
+    const bitrate = Math.min(16_000_000, Math.max(5_000_000, Math.round(curW * curH * f * 0.12)));
+    const baseCfg = {
+      width: curW,
+      height: curH,
+      bitrate: bitrate,
+      framerate: f,
+      avc: { format: "avc" }
+    };
+
+    let cfg = null;
+    const codecs = [
+      "avc1.640034", "avc1.640033", "avc1.640032", "avc1.64002a",
+      "avc1.4d0033", "avc1.4d002a", "avc1.640028", "avc1.42001f"
+    ];
+    for (const codec of codecs) {
+      try {
+        const res = await VideoEncoder.isConfigSupported(Object.assign({}, baseCfg, { codec }));
+        if (res.supported) { cfg = res.config; break; }
+      } catch (e) {}
+    }
+    if (!cfg) {
+      throw new Error("Encoder H.264 tidak didukung pada resolusi ini. Coba turunkan ke 1280x720 atau gunakan mode Real-time.");
+    }
+
+    window.AndroidBridge.beginVideoStream("mp4");
+
+    const mux = new Mp4Muxer.Muxer({
+      target: new Mp4Muxer.StreamTarget({
+        onData: (data, position) => {
+          window.AndroidBridge.writeVideoChunk(uint8ToBase64(data), position);
+        },
+        chunked: true,
+        chunkSize: 512 * 1024
+      }),
+      video: { codec: "avc", width: curW, height: curH },
+      fastStart: false
+    });
+
+    let encError = null;
+    const enc = new VideoEncoder({
+      output: (chunk, meta) => mux.addVideoChunk(chunk, meta),
+      error: (e) => { encError = e; }
+    });
+    enc.configure(cfg);
+
+    const tStart = performance.now();
+    for (let i = 0; i < total; i++) {
+      if (cancelRequested) {
+        try { enc.close(); } catch (e) {}
+        throw new Error("CANCELLED");
+      }
+      if (encError) throw encError;
+
+      frameFn(i / f, i);
+      const vf = new VideoFrame(cv, {
+        timestamp: Math.round((i * 1e6) / f),
+        duration: Math.round(1e6 / f)
+      });
+      enc.encode(vf, { keyFrame: i % (f * 2) === 0 });
+      vf.close();
+
+      while (enc.encodeQueueSize > 4) {
+        if (cancelRequested) {
+          try { enc.close(); } catch (e) {}
+          throw new Error("CANCELLED");
+        }
+        await new Promise(r => setTimeout(r, 4));
+      }
+
+      if (i % 4 === 0 || i === total - 1) {
+        const pct = (i + 1) / total;
+        const elapsed = (performance.now() - tStart) / 1000;
+        const eta = i > 6 ? Math.max(0, Math.round((elapsed / (i + 1)) * (total - i - 1))) : -1;
+        window.AndroidBridge.onRenderProgress(pct, i + 1, total, eta);
+        await new Promise(r => setTimeout(r, 0));
+      }
+    }
+
+    if (cancelRequested) {
+      try { enc.close(); } catch (e) {}
+      throw new Error("CANCELLED");
+    }
+
+    await enc.flush();
+    enc.close();
+    mux.finalize();
+    window.AndroidBridge.finishVideoStream("mp4");
+  }
+
+  async function runRealtimeRecorder(f, durationSec) {
+    const mime = [
+      "video/mp4;codecs=avc1",
+      "video/webm;codecs=vp9",
+      "video/webm"
+    ].find(t => window.MediaRecorder && MediaRecorder.isTypeSupported(t));
+    if (!mime) throw new Error("Perekam video tidak didukung di WebView perangkat ini.");
+
+    const mr = new MediaRecorder(cv.captureStream(f), {
+      mimeType: mime,
+      videoBitsPerSecond: 14_000_000
+    });
+    const parts = [];
+    mr.ondataavailable = e => { if (e.data && e.data.size > 0) parts.push(e.data); };
+    const stopped = new Promise(r => { mr.onstop = r; });
+
+    mr.start(250);
+    const t0 = performance.now();
+    await new Promise((resolve, reject) => {
+      function step(now) {
+        if (cancelRequested) {
+          try { mr.stop(); } catch (e) {}
+          reject(new Error("CANCELLED"));
+          return;
+        }
+        const t = (now - t0) / 1000;
+        if (t >= durationSec) { resolve(); return; }
+        frameFn(t, Math.round(t * f));
+        window.AndroidBridge.onRenderProgress(Math.min(0.99, t / durationSec), Math.round(t * f), Math.round(durationSec * f), Math.max(0, Math.round(durationSec - t)));
+        setTimeout(() => step(performance.now()), Math.max(4, Math.floor(1000 / f)));
+      }
+      step(performance.now());
+    });
+
+    mr.stop();
+    await stopped;
+    const ext = mime.includes("mp4") ? "mp4" : "webm";
+    const blob = new Blob(parts, { type: mime.split(";")[0] });
+    const buf = new Uint8Array(await blob.arrayBuffer());
+    window.AndroidBridge.beginVideoStream(ext);
+    const SLICE = 512 * 1024;
+    for (let off = 0; off < buf.length; off += SLICE) {
+      const slice = buf.subarray(off, Math.min(buf.length, off + SLICE));
+      window.AndroidBridge.writeVideoChunk(uint8ToBase64(slice), off);
+    }
+    window.AndroidBridge.finishVideoStream(ext);
+  }
+
+  window.addEventListener("load", () => {
+    initRenderer();
+    if (window.AndroidBridge && window.AndroidBridge.onEngineReady) {
+      window.AndroidBridge.onEngineReady();
+    }
+  });
+})();
+</script>
+</body>
+</html>

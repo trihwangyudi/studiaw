@@ -1,0 +1,365 @@
+package com.example.render
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.MutableContextWrapper
+import android.os.Handler
+import android.os.Looper
+import android.util.Base64
+import android.view.ViewGroup
+import android.webkit.ConsoleMessage
+import android.webkit.JavascriptInterface
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONObject
+import java.io.File
+import java.io.RandomAccessFile
+
+class EngineHost private constructor(private val appContext: Context) {
+
+  private val mainHandler = Handler(Looper.getMainLooper())
+  private val contextWrapper = MutableContextWrapper(appContext)
+  private var webView: WebView? = null
+
+  private var activityContainer: FrameLayout? = null
+  private var offscreenContainer: FrameLayout? = null
+  private var isActivityVisible = false
+
+  private val _engineReady = MutableStateFlow(false)
+  val engineReady: StateFlow<Boolean> = _engineReady.asStateFlow()
+
+  private val _sceneStatus = MutableStateFlow("Memuat GhibliEngine 2.5D…")
+  val sceneStatus: StateFlow<String> = _sceneStatus.asStateFlow()
+
+  private val _sceneHasError = MutableStateFlow(false)
+  val sceneHasError: StateFlow<Boolean> = _sceneHasError.asStateFlow()
+
+  private val _renderPhase = MutableStateFlow<RenderPhase>(RenderPhase.Idle)
+  val renderPhase: StateFlow<RenderPhase> = _renderPhase.asStateFlow()
+
+  private var pendingRunPayload: RunPayload? = null
+
+  private var streamFile: File? = null
+  private var streamRaf: RandomAccessFile? = null
+  private val streamLock = Any()
+
+  var renderCallbacks: RenderCallbacks? = null
+
+  interface RenderCallbacks {
+    fun onProgress(progress: Float, frame: Int, total: Int, etaSec: Int)
+    fun onVideoReady(rawFile: File, ext: String)
+    fun onError(message: String)
+    fun onCancelled()
+  }
+
+  private data class RunPayload(
+    val code: String,
+    val extCode: String,
+    val width: Int,
+    val height: Int,
+    val ssaa: Float,
+    val durationSec: Int,
+    val fps: Int,
+  )
+
+  @SuppressLint("SetJavaScriptEnabled")
+  fun ensureWebView(): WebView {
+    webView?.let { return it }
+    val wv = WebView(contextWrapper).apply {
+      settings.apply {
+        javaScriptEnabled = true
+        domStorageEnabled = true
+        mediaPlaybackRequiresUserGesture = false
+        allowFileAccess = false
+        allowContentAccess = false
+        mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        cacheMode = WebSettings.LOAD_DEFAULT
+      }
+      setBackgroundColor(0xFF0D0F0E.toInt())
+      addJavascriptInterface(AndroidBridge(), "AndroidBridge")
+      webChromeClient = object : WebChromeClient() {
+        override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
+          if (consoleMessage?.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+            val msg = consoleMessage.message() ?: "Kesalahan eksekusi JS"
+            if (msg.contains("Uncaught", ignoreCase = true)) {
+              _sceneHasError.value = true
+              _sceneStatus.value = msg
+            }
+          }
+          return super.onConsoleMessage(consoleMessage)
+        }
+      }
+      webViewClient = object : WebViewClient() {
+        override fun shouldInterceptRequest(
+          view: WebView?,
+          request: WebResourceRequest?,
+        ): WebResourceResponse? {
+          val url = request?.url ?: return null
+          if (url.host == ASSET_HOST) {
+            val rawPath = url.path?.trimStart('/') ?: return null
+            val assetPath = if (rawPath.startsWith("assets/")) {
+              rawPath.removePrefix("assets/")
+            } else {
+              rawPath
+            }
+            return try {
+              val stream = appContext.assets.open(assetPath)
+              val mime = when {
+                assetPath.endsWith(".html") -> "text/html"
+                assetPath.endsWith(".js") -> "application/javascript"
+                assetPath.endsWith(".css") -> "text/css"
+                else -> "application/octet-stream"
+              }
+              WebResourceResponse(mime, "UTF-8", stream)
+            } catch (_: Exception) {
+              null
+            }
+          }
+          return super.shouldInterceptRequest(view, request)
+        }
+      }
+      loadUrl("https://$ASSET_HOST/assets/engine/renderer.html")
+    }
+    webView = wv
+    return wv
+  }
+
+  fun attachActivityContainer(container: FrameLayout, activityContext: Context) {
+    mainHandler.post {
+      activityContainer = container
+      isActivityVisible = true
+      contextWrapper.baseContext = activityContext
+      reparentWebView(container)
+    }
+  }
+
+  fun onActivityBackgrounded() {
+    mainHandler.post {
+      isActivityVisible = false
+      val offscreen = offscreenContainer
+      if (offscreen != null) {
+        contextWrapper.baseContext = appContext
+        reparentWebView(offscreen)
+      } else {
+        webView?.onPause()
+      }
+    }
+  }
+
+  fun attachOffscreenContainer(container: FrameLayout?) {
+    mainHandler.post {
+      offscreenContainer = container
+      if (!isActivityVisible && container != null) {
+        contextWrapper.baseContext = appContext
+        reparentWebView(container)
+      } else if (container == null && isActivityVisible && activityContainer != null) {
+        reparentWebView(activityContainer!!)
+      }
+    }
+  }
+
+  private fun reparentWebView(target: FrameLayout) {
+    val wv = ensureWebView()
+    val parent = wv.parent as? ViewGroup
+    if (parent !== target) {
+      parent?.removeView(wv)
+      target.addView(
+        wv,
+        FrameLayout.LayoutParams(
+          FrameLayout.LayoutParams.MATCH_PARENT,
+          FrameLayout.LayoutParams.MATCH_PARENT,
+        ),
+      )
+    }
+    wv.onResume()
+    wv.resumeTimers()
+  }
+
+  fun runScene(
+    code: String,
+    extCode: String,
+    width: Int,
+    height: Int,
+    ssaa: Float,
+    durationSec: Int,
+    fps: Int,
+  ) {
+    val payload = RunPayload(code, extCode, width, height, ssaa, durationSec, fps)
+    pendingRunPayload = payload
+    if (!_engineReady.value) return
+    mainHandler.post {
+      val wv = ensureWebView()
+      val js = "window.AndroidStudio && window.AndroidStudio.loadAndRun(" +
+        "${JSONObject.quote(code)}, ${JSONObject.quote(extCode)}, " +
+        "$width, $height, $ssaa, $durationSec, $fps);"
+      wv.evaluateJavascript(js, null)
+    }
+  }
+
+  fun setPlaying(playing: Boolean, durationSec: Int, fps: Int) {
+    mainHandler.post {
+      ensureWebView().evaluateJavascript(
+        "window.AndroidStudio && window.AndroidStudio.setPlaying($playing, $durationSec, $fps);",
+        null,
+      )
+    }
+  }
+
+  fun startRenderInWebView(
+    code: String,
+    extCode: String,
+    width: Int,
+    height: Int,
+    ssaa: Float,
+    durationSec: Int,
+    fps: Int,
+    modeCode: String,
+  ) {
+    mainHandler.post {
+      val wv = ensureWebView()
+      wv.onResume()
+      wv.resumeTimers()
+      val js = "window.AndroidStudio && window.AndroidStudio.startRender(" +
+        "${JSONObject.quote(code)}, ${JSONObject.quote(extCode)}, " +
+        "$width, $height, $ssaa, $durationSec, $fps, ${JSONObject.quote(modeCode)});"
+      wv.evaluateJavascript(js, null)
+    }
+  }
+
+  fun cancelRenderInWebView() {
+    mainHandler.post {
+      ensureWebView().evaluateJavascript(
+        "window.AndroidStudio && window.AndroidStudio.cancelRender();",
+        null,
+      )
+    }
+  }
+
+  fun updateRenderPhase(phase: RenderPhase) {
+    _renderPhase.value = phase
+  }
+
+  fun resetRenderPhaseToIdle() {
+    if (_renderPhase.value is RenderPhase.Completed ||
+      _renderPhase.value is RenderPhase.Error ||
+      _renderPhase.value is RenderPhase.Cancelled
+    ) {
+      _renderPhase.value = RenderPhase.Idle
+    }
+  }
+
+  private inner class AndroidBridge {
+    @JavascriptInterface
+    fun onEngineReady() {
+      mainHandler.post {
+        _engineReady.value = true
+        _sceneHasError.value = false
+        _sceneStatus.value = "GhibliEngine 2.5D siap."
+        pendingRunPayload?.let { p ->
+          runScene(p.code, p.extCode, p.width, p.height, p.ssaa, p.durationSec, p.fps)
+        }
+      }
+    }
+
+    @JavascriptInterface
+    fun onSceneStatus(ok: Boolean, message: String) {
+      mainHandler.post {
+        _sceneHasError.value = !ok
+        _sceneStatus.value = message
+      }
+    }
+
+    @JavascriptInterface
+    fun beginVideoStream(ext: String) {
+      synchronized(streamLock) {
+        try { streamRaf?.close() } catch (_: Exception) {}
+        val cleanExt = if (ext.equals("webm", ignoreCase = true)) "webm" else "mp4"
+        val outFile = File(appContext.cacheDir, "render_video_raw.$cleanExt")
+        if (outFile.exists()) outFile.delete()
+        streamFile = outFile
+        streamRaf = RandomAccessFile(outFile, "rw")
+      }
+    }
+
+    @JavascriptInterface
+    fun writeVideoChunk(base64Data: String, position: Long) {
+      synchronized(streamLock) {
+        val raf = streamRaf ?: return
+        val bytes = Base64.decode(base64Data, Base64.DEFAULT)
+        if (position >= 0L) {
+          raf.seek(position)
+        }
+        raf.write(bytes)
+      }
+    }
+
+    @JavascriptInterface
+    fun finishVideoStream(ext: String) {
+      val readyFile: File?
+      synchronized(streamLock) {
+        try { streamRaf?.fd?.sync() } catch (_: Exception) {}
+        try { streamRaf?.close() } catch (_: Exception) {}
+        streamRaf = null
+        readyFile = streamFile
+      }
+      if (readyFile != null && readyFile.exists()) {
+        renderCallbacks?.onVideoReady(readyFile, ext)
+      } else {
+        renderCallbacks?.onError("File hasil render sementara tidak ditemukan.")
+      }
+    }
+
+    @JavascriptInterface
+    fun onRenderProgress(progress: Float, frame: Int, total: Int, etaSec: Int) {
+      val phase = RenderPhase.RenderingFrames(
+        progress = progress.coerceIn(0f, 1f),
+        currentFrame = frame,
+        totalFrames = total,
+        etaSeconds = etaSec,
+      )
+      _renderPhase.value = phase
+      renderCallbacks?.onProgress(progress, frame, total, etaSec)
+    }
+
+    @JavascriptInterface
+    fun onRenderError(message: String) {
+      synchronized(streamLock) {
+        try { streamRaf?.close() } catch (_: Exception) {}
+        streamRaf = null
+      }
+      _renderPhase.value = RenderPhase.Error(message)
+      renderCallbacks?.onError(message)
+    }
+
+    @JavascriptInterface
+    fun onRenderCancelled() {
+      synchronized(streamLock) {
+        try { streamRaf?.close() } catch (_: Exception) {}
+        streamRaf = null
+      }
+      _renderPhase.value = RenderPhase.Cancelled
+      renderCallbacks?.onCancelled()
+    }
+  }
+
+  companion object {
+    private const val ASSET_HOST = "appassets.androidplatform.net"
+
+    @Volatile
+    private var instance: EngineHost? = null
+
+    fun get(context: Context): EngineHost {
+      return instance ?: synchronized(this) {
+        instance ?: EngineHost(context.applicationContext).also { instance = it }
+      }
+    }
+  }
+}
