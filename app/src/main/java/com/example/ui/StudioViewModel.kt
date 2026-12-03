@@ -23,8 +23,10 @@ import com.example.render.VideoResolution
 import com.example.tts.DialogueLine
 import com.example.tts.InstalledVoiceState
 import com.example.tts.ModelDownloadPhase
+import com.example.tts.SFX_CATALOG
 import com.example.tts.SherpaTtsEngine
 import com.example.tts.TtsModelRepository
+import com.example.tts.TtsScriptParser
 import com.example.tts.TtsSynthesisPhase
 import com.example.tts.VoiceCharacterPreset
 import kotlinx.coroutines.Dispatchers
@@ -591,6 +593,23 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     saveAndPublishDialogue(updated)
   }
 
+  fun addSfxLine() {
+    val cue = SFX_CATALOG[2] // Meong Tanya as inviting default SFX
+    val updated = _ttsState.value.dialogueLines + DialogueLine(
+      id = UUID.randomUUID().toString(),
+      speakerName = "SFX • ${cue.label}",
+      preset = VoiceCharacterPreset.NARATOR,
+      text = "@sfx:${cue.tag}",
+      speed = cue.defaultSpeed,
+      pitchFactor = cue.defaultPitch,
+      reverbAmount = cue.defaultReverb,
+      eqPreset = cue.defaultEq,
+      pauseAfterMs = cue.defaultPauseMs,
+      includeBreath = false,
+    )
+    saveAndPublishDialogue(updated)
+  }
+
   fun removeDialogueLine(lineId: String) {
     val current = _ttsState.value.dialogueLines
     if (current.size <= 1) {
@@ -612,10 +631,30 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun updateDialogueLine(lineId: String, transform: (DialogueLine) -> DialogueLine) {
-    val updated = _ttsState.value.dialogueLines.map { line ->
-      if (line.id == lineId) transform(line) else line
+    val current = _ttsState.value.dialogueLines
+    var autoSplitCount = 0
+    val updated = buildList {
+      for (line in current) {
+        if (line.id != lineId) {
+          add(line)
+        } else {
+          val next = transform(line)
+          if (next.text != line.text && TtsScriptParser.looksLikeStructuredScript(next.text)) {
+            val parsed = TtsScriptParser.parseScriptLines(next.text)
+            if (parsed.size >= 2) {
+              addAll(parsed)
+              autoSplitCount = parsed.size
+              continue
+            }
+          }
+          add(next)
+        }
+      }
     }
     saveAndPublishDialogue(updated)
+    if (autoSplitCount > 0) {
+      showMessage("Skrip otomatis dipisahkan menjadi $autoSplitCount baris perintah & ucapan.")
+    }
   }
 
   fun applyDialoguePreset(lineId: String, preset: VoiceCharacterPreset) {
@@ -624,50 +663,17 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
   fun resetSampleDialogue() {
     saveAndPublishDialogue(TtsModelRepository.defaultSampleDialogue())
-    showMessage("Contoh dialog 2 tokoh dimuat ulang.")
+    showMessage("Skrip suara adegan kucing 40 detik dimuat.")
   }
 
   fun importScriptToDialogueLines(scriptText: String) {
-    val rawLines = scriptText.lines().map { it.trim() }.filter { it.isNotBlank() }
-    if (rawLines.isEmpty()) {
+    val parsed = parseScriptLines(scriptText)
+    if (parsed.isEmpty()) {
       showMessage("Teks skrip kosong.")
       return
     }
-    val regexTag = Regex("^\\[?([A-Za-z0-9 _\\-]{1,28})\\]?\\s*:\\s*(.+)$")
-    val parsed = rawLines.map { line ->
-      val m = regexTag.matchEntire(line)
-      if (m != null) {
-        val speaker = m.groupValues[1].trim()
-        val spoken = m.groupValues[2].trim()
-        val lower = speaker.lowercase()
-        val preset = when {
-          lower.contains("anak") -> VoiceCharacterPreset.ANAK_KECIL
-          lower.contains("muda") || lower.contains("ceria") -> VoiceCharacterPreset.CERIA_MUDA
-          lower.contains("berat") || lower.contains("tegas") || lower.contains("raja") || lower.contains("antagonis") ->
-            VoiceCharacterPreset.BERAT_ANTAGONIS
-          lower.contains("batin") || lower.contains("gema") || lower.contains("pikiran") ->
-            VoiceCharacterPreset.BATIN_REVERB
-          lower.contains("radio") || lower.contains("robot") || lower.contains("mesin") ->
-            VoiceCharacterPreset.RADIO_KOMUNIKATOR
-          else -> VoiceCharacterPreset.NARATOR
-        }
-        DialogueLine(
-          id = UUID.randomUUID().toString(),
-          speakerName = speaker,
-          preset = preset,
-          text = spoken,
-        )
-      } else {
-        DialogueLine(
-          id = UUID.randomUUID().toString(),
-          speakerName = "Narator",
-          preset = VoiceCharacterPreset.NARATOR,
-          text = line,
-        )
-      }
-    }
     saveAndPublishDialogue(parsed)
-    showMessage("${parsed.size} baris dialog berhasil dipecah ke daftar tokoh.")
+    showMessage("${parsed.size} baris suara berhasil dimuat beserta kontrol pitch & efeknya.")
   }
 
   private fun saveAndPublishDialogue(lines: List<DialogueLine>) {
@@ -678,17 +684,18 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   fun generateDialogueAudio() {
     val state = _ttsState.value
     if (state.synthesisPhase is TtsSynthesisPhase.Generating) return
-    val voice = state.selectedVoice
-    if (voice == null || !voice.isInstalled) {
-      _ttsState.update {
-        it.copy(synthesisPhase = TtsSynthesisPhase.Error("Unduh atau pilih model suara offline terlebih dahulu."))
-      }
-      return
-    }
     val validLines = state.dialogueLines.filter { it.text.isNotBlank() }
     if (validLines.isEmpty()) {
       _ttsState.update {
-        it.copy(synthesisPhase = TtsSynthesisPhase.Error("Tuliskan minimal satu baris teks dialog."))
+        it.copy(synthesisPhase = TtsSynthesisPhase.Error("Tuliskan minimal satu baris teks atau @sfx:."))
+      }
+      return
+    }
+    val voice = state.selectedVoice
+    val needsSpeechModel = validLines.any { !SherpaTtsEngine.isSfxLine(it) }
+    if (needsSpeechModel && (voice == null || !voice.isInstalled)) {
+      _ttsState.update {
+        it.copy(synthesisPhase = TtsSynthesisPhase.Error("Unduh atau pilih model suara offline terlebih dahulu."))
       }
       return
     }
@@ -698,7 +705,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
       _ttsState.update {
         it.copy(
           isPreviewPlaying = false,
-          synthesisPhase = TtsSynthesisPhase.Generating(0.05f, "Memuat model neural Sherpa-ONNX…"),
+          synthesisPhase = TtsSynthesisPhase.Generating(
+            0.05f,
+            if (needsSpeechModel) "Memuat model neural Sherpa-ONNX…" else "Menyiapkan sintesis suara DSP…",
+          ),
         )
       }
       try {
@@ -714,7 +724,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
               fileName = result.fileName,
               durationMs = result.durationMs,
               sizeBytes = result.sizeBytes,
-              voiceName = voice.spec.name,
+              voiceName = if (needsSpeechModel) (voice?.spec?.name ?: "TTS") else "Sintesis DSP",
               lineCount = validLines.size,
             )
           )
@@ -723,7 +733,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _ttsState.update {
           it.copy(
             synthesisPhase = TtsSynthesisPhase.Error(
-              "Gagal memproses suara TTS: ${e.message ?: "Kesalahan sintesis"}"
+              "Gagal memproses suara: ${e.message ?: "Kesalahan sintesis"}"
             )
           )
         }
@@ -803,5 +813,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     audioPreview.stop()
     ttsEngine.release()
     super.onCleared()
+  }
+
+  companion object {
+    fun parseScriptLines(scriptText: String): List<DialogueLine> {
+      return TtsScriptParser.parseScriptLines(scriptText)
+    }
   }
 }

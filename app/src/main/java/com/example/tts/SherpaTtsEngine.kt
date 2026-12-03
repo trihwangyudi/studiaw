@@ -77,47 +77,94 @@ class SherpaTtsEngine(private val context: Context) {
   )
 
   fun synthesizeDialogueToWav(
-    voice: InstalledVoiceState,
+    voice: InstalledVoiceState?,
     lines: List<DialogueLine>,
     onProgress: (Float, String) -> Unit,
   ): SynthesisResult {
-    require(voice.isInstalled) { "Model suara '${voice.spec.name}' belum terpasang." }
     val validLines = lines.filter { it.text.isNotBlank() }
     require(validLines.isNotEmpty()) { "Tuliskan minimal satu baris teks dialog." }
+
+    val expandedPerLine = validLines.map { line ->
+      line to TtsScriptParser.expandLineToExecutionSteps(line)
+    }.filter { it.second.isNotEmpty() }
+
+    require(expandedPerLine.isNotEmpty()) {
+      "Tidak ada teks ucapan atau perintah @sfx yang valid untuk diproses."
+    }
+
+    val needsSpeechModel = expandedPerLine.any { (_, steps) ->
+      steps.any { it is TtsScriptParser.ExecutionStep.Speech }
+    }
+    if (needsSpeechModel) {
+      require(voice != null && voice.isInstalled) {
+        "Model suara '${voice?.spec?.name ?: "offline"}' belum terpasang untuk baris ucapan."
+      }
+    }
 
     val segments = mutableListOf<FloatArray>()
     var sampleRate = 22050
 
-    validLines.forEachIndexed { idx, line ->
-      val stepBase = idx.toFloat() / validLines.size.toFloat()
-      onProgress(stepBase, "Menghasilkan baris ${idx + 1}/${validLines.size} (${line.speakerName})…")
+    expandedPerLine.forEachIndexed { idx, (line, steps) ->
+      val stepBase = idx.toFloat() / expandedPerLine.size.toFloat()
+      val lineHasSpeech = steps.any { it is TtsScriptParser.ExecutionStep.Speech }
 
-      val tts = getOrCreateTts(
-        voice = voice,
-        noiseScale = line.noiseScale,
-        noiseScaleW = line.noiseScaleW,
-      )
-      sampleRate = tts.sampleRate().takeIf { it > 0 } ?: 22050
+      steps.forEach { step ->
+        when (step) {
+          is TtsScriptParser.ExecutionStep.Sfx -> {
+            onProgress(stepBase, "Menyintesis efek suara ${idx + 1}/${expandedPerLine.size} (${step.tag})…")
+            val sfxSamples = AudioPostProcessor.synthesizeSfx(
+              sfxTag = step.tag,
+              sampleRate = sampleRate,
+              pitchFactor = step.line.pitchFactor,
+              speed = step.line.speed,
+              eqPreset = step.line.eqPreset,
+              reverbAmount = step.line.reverbAmount,
+            )
+            segments.add(sfxSamples)
+          }
+          is TtsScriptParser.ExecutionStep.Pause -> {
+            if (step.durationMs > 0) {
+              segments.add(AudioPostProcessor.createSilence(sampleRate, step.durationMs))
+            }
+          }
+          is TtsScriptParser.ExecutionStep.Speech -> {
+            onProgress(stepBase, "Menghasilkan baris ${idx + 1}/${expandedPerLine.size} (${step.line.speakerName})…")
+            val tts = getOrCreateTts(
+              voice = voice!!,
+              noiseScale = step.line.noiseScale,
+              noiseScaleW = step.line.noiseScaleW,
+            )
+            sampleRate = tts.sampleRate().takeIf { it > 0 } ?: 22050
 
-      val cleanText = line.text.trim().replace(Regex("\\s+"), " ")
-      val rawAudio = tts.generate(
-        text = cleanText,
-        sid = 0,
-        speed = line.speed.coerceIn(0.55f, 1.8f),
-      )
-
-      val processed = AudioPostProcessor.processLine(
-        rawSamples = trimTrailingSilence(rawAudio.samples, sampleRate),
-        sampleRate = sampleRate,
-        pitchFactor = line.pitchFactor,
-        eqPreset = line.eqPreset,
-        reverbAmount = line.reverbAmount,
-      )
-      segments.add(processed)
+            val cleanText = TtsScriptParser.cleanSpokenText(step.spokenText)
+            if (cleanText.isNotBlank()) {
+              val rawAudio = tts.generate(
+                text = cleanText,
+                sid = 0,
+                speed = step.line.speed.coerceIn(0.55f, 1.8f),
+              )
+              val expressiveness = ((step.line.noiseScale - 0.2f) / 0.8f).coerceIn(0.45f, 1.0f)
+              val processed = AudioPostProcessor.processLine(
+                rawSamples = trimTrailingSilence(rawAudio.samples, sampleRate),
+                sampleRate = sampleRate,
+                pitchFactor = step.line.pitchFactor,
+                eqPreset = step.line.eqPreset,
+                reverbAmount = step.line.reverbAmount,
+                prosodyMood = step.mood,
+                expressiveness = expressiveness,
+              )
+              segments.add(processed)
+              if (step.postClausePauseMs > 0) {
+                segments.add(AudioPostProcessor.createSilence(sampleRate, step.postClausePauseMs))
+              }
+            }
+          }
+        }
+      }
 
       // Add pause and optional soft breath before next line
-      if (idx < validLines.lastIndex) {
-        if (line.includeBreath && line.pauseAfterMs >= 180) {
+      if (idx < expandedPerLine.lastIndex) {
+        if (line.includeBreath && line.pauseAfterMs >= 180 && lineHasSpeech) {
           val preSilence = AudioPostProcessor.createSilence(sampleRate, (line.pauseAfterMs * 0.35f).toInt())
           val breath = AudioPostProcessor.createBreathSample(sampleRate, durationMs = 210)
           val postSilence = AudioPostProcessor.createSilence(sampleRate, (line.pauseAfterMs * 0.45f).toInt())
@@ -159,6 +206,12 @@ class SherpaTtsEngine(private val context: Context) {
       durationMs = durationMs,
       sizeBytes = outFile.length(),
     )
+  }
+
+  companion object {
+    fun isSfxLine(line: DialogueLine): Boolean = TtsScriptParser.isSfxLine(line)
+
+    fun extractSfxTag(line: DialogueLine): String? = TtsScriptParser.extractSfxTag(line)
   }
 
   private fun trimTrailingSilence(samples: FloatArray, sampleRate: Int): FloatArray {

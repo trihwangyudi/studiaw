@@ -35,7 +35,11 @@ class TtsModelRepository(private val context: Context) {
 
   fun loadDialogueDraft(): List<DialogueLine> {
     val raw = prefs.getString("dialogue_draft_json", null)
-    if (raw.isNullOrBlank()) return defaultSampleDialogue()
+    val ver = prefs.getInt("dialogue_sample_version", 0)
+    if (raw.isNullOrBlank() || (ver < 2 && raw.contains("Di balik perbukitan hijau yang berkabut"))) {
+      prefs.edit().putInt("dialogue_sample_version", 2).apply()
+      return defaultSampleDialogue()
+    }
     return try {
       val arr = JSONArray(raw)
       buildList {
@@ -89,7 +93,10 @@ class TtsModelRepository(private val context: Context) {
         }
       )
     }
-    prefs.edit().putString("dialogue_draft_json", arr.toString()).apply()
+    prefs.edit()
+      .putString("dialogue_draft_json", arr.toString())
+      .putInt("dialogue_sample_version", 2)
+      .apply()
   }
 
   fun getAllVoiceStates(): List<InstalledVoiceState> {
@@ -404,18 +411,114 @@ class TtsModelRepository(private val context: Context) {
 
     fun defaultSampleDialogue(): List<DialogueLine> = listOf(
       DialogueLine(
-        speakerName = "Narator",
+        speakerName = "SFX • Jendela Pagi",
         preset = VoiceCharacterPreset.NARATOR,
-        text = "Di balik perbukitan hijau yang berkabut, sebuah petualangan baru segera dimulai.",
-        pauseAfterMs = 450,
-        includeBreath = true,
+        text = "@sfx:window_breeze",
+        speed = 0.90f,
+        pitchFactor = 1.00f,
+        reverbAmount = 0.28f,
+        eqPreset = EqPreset.WARM,
+        pauseAfterMs = 250,
+        includeBreath = false,
       ),
       DialogueLine(
-        speakerName = "Tokoh Muda",
-        preset = VoiceCharacterPreset.CERIA_MUDA,
-        text = "Lihat ke langit! Anginnya membawa awan menuju menara tua di ujung lembah!",
+        speakerName = "SFX • Langkah Kucing",
+        preset = VoiceCharacterPreset.NARATOR,
+        text = "@sfx:cat_steps_sniff",
+        speed = 1.00f,
+        pitchFactor = 1.02f,
+        reverbAmount = 0.14f,
+        eqPreset = EqPreset.NATURAL,
+        pauseAfterMs = 450,
+        includeBreath = false,
+      ),
+      DialogueLine(
+        speakerName = "SFX • Meong Penasaran",
+        preset = VoiceCharacterPreset.ANAK_KECIL,
+        text = "@sfx:cat_meow_curious",
+        speed = 1.00f,
+        pitchFactor = 1.15f,
+        reverbAmount = 0.18f,
+        eqPreset = EqPreset.BRIGHT,
         pauseAfterMs = 350,
-        includeBreath = true,
+        includeBreath = false,
+      ),
+      DialogueLine(
+        speakerName = "SFX • Sachet Biskuit",
+        preset = VoiceCharacterPreset.NARATOR,
+        text = "@sfx:sachet_crinkle",
+        speed = 1.05f,
+        pitchFactor = 1.04f,
+        reverbAmount = 0.12f,
+        eqPreset = EqPreset.BRIGHT,
+        pauseAfterMs = 200,
+        includeBreath = false,
+      ),
+      DialogueLine(
+        speakerName = "SFX • Lompatan Kaget",
+        preset = VoiceCharacterPreset.ANAK_KECIL,
+        text = "@sfx:cat_shock_leap",
+        speed = 0.95f,
+        pitchFactor = 1.25f,
+        reverbAmount = 0.22f,
+        eqPreset = EqPreset.BRIGHT,
+        pauseAfterMs = 800,
+        includeBreath = false,
+      ),
+      DialogueLine(
+        speakerName = "SFX • Mata Berbinar",
+        preset = VoiceCharacterPreset.NARATOR,
+        text = "@sfx:eye_sparkle",
+        speed = 0.85f,
+        pitchFactor = 1.05f,
+        reverbAmount = 0.36f,
+        eqPreset = EqPreset.WARM,
+        pauseAfterMs = 900,
+        includeBreath = false,
+      ),
+      DialogueLine(
+        speakerName = "SFX • Meong Senang",
+        preset = VoiceCharacterPreset.ANAK_KECIL,
+        text = "@sfx:cat_meow_curious",
+        speed = 0.95f,
+        pitchFactor = 1.28f,
+        reverbAmount = 0.20f,
+        eqPreset = EqPreset.BRIGHT,
+        pauseAfterMs = 1500,
+        includeBreath = false,
+      ),
+      DialogueLine(
+        speakerName = "SFX • Kamera Putar 360",
+        preset = VoiceCharacterPreset.BATIN_REVERB,
+        text = "@sfx:orbit_whoosh",
+        speed = 0.82f,
+        pitchFactor = 1.00f,
+        reverbAmount = 0.30f,
+        eqPreset = EqPreset.WARM,
+        pauseAfterMs = 1200,
+        includeBreath = false,
+      ),
+      DialogueLine(
+        speakerName = "SFX • Lari Kecil Keliling",
+        preset = VoiceCharacterPreset.NARATOR,
+        text = "@sfx:cat_steps_sniff",
+        speed = 1.15f,
+        pitchFactor = 1.08f,
+        reverbAmount = 0.16f,
+        eqPreset = EqPreset.NATURAL,
+        pauseAfterMs = 450,
+        includeBreath = false,
+      ),
+      DialogueLine(
+        speakerName = "SFX • Pelukan & Dengkuran",
+        preset = VoiceCharacterPreset.NARATOR,
+        text = "@sfx:cat_purr_hug",
+        speed = 0.78f,
+        pitchFactor = 1.05f,
+        reverbAmount = 0.26f,
+        eqPreset = EqPreset.WARM,
+        pauseAfterMs = 350,
+        includeBreath = false,
       ),
     )
   }

@@ -30,15 +30,24 @@ object AudioPostProcessor {
     pitchFactor: Float,
     eqPreset: EqPreset,
     reverbAmount: Float,
+    prosodyMood: ProsodyMood = ProsodyMood.STORY_CADENCE,
+    expressiveness: Float = 0.65f,
   ): FloatArray {
     if (rawSamples.isEmpty()) return rawSamples
 
     var data = rawSamples.copyOf()
 
-    // 1. Duration-preserving pitch shift via WSOLA time-stretch + linear resample
+    // 1. Duration-preserving pitch & expressive intonation contour via variable-rate WSOLA
     val clampedPitch = pitchFactor.coerceIn(0.65f, 1.45f)
-    if (abs(clampedPitch - 1.0f) >= 0.02f) {
-      data = pitchShiftPreserveDuration(data, sampleRate, clampedPitch)
+    val expLevel = expressiveness.coerceIn(0f, 1f)
+    if (abs(clampedPitch - 1.0f) >= 0.02f || expLevel >= 0.25f) {
+      data = pitchContourPreserveDuration(
+        input = data,
+        sampleRate = sampleRate,
+        basePitch = clampedPitch,
+        mood = prosodyMood,
+        expressiveness = expLevel,
+      )
     }
 
     // 2. Character EQ shaping
@@ -124,61 +133,468 @@ object AudioPostProcessor {
     }
   }
 
-  private fun pitchShiftPreserveDuration(
+  /**
+   * Procedural PCM sound effect synthesizer for Studio Ghibli room ambience,
+   * cat vocalizations (meow/chirrup/purr), footsteps, sachet crinkle, and camera whooshes.
+   * Respects pitchFactor, speed, EQ preset, and Schroeder reverb.
+   */
+  fun synthesizeSfx(
+    sfxTag: String,
+    sampleRate: Int,
+    pitchFactor: Float = 1.0f,
+    speed: Float = 1.0f,
+    eqPreset: EqPreset = EqPreset.NATURAL,
+    reverbAmount: Float = 0.15f,
+  ): FloatArray {
+    val key = sfxTag.trim().lowercase()
+    val pitch = pitchFactor.coerceIn(0.65f, 1.45f)
+    val spd = speed.coerceIn(0.65f, 1.55f)
+
+    var data = when {
+      key.contains("breeze") || key.contains("angin") || key.contains("window") ->
+        genWindowBreeze(sampleRate, pitch, spd)
+      key.contains("step") || key.contains("walk") || key.contains("sniff") || key.contains("langkah") ->
+        genCatStepsAndSniff(sampleRate, pitch, spd)
+      key.contains("crinkle") || key.contains("sachet") || key.contains("foil") || key.contains("plastik") ->
+        genSachetCrinkle(sampleRate, pitch, spd)
+      key.contains("curious") || key.contains("mrrp") || key.contains("tanya") ->
+        genCatMeow(sampleRate, pitch, spd, startled = false)
+      key.contains("shock") || key.contains("kaget") || key.contains("leap") || key.contains("lompat") ->
+        genCatShockLeap(sampleRate, pitch, spd)
+      key.contains("sparkle") || key.contains("chime") || key.contains("binar") || key.contains("eye") ->
+        genEyeSparkleChime(sampleRate, pitch, spd)
+      key.contains("orbit") || key.contains("whoosh") || key.contains("putar") || key.contains("360") ->
+        genOrbitWhoosh(sampleRate, pitch, spd)
+      key.contains("purr") || key.contains("hug") || key.contains("dengkur") || key.contains("peluk") ->
+        genCatPurrHug(sampleRate, pitch, spd)
+      else ->
+        genCatMeow(sampleRate, pitch, spd, startled = false)
+    }
+
+    data = applyEq(data, sampleRate, eqPreset)
+    val rev = reverbAmount.coerceIn(0f, 0.7f)
+    if (rev >= 0.02f) {
+      data = applySchroederReverb(data, sampleRate, rev)
+    }
+    applySoftCompressor(data, drive = 1.18f)
+    return data
+  }
+
+  private fun genWindowBreeze(sr: Int, pitch: Float, speed: Float): FloatArray {
+    val durSec = (4.5f / speed).coerceIn(1.5f, 8.0f)
+    val n = (sr * durSec).toInt()
+    val out = FloatArray(n)
+    val rng = Random(101)
+    val bpLow = Biquad.bandPass(sr, (320.0 * pitch).coerceIn(140.0, 900.0), 1.1)
+    val bpAir = Biquad.bandPass(sr, (1150.0 * pitch).coerceIn(400.0, 2600.0), 1.6)
+    var pink = 0f
+
+    // Distant gentle bird chirps at 1.2s and 2.8s
+    val birdStarts = listOf((n * 0.25f).toInt(), (n * 0.62f).toInt())
+    val birdLen = (sr * 0.14f).toInt()
+
+    for (i in 0 until n) {
+      val t = i.toFloat() / sr
+      val pos = i.toFloat() / n
+      val env = sin(pos * PI).toFloat().pow(0.75f) *
+        (0.65f + 0.35f * sin(2f * PI.toFloat() * 0.42f * t))
+      val white = rng.nextFloat() * 2f - 1f
+      pink = 0.94f * pink + 0.06f * white
+      val breeze = bpLow.process(pink) * 0.55f + bpAir.process(white) * 0.14f
+      var sample = breeze * env * 0.75f
+
+      for (bs in birdStarts) {
+        val local = i - bs
+        if (local in 0 until birdLen) {
+          val u = local.toFloat() / birdLen
+          val bEnv = sin(u * PI).toFloat().pow(1.3f)
+          val freq = (2750f + 900f * sin(u * PI.toFloat())) * pitch
+          val phase = 2f * PI.toFloat() * freq * (local.toFloat() / sr)
+          sample += sin(phase) * bEnv * 0.085f
+        }
+      }
+      out[i] = sample
+    }
+    return out
+  }
+
+  private fun genCatStepsAndSniff(sr: Int, pitch: Float, speed: Float): FloatArray {
+    val durSec = (4.2f / speed).coerceIn(1.5f, 7.5f)
+    val n = (sr * durSec).toInt()
+    val out = FloatArray(n)
+    val rng = Random(202)
+
+    // 5 soft padded cat steps on wood
+    val stepTimes = floatArrayOf(0.25f, 0.85f, 1.45f, 2.05f, 2.65f)
+    val stepDur = (sr * 0.075f).toInt()
+    for ((idx, stSec) in stepTimes.withIndex()) {
+      val start = ((stSec / speed) * sr).toInt()
+      val baseFreq = (135f + (idx % 2) * 18f) * pitch
+      for (k in 0 until stepDur) {
+        val pos = start + k
+        if (pos >= n) break
+        val u = k.toFloat() / stepDur
+        val env = (1f - u).pow(2.4f) * sin(min(1f, u * 6f) * PI.toFloat() * 0.5f)
+        val thud = sin(2f * PI.toFloat() * baseFreq * (1f - u * 0.35f) * (k.toFloat() / sr))
+        val pad = (rng.nextFloat() * 2f - 1f) * 0.25f
+        out[pos] += (thud * 0.75f + pad) * env * 0.32f
+      }
+    }
+
+    // Two soft curious nose sniffs near the end
+    val sniffTimes = floatArrayOf(3.15f, 3.55f)
+    val sniffDur = (sr * 0.16f).toInt()
+    val sniffBp = Biquad.bandPass(sr, (1650.0 * pitch).coerceIn(600.0, 3800.0), 2.2)
+    for (snSec in sniffTimes) {
+      val start = ((snSec / speed) * sr).toInt()
+      for (k in 0 until sniffDur) {
+        val pos = start + k
+        if (pos >= n) break
+        val u = k.toFloat() / sniffDur
+        val env = sin(u * PI).toFloat().pow(1.4f)
+        val noise = rng.nextFloat() * 2f - 1f
+        out[pos] += sniffBp.process(noise) * env * 0.28f
+      }
+    }
+    return out
+  }
+
+  private fun genSachetCrinkle(sr: Int, pitch: Float, speed: Float): FloatArray {
+    val durSec = (2.4f / speed).coerceIn(1.0f, 5.0f)
+    val n = (sr * durSec).toInt()
+    val out = FloatArray(n)
+    val rng = Random(303)
+    val hp = Biquad.highPass(sr, (2100.0 * pitch).coerceIn(900.0, 5200.0), 0.9)
+    val bp = Biquad.bandPass(sr, (4100.0 * pitch).coerceIn(1500.0, 7500.0), 1.4)
+
+    var burstEnv = 0f
+    for (i in 0 until n) {
+      val pos = i.toFloat() / n
+      val macro = sin(pos * PI).toFloat().pow(0.6f)
+      if (rng.nextFloat() < 0.014f * speed) {
+        burstEnv = 0.45f + rng.nextFloat() * 0.55f
+      }
+      burstEnv *= 0.975f
+      val raw = rng.nextFloat() * 2f - 1f
+      val crackle = (hp.process(raw) * 0.45f + bp.process(raw) * 0.65f) * burstEnv * macro
+      out[i] = crackle * 0.62f
+    }
+    return out
+  }
+
+  private fun genCatMeow(sr: Int, pitch: Float, speed: Float, startled: Boolean): FloatArray {
+    val durSec = (if (startled) 0.52f else 0.68f) / speed
+    val n = (sr * durSec).toInt().coerceAtLeast(1024)
+    val out = FloatArray(n)
+    var phase = 0.0
+    var lp = 0f
+
+    // Formant filters swept smoothly from M->E->A->O/W
+    val f1Peak = if (startled) 1050.0 else 820.0
+    val f2Peak = if (startled) 2450.0 else 2050.0
+
+    val bp1 = Biquad.bandPass(sr, f1Peak * pitch.coerceIn(0.8f, 1.3f), 4.2)
+    val bp2 = Biquad.bandPass(sr, f2Peak * pitch.coerceIn(0.8f, 1.3f), 5.0)
+
+    for (i in 0 until n) {
+      val u = i.toFloat() / n
+      val t = i.toFloat() / sr
+      val pitchCurve = if (startled) {
+        // Sharp upward leap then quick drop: "MROW!"
+        520.0 + 460.0 * sin(min(1.0, u * 1.35) * PI * 0.72) - 180.0 * u
+      } else {
+        // Curious questioning rising meow: "mrrp?"
+        390.0 + 190.0 * u * u + 45.0 * sin(u * PI)
+      }
+      val vibrato = 1.0 + 0.018 * sin(2.0 * PI * 24.0 * t)
+      val f0 = (pitchCurve * pitch * vibrato).coerceIn(180.0, 1450.0)
+      phase += f0 / sr
+      val saw = ((phase - kotlin.math.floor(phase)) * 2.0 - 1.0).toFloat()
+      val softGlottal = tanh(saw * 1.4f) + 0.35f * sin(2.0 * PI * phase).toFloat()
+
+      val formant = bp1.process(softGlottal) * 0.85f + bp2.process(softGlottal) * 0.52f
+      lp += 0.38f * (formant - lp)
+
+      val env = if (startled) {
+        sin(min(1f, u * 8f) * PI.toFloat() * 0.5f) * (1f - u).pow(0.75f)
+      } else {
+        sin(u * PI).toFloat().pow(0.85f)
+      }
+      val onsetM = if (u < 0.16f) 0.35f + 0.65f * (u / 0.16f) else 1f
+      val mix = (lp * 0.82f + softGlottal * 0.12f) * env * onsetM * 0.85f
+      out[i] = mix
+    }
+    return out
+  }
+
+  private fun genCatShockLeap(sr: Int, pitch: Float, speed: Float): FloatArray {
+    val durSec = (2.1f / speed).coerceIn(1.2f, 4.0f)
+    val n = (sr * durSec).toInt()
+    val out = FloatArray(n)
+    val rng = Random(404)
+
+    // 1. Whip-zoom whoosh (0.00 - 0.25s)
+    val whooshLen = (n * 0.16f).toInt()
+    val bpWhoosh = Biquad.bandPass(sr, (850.0 * pitch).coerceIn(300.0, 2200.0), 1.8)
+    for (i in 0 until whooshLen) {
+      val u = i.toFloat() / whooshLen
+      val env = sin(u * PI).toFloat()
+      out[i] += bpWhoosh.process(rng.nextFloat() * 2f - 1f) * env * 0.55f
+    }
+
+    // 2. Startled Cat "MROW!" (at 0.10s)
+    val meow = genCatMeow(sr, pitch * 1.08f, speed, startled = true)
+    val meowStart = (n * 0.06f).toInt()
+    for (i in meow.indices) {
+      val p = meowStart + i
+      if (p < n) out[p] += meow[i] * 0.92f
+    }
+
+    // 3. Cute comic bounce pop/boing (at 0.12s)
+    val boingStart = (n * 0.08f).toInt()
+    val boingLen = (sr * 0.28f / speed).toInt()
+    var bPhase = 0.0
+    for (k in 0 until boingLen) {
+      val p = boingStart + k
+      if (p >= n) break
+      val u = k.toFloat() / boingLen
+      val freq = (320.0 + 540.0 * (1f - (1f - u).pow(2f))) * pitch
+      bPhase += freq / sr
+      val env = (1f - u).pow(1.6f) * sin(min(1f, u * 10f) * PI.toFloat() * 0.5f)
+      out[p] += sin(2.0 * PI * bPhase).toFloat() * env * 0.22f
+    }
+
+    // 4. Soft wooden landing thud + sachet rustle (at ~68% of clip)
+    val landStart = (n * 0.68f).toInt()
+    val thudLen = (sr * 0.14f).toInt()
+    for (k in 0 until thudLen) {
+      val p = landStart + k
+      if (p >= n) break
+      val u = k.toFloat() / thudLen
+      val env = (1f - u).pow(2.2f)
+      out[p] += sin(2f * PI.toFloat() * (115f * pitch) * (1f - u * 0.5f) * (k.toFloat() / sr)) * env * 0.42f
+    }
+    val rustle = genSachetCrinkle(sr, pitch, speed * 1.4f)
+    for (k in 0 until min(rustle.size, n - landStart)) {
+      out[landStart + k] += rustle[k] * 0.45f
+    }
+    return out
+  }
+
+  private fun genEyeSparkleChime(sr: Int, pitch: Float, speed: Float): FloatArray {
+    val durSec = (2.8f / speed).coerceIn(1.2f, 5.0f)
+    val n = (sr * durSec).toInt()
+    val out = FloatArray(n)
+    // Studio Ghibli warm pentatonic celesta notes: C5, E5, G5, B5, D6, G6
+    val notes = doubleArrayOf(523.25, 659.25, 783.99, 987.77, 1174.66, 1567.98)
+    val step = (n * 0.11f).toInt().coerceAtLeast(1)
+    for ((idx, freq) in notes.withIndex()) {
+      val start = idx * step
+      val len = min(n - start, (sr * 1.2f).toInt())
+      val f = freq * pitch
+      for (k in 0 until len) {
+        val t = k.toFloat() / sr
+        val u = k.toFloat() / len
+        val attack = min(1f, k / (sr * 0.012f))
+        val decay = (1f - u).pow(2.5f)
+        val tone = sin(2.0 * PI * f * t).toFloat() * 0.68f +
+          sin(2.0 * PI * f * 2.0 * t).toFloat() * 0.18f
+        out[start + k] += tone * attack * decay * 0.24f
+      }
+    }
+    // Two cute happy sniffs near the end
+    val rng = Random(505)
+    val bp = Biquad.bandPass(sr, (1750.0 * pitch).coerceIn(700.0, 3800.0), 2.3)
+    for (offsetRatio in floatArrayOf(0.72f, 0.84f)) {
+      val s = (n * offsetRatio).toInt()
+      val len = (sr * 0.13f).toInt()
+      for (k in 0 until len) {
+        if (s + k >= n) break
+        val env = sin((k.toFloat() / len) * PI).toFloat().pow(1.4f)
+        out[s + k] += bp.process(rng.nextFloat() * 2f - 1f) * env * 0.24f
+      }
+    }
+    return out
+  }
+
+  private fun genOrbitWhoosh(sr: Int, pitch: Float, speed: Float): FloatArray {
+    val durSec = (3.6f / speed).coerceIn(1.5f, 6.5f)
+    val n = (sr * durSec).toInt()
+    val out = FloatArray(n)
+    val rng = Random(606)
+    val bp1 = Biquad.bandPass(sr, (440.0 * pitch).coerceIn(180.0, 1400.0), 1.3)
+    val bp2 = Biquad.bandPass(sr, (920.0 * pitch).coerceIn(320.0, 2600.0), 1.8)
+    var pink = 0f
+    for (i in 0 until n) {
+      val pos = i.toFloat() / n
+      val env = sin(pos * PI).toFloat().pow(0.9f)
+      val sweep = 0.5f + 0.5f * sin(pos * PI.toFloat() * 2f)
+      val w = rng.nextFloat() * 2f - 1f
+      pink = 0.92f * pink + 0.08f * w
+      out[i] = (bp1.process(pink) * (1f - sweep * 0.5f) + bp2.process(pink) * sweep * 0.65f) * env * 0.68f
+    }
+    // Overlay subtle playful sachet rustle in the middle
+    val rustle = genSachetCrinkle(sr, pitch, speed * 1.15f)
+    val rStart = (n * 0.25f).toInt()
+    for (k in 0 until min(rustle.size, n - rStart)) {
+      out[rStart + k] += rustle[k] * 0.35f
+    }
+    return out
+  }
+
+  private fun genCatPurrHug(sr: Int, pitch: Float, speed: Float): FloatArray {
+    val durSec = (4.2f / speed).coerceIn(1.8f, 7.5f)
+    val n = (sr * durSec).toInt()
+    val out = FloatArray(n)
+
+    // 1. Sachet hug crinkle at beginning
+    val crinkle = genSachetCrinkle(sr, pitch, speed * 1.25f)
+    for (i in 0 until min(crinkle.size, (n * 0.45f).toInt())) {
+      out[i] += crinkle[i] * 0.48f
+    }
+
+    // 2. Gentle happy cat trill/meow around 0.25s
+    val trill = genCatMeow(sr, pitch * 1.04f, speed * 1.2f, startled = false)
+    val tStart = (n * 0.06f).toInt()
+    for (i in trill.indices) {
+      if (tStart + i < n) out[tStart + i] += trill[i] * 0.55f
+    }
+
+    // 3. Warm rhythmic 26 Hz cat purring + golden-hour fade out
+    val purrLp = Biquad.lowPass(sr, (420.0 * pitch).coerceIn(180.0, 900.0), 0.8)
+    val carrierBase = 88.0 * pitch.coerceIn(0.75f, 1.35f)
+    for (i in 0 until n) {
+      val t = i.toFloat() / sr
+      val pos = i.toFloat() / n
+      // Inhale/exhale breath cycle (~1.35s) + 25Hz purr flutter
+      val breathCycle = 0.55f + 0.45f * sin(2f * PI.toFloat() * 0.75f * t)
+      val purrPulse = 0.5f + 0.5f * sin(2f * PI.toFloat() * 25.5f * t)
+      val rumble = sin(2.0 * PI * carrierBase * t).toFloat() * 0.65f +
+        sin(2.0 * PI * carrierBase * 2.0 * t).toFloat() * 0.28f
+      val fade = if (pos > 0.72f) ((1f - pos) / 0.28f).pow(1.4f) else sin(min(1f, pos * 6f) * PI.toFloat() * 0.5f)
+      out[i] += purrLp.process(rumble) * breathCycle * purrPulse * fade * 0.42f
+    }
+    return out
+  }
+
+  private fun contourPitchAt(
+    basePitch: Float,
+    u: Float,
+    mood: ProsodyMood,
+    expressiveness: Float,
+  ): Float {
+    val depth = (0.35f + expressiveness.coerceIn(0f, 1f) * 0.90f)
+    val x = u.coerceIn(0f, 1f)
+    val delta = when (mood) {
+      ProsodyMood.QUESTION -> {
+        val midDip = -0.045f * sin(min(1f, x * 1.4f) * PI.toFloat())
+        val endRise = if (x > 0.52f) 0.22f * ((x - 0.52f) / 0.48f).pow(1.25f) else 0f
+        (midDip + endRise) * depth
+      }
+      ProsodyMood.SHOCK -> {
+        val surge = 0.19f * sin(min(1f, x * 2.5f) * PI.toFloat() * 0.62f)
+        val tailDrop = -0.09f * (x * x)
+        (surge + tailDrop) * depth
+      }
+      ProsodyMood.CURIOUS -> {
+        val wave1 = 0.10f * sin(x * PI.toFloat() * 1.5f)
+        val wave2 = 0.055f * sin(x * 2f * PI.toFloat() * 2.1f)
+        (wave1 + wave2) * depth
+      }
+      ProsodyMood.WARM_GENTLE -> {
+        val arch = 0.06f * sin(x * PI.toFloat())
+        val cadence = if (x > 0.58f) -0.085f * ((x - 0.58f) / 0.42f) else 0f
+        (arch + cadence) * depth
+      }
+      ProsodyMood.STORY_CADENCE -> {
+        val openLift = 0.065f * sin(min(1f, x * 2.2f) * PI.toFloat())
+        val midWave = 0.04f * sin(x * 2f * PI.toFloat() * 1.35f)
+        val endCadence = if (x > 0.68f) -0.075f * ((x - 0.68f) / 0.32f) else 0f
+        (openLift + midWave + endCadence) * depth
+      }
+    }
+    return (basePitch * (1.0f + delta).coerceIn(0.74f, 1.34f)).coerceIn(0.62f, 1.48f)
+  }
+
+  private fun pitchContourPreserveDuration(
     input: FloatArray,
     sampleRate: Int,
-    pitchFactor: Float,
+    basePitch: Float,
+    mood: ProsodyMood,
+    expressiveness: Float,
   ): FloatArray {
-    // 1. Time-stretch by pitchFactor using WSOLA
-    val stretched = wsolaTimeStretch(input, sampleRate, stretchRatio = pitchFactor)
-    // 2. Resample stretched signal back to original length
+    if (input.size < 1024) return input.copyOf()
+
+    val (stretched, contentLen) = wsolaTimeStretchVariable(
+      input = input,
+      sampleRate = sampleRate,
+      basePitch = basePitch,
+      mood = mood,
+      expressiveness = expressiveness,
+    )
+    if (stretched.size < 2 || contentLen < 2) return input.copyOf()
+
     val targetLen = input.size
+    val cumPos = DoubleArray(targetLen)
+    cumPos[0] = 0.0
+    for (i in 1 until targetLen) {
+      val u = i.toFloat() / targetLen.toFloat()
+      cumPos[i] = cumPos[i - 1] + contourPitchAt(basePitch, u, mood, expressiveness).toDouble()
+    }
+    val totalCum = cumPos[targetLen - 1].coerceAtLeast(1.0)
+    val safeEnd = (contentLen - 1).coerceIn(1, stretched.size - 1).toDouble()
+    val scale = safeEnd / totalCum
+
     val out = FloatArray(targetLen)
-    if (stretched.size < 2) return input.copyOf()
-    val step = (stretched.size - 1).toDouble() / max(1, targetLen - 1).toDouble()
     for (i in 0 until targetLen) {
-      val pos = i * step
-      val idx = pos.toInt().coerceIn(0, stretched.size - 2)
+      val pos = (cumPos[i] * scale).coerceIn(0.0, (stretched.size - 2).toDouble())
+      val idx = pos.toInt()
       val frac = (pos - idx).toFloat()
       out[i] = stretched[idx] + (stretched[idx + 1] - stretched[idx]) * frac
     }
     return out
   }
 
-  private fun wsolaTimeStretch(
+  private fun wsolaTimeStretchVariable(
     input: FloatArray,
     sampleRate: Int,
-    stretchRatio: Float,
-  ): FloatArray {
-    val winSize = ((sampleRate * 0.036f).toInt()).coerceIn(256, 2048) and 0xFFFE
-    val hopOut = winSize / 2
-    val hopInIdeal = max(16.0, hopOut / stretchRatio.toDouble())
-    val searchRadius = (sampleRate * 0.012f).toInt().coerceIn(32, 400)
+    basePitch: Float,
+    mood: ProsodyMood,
+    expressiveness: Float,
+  ): Pair<FloatArray, Int> {
+    val winSize = ((sampleRate * 0.034f).toInt()).coerceIn(256, 2048) and 0xFFFE
+    if (input.size <= winSize + 32) return input.copyOf() to input.size
 
-    val outLen = max(winSize, (input.size * stretchRatio).roundToInt())
-    val out = FloatArray(outLen + winSize)
-    val norm = FloatArray(outLen + winSize)
+    val hopOut = winSize / 2
+    val searchRadius = (sampleRate * 0.012f).toInt().coerceIn(32, 400)
+    val maxCapacity = (input.size * 1.65f).roundToInt() + winSize * 3
+    val out = FloatArray(maxCapacity)
+    val norm = FloatArray(maxCapacity)
 
     val hann = FloatArray(winSize) { i ->
       (0.5 * (1.0 - cos(2.0 * PI * i / (winSize - 1)))).toFloat()
     }
 
-    // Copy initial frame
     val firstCopy = min(winSize, input.size)
     for (i in 0 until firstCopy) {
       out[i] = input[i] * hann[i]
       norm[i] = hann[i]
     }
 
-    var inPos = hopInIdeal
+    var lastPitch = contourPitchAt(basePitch, 0f, mood, expressiveness)
+    var inPos = hopOut.toDouble() / lastPitch.toDouble()
     var outPos = hopOut
+    var furthestOut = firstCopy
 
-    while (outPos + winSize < out.size && inPos.toInt() + winSize < input.size) {
+    while (outPos + winSize < maxCapacity && inPos.toInt() + winSize < input.size) {
+      val u = (inPos / input.size.toDouble()).toFloat().coerceIn(0f, 1f)
+      lastPitch = contourPitchAt(basePitch, u, mood, expressiveness)
+      val hopInIdeal = max(12.0, hopOut.toDouble() / lastPitch.toDouble())
+
       val centerIn = inPos.toInt()
       val minOff = max(0, centerIn - searchRadius)
       val maxOff = min(input.size - winSize, centerIn + searchRadius)
 
-      // Search best normalized cross-correlation against overlap tail already in `out`
       var bestOff = centerIn.coerceIn(minOff, maxOff)
       var bestCorr = Float.NEGATIVE_INFINITY
       val overlapCheck = hopOut / 2
@@ -208,17 +624,19 @@ object AudioPostProcessor {
         out[outPos + i] += input[bestOff + i] * w
         norm[outPos + i] += w
       }
+      furthestOut = max(furthestOut, outPos + winSize)
 
       outPos += hopOut
       inPos += hopInIdeal
     }
 
-    val result = FloatArray(outLen)
-    for (i in 0 until outLen) {
+    val contentLen = furthestOut.coerceIn(2, maxCapacity)
+    val result = FloatArray(contentLen)
+    for (i in 0 until contentLen) {
       val n = norm[i]
       result[i] = if (n > 1e-4f) out[i] / n else out[i]
     }
-    return result
+    return result to contentLen
   }
 
   private class Biquad {
@@ -295,6 +713,22 @@ object AudioPostProcessor {
           b2 = (a * ((a + 1.0) + (a - 1.0) * cosW - twoSqrtAAlpha)) / a0
           a1 = (2.0 * ((a - 1.0) - (a + 1.0) * cosW)) / a0
           a2 = ((a + 1.0) - (a - 1.0) * cosW - twoSqrtAAlpha) / a0
+        }
+      }
+
+      fun bandPass(sr: Int, freq: Double, q: Double = 1.5): Biquad {
+        val safeFreq = freq.coerceIn(30.0, sr * 0.45)
+        val safeQ = q.coerceIn(0.3, 18.0)
+        val w0 = 2.0 * PI * safeFreq / sr
+        val cosW = cos(w0)
+        val alpha = sin(w0) / (2.0 * safeQ)
+        val a0 = 1.0 + alpha
+        return Biquad().apply {
+          b0 = alpha / a0
+          b1 = 0.0
+          b2 = -alpha / a0
+          a1 = (-2.0 * cosW) / a0
+          a2 = (1.0 - alpha) / a0
         }
       }
     }

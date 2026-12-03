@@ -46,4 +46,177 @@ class ExampleUnitTest {
     }
     assertTrue("Unclosed JSON delimiters: $stack", stack.isEmpty())
   }
+
+  @Test
+  fun parseScriptLines_parsesInlineParamsAndSfxTags() {
+    val script = """
+      [SFX | pitch=1.25 | speed=0.95 | reverb=0.22 | eq=BRIGHT | pause=800 | breath=false]: @sfx:cat_shock_leap
+      [Kucing Hitam | pitch=1.30 | speed=1.10]: Meong!
+      [Narator]: Di meja kayu dekat jendela, seberkas cahaya pagi menyinari sebungkus biskuit.
+      Teks polos tanpa label
+    """.trimIndent()
+
+    val lines = com.example.ui.StudioViewModel.parseScriptLines(script)
+    assertEquals(4, lines.size)
+
+    val sfx = lines[0]
+    assertEquals("SFX", sfx.speakerName)
+    assertEquals("@sfx:cat_shock_leap", sfx.text)
+    assertEquals(1.25f, sfx.pitchFactor, 0.001f)
+    assertEquals(0.95f, sfx.speed, 0.001f)
+    assertEquals(0.22f, sfx.reverbAmount, 0.001f)
+    assertEquals(com.example.tts.EqPreset.BRIGHT, sfx.eqPreset)
+    assertEquals(800, sfx.pauseAfterMs)
+    assertFalse(sfx.includeBreath)
+    assertTrue(com.example.tts.SherpaTtsEngine.isSfxLine(sfx))
+    assertEquals("cat_shock_leap", com.example.tts.SherpaTtsEngine.extractSfxTag(sfx))
+
+    val cat = lines[1]
+    assertEquals(com.example.tts.VoiceCharacterPreset.ANAK_KECIL, cat.preset)
+    assertEquals(1.30f, cat.pitchFactor, 0.001f)
+    assertEquals(1.10f, cat.speed, 0.001f)
+    assertFalse(com.example.tts.SherpaTtsEngine.isSfxLine(cat))
+
+    val narrator = lines[2]
+    assertEquals("Narator", narrator.speakerName)
+    assertEquals(com.example.tts.VoiceCharacterPreset.NARATOR, narrator.preset)
+
+    val plain = lines[3]
+    assertEquals("Narator", plain.speakerName)
+    assertEquals("Teks polos tanpa label", plain.text)
+  }
+
+  @Test
+  fun synthesizeSfx_producesValidFiniteAudioAcrossAllCatAndGhibliTags() {
+    val sr = 22050
+    val tags = listOf(
+      "window_breeze",
+      "cat_steps_sniff",
+      "sachet_crinkle",
+      "cat_meow_curious",
+      "cat_shock_leap",
+      "eye_sparkle",
+      "orbit_whoosh",
+      "cat_purr_hug",
+    )
+
+    for (tag in tags) {
+      val pcm = com.example.tts.AudioPostProcessor.synthesizeSfx(
+        sfxTag = tag,
+        sampleRate = sr,
+        pitchFactor = 1.15f,
+        speed = 1.0f,
+        eqPreset = com.example.tts.EqPreset.WARM,
+        reverbAmount = 0.2f,
+      )
+      assertTrue("SFX $tag returned empty buffer", pcm.size > sr / 2)
+      var peak = 0f
+      for (s in pcm) {
+        assertFalse("NaN in SFX $tag", s.isNaN())
+        assertFalse("Infinite in SFX $tag", s.isInfinite())
+        val a = kotlin.math.abs(s)
+        if (a > peak) peak = a
+      }
+      assertTrue("Silent output for SFX $tag", peak > 0.01f)
+    }
+  }
+
+  @Test
+  fun defaultSampleDialogue_matchesApprox40SecondStoryboard() {
+    val lines = com.example.tts.TtsModelRepository.defaultSampleDialogue()
+    assertTrue("Expected at least 8 cues in default storyboard", lines.size >= 8)
+    assertTrue(lines.all { com.example.tts.SherpaTtsEngine.isSfxLine(it) })
+
+    val sr = 22050
+    var totalSamples = 0L
+    lines.forEachIndexed { idx, line ->
+      val tag = com.example.tts.SherpaTtsEngine.extractSfxTag(line)!!
+      val pcm = com.example.tts.AudioPostProcessor.synthesizeSfx(
+        sfxTag = tag,
+        sampleRate = sr,
+        pitchFactor = line.pitchFactor,
+        speed = line.speed,
+        eqPreset = line.eqPreset,
+        reverbAmount = line.reverbAmount,
+      )
+      totalSamples += pcm.size
+      val pauseMs = if (idx < lines.lastIndex) line.pauseAfterMs else minOf(line.pauseAfterMs, 500)
+      totalSamples += (sr * pauseMs) / 1000L
+    }
+    val totalSeconds = totalSamples.toDouble() / sr.toDouble()
+    assertTrue("Expected ~36-44s total duration, got ${totalSeconds}s", totalSeconds in 35.0..44.0)
+  }
+
+  @Test
+  fun expandLineToExecutionSteps_neverSpeaksCommandsNumbersOrSfxTags() {
+    // Simulate user pasting an entire mixed script directly into Teks Ucapan of card #1
+    val messyLine = com.example.tts.DialogueLine(
+      speakerName = "Narator",
+      text = """
+        ### Opsi B
+        [SFX | pitch=1.00 | speed=0.95 | reverb=0.28 | eq=WARM | pause=150]: @sfx:window_breeze
+        [Narator | pitch=1.12 | speed=1.00 | eq=WARM]: Cahaya pagi masuk lewat jendela. Tiba-tiba matanya tertuju pada sachet biskuit! Kok bisa?
+        [pause=500]
+        // komentar script tidak boleh dibaca
+        [SFX]: @sfx:cat_shock_leap
+      """.trimIndent(),
+    )
+
+    assertTrue(com.example.tts.TtsScriptParser.looksLikeStructuredScript(messyLine.text))
+
+    val steps = com.example.tts.TtsScriptParser.expandLineToExecutionSteps(messyLine)
+    val sfxSteps = steps.filterIsInstance<com.example.tts.TtsScriptParser.ExecutionStep.Sfx>()
+    val speechSteps = steps.filterIsInstance<com.example.tts.TtsScriptParser.ExecutionStep.Speech>()
+    val pauseSteps = steps.filterIsInstance<com.example.tts.TtsScriptParser.ExecutionStep.Pause>()
+
+    assertEquals(2, sfxSteps.size)
+    assertEquals("window_breeze", sfxSteps[0].tag)
+    assertEquals("cat_shock_leap", sfxSteps[1].tag)
+    assertTrue("Expected explicit pause steps", pauseSteps.isNotEmpty())
+
+    // Ensure speech clauses were split cleanly with NO bracket tags, NO '@sfx:', NO 'pitch=', NO markdown
+    assertEquals(3, speechSteps.size)
+    assertEquals(com.example.tts.ProsodyMood.STORY_CADENCE, speechSteps[0].mood)
+    assertEquals(com.example.tts.ProsodyMood.SHOCK, speechSteps[1].mood)
+    assertEquals(com.example.tts.ProsodyMood.QUESTION, speechSteps[2].mood)
+
+    for (sp in speechSteps) {
+      assertFalse("Command leaked to speech: ${sp.spokenText}", sp.spokenText.contains("pitch", ignoreCase = true))
+      assertFalse("SFX tag leaked to speech: ${sp.spokenText}", sp.spokenText.contains("@sfx", ignoreCase = true))
+      assertFalse("Bracket leaked to speech: ${sp.spokenText}", sp.spokenText.contains("["))
+      assertFalse("Comment leaked to speech: ${sp.spokenText}", sp.spokenText.contains("komentar", ignoreCase = true))
+    }
+  }
+
+  @Test
+  fun processLine_appliesExpressivePitchContourWithoutNaN() {
+    val sr = 22050
+    val len = sr // 1.0 second synthetic voiced signal at ~160Hz
+    val dryVoice = FloatArray(len) { i ->
+      val t = i.toDouble() / sr
+      (kotlin.math.sin(2.0 * kotlin.math.PI * 160.0 * t) * 0.45 +
+        kotlin.math.sin(2.0 * kotlin.math.PI * 320.0 * t) * 0.20).toFloat()
+    }
+
+    for (mood in com.example.tts.ProsodyMood.entries) {
+      val out = com.example.tts.AudioPostProcessor.processLine(
+        rawSamples = dryVoice,
+        sampleRate = sr,
+        pitchFactor = 1.15f,
+        eqPreset = com.example.tts.EqPreset.WARM,
+        reverbAmount = 0.15f,
+        prosodyMood = mood,
+        expressiveness = 0.85f,
+      )
+      assertTrue("Output too short for $mood", out.size >= len)
+      var peak = 0f
+      for (s in out) {
+        assertFalse("NaN for $mood", s.isNaN())
+        assertFalse("Inf for $mood", s.isInfinite())
+        val a = kotlin.math.abs(s)
+        if (a > peak) peak = a
+      }
+      assertTrue("Silent output for $mood", peak > 0.05f)
+    }
+  }
 }

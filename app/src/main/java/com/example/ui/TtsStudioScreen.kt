@@ -23,6 +23,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Article
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDownload
@@ -37,7 +38,6 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.outlined.Article
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material3.AlertDialog
@@ -70,6 +70,7 @@ import androidx.compose.ui.unit.dp
 import com.example.tts.DialogueLine
 import com.example.tts.InstalledVoiceState
 import com.example.tts.ModelDownloadPhase
+import com.example.tts.SherpaTtsEngine
 import com.example.tts.TtsSynthesisPhase
 import com.example.tts.VoiceCharacterPreset
 import java.util.Locale
@@ -86,6 +87,7 @@ fun TtsStudioScreen(
   onConfirmImportCustomModel: (String) -> Unit,
   onClearPendingCustomFiles: () -> Unit,
   onAddLine: (VoiceCharacterPreset) -> Unit,
+  onAddSfxLine: () -> Unit,
   onRemoveLine: (String) -> Unit,
   onMoveLine: (String, Int) -> Unit,
   onUpdateLine: (String, (DialogueLine) -> DialogueLine) -> Unit,
@@ -127,6 +129,7 @@ fun TtsStudioScreen(
             lineCount = ttsState.dialogueLines.size,
             isBusy = isBusy,
             onAddLine = { onAddLine(VoiceCharacterPreset.NARATOR) },
+            onAddSfxLine = onAddSfxLine,
             onOpenScriptImport = { showQuickScriptDialog = true },
             onResetSample = onResetSample,
           )
@@ -192,6 +195,7 @@ fun TtsStudioScreen(
           lineCount = ttsState.dialogueLines.size,
           isBusy = isBusy,
           onAddLine = { onAddLine(VoiceCharacterPreset.NARATOR) },
+          onAddSfxLine = onAddSfxLine,
           onOpenScriptImport = { showQuickScriptDialog = true },
           onResetSample = onResetSample,
         )
@@ -229,7 +233,7 @@ fun TtsStudioScreen(
       text = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
           Text(
-            "Format otomatis: tulis setiap baris dengan awalan [Nama Tokoh]: kalimat agar langsung terpecah & diberi karakter suara.",
+            "Format: [Nama Tokoh | pitch=1.15 | speed=1.0 | reverb=0.2 | eq=BRIGHT | pause=500]: kalimat. Gunakan @sfx:nama untuk efek suara sintesis (window_breeze, cat_steps_sniff, cat_meow_curious, sachet_crinkle, cat_shock_leap, eye_sparkle, orbit_whoosh, cat_purr_hug).",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
@@ -239,7 +243,7 @@ fun TtsStudioScreen(
             minLines = 6,
             maxLines = 12,
             placeholder = {
-              Text("[Narator]: Malam turun di lembah.\n[Tokoh Muda]: Ayo cepat bersembunyi!\n[Tokoh Berat]: Jangan takut, bertahanlah.")
+              Text("[SFX | pitch=1.25 | pause=600]: @sfx:cat_shock_leap\n[Narator | speed=0.95]: Kucing itu terkejut melihat tumpukan biskuit!")
             },
             modifier = Modifier.fillMaxWidth().testTag("quick_script_input"),
           )
@@ -567,6 +571,7 @@ private fun DialogueHeaderCard(
   lineCount: Int,
   isBusy: Boolean,
   onAddLine: () -> Unit,
+  onAddSfxLine: () -> Unit,
   onOpenScriptImport: () -> Unit,
   onResetSample: () -> Unit,
 ) {
@@ -582,9 +587,9 @@ private fun DialogueHeaderCard(
         horizontalArrangement = Arrangement.SpaceBetween,
       ) {
         Column {
-          Text("Naskah Dialog ($lineCount baris)", style = MaterialTheme.typography.titleMedium)
+          Text("Naskah Dialog & SFX ($lineCount baris)", style = MaterialTheme.typography.titleMedium)
           Text(
-            "Bedakan tokoh lewat preset karakter, pitch WSOLA, EQ, reverb & jeda napas.",
+            "Atur pitch, intonasi naik-turun, reverb, dan efek suara sintesis (@sfx) per baris.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
@@ -598,14 +603,23 @@ private fun DialogueHeaderCard(
         ) {
           Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
           Spacer(Modifier.width(6.dp))
-          Text("Tambah Baris")
+          Text("Tambah Ucapan")
+        }
+        FilledTonalButton(
+          onClick = onAddSfxLine,
+          enabled = !isBusy,
+          modifier = Modifier.heightIn(min = 48.dp).testTag("add_sfx_line_button"),
+        ) {
+          Icon(Icons.Default.GraphicEq, contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(Modifier.width(6.dp))
+          Text("Tambah SFX")
         }
         OutlinedButton(
           onClick = onOpenScriptImport,
           enabled = !isBusy,
           modifier = Modifier.heightIn(min = 48.dp).testTag("open_quick_script_button"),
         ) {
-          Icon(Icons.Outlined.Article, contentDescription = null, modifier = Modifier.size(18.dp))
+          Icon(Icons.AutoMirrored.Outlined.Article, contentDescription = null, modifier = Modifier.size(18.dp))
           Spacer(Modifier.width(6.dp))
           Text("Tempel Skrip")
         }
@@ -616,7 +630,7 @@ private fun DialogueHeaderCard(
         ) {
           Icon(Icons.Default.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
           Spacer(Modifier.width(6.dp))
-          Text("Contoh")
+          Text("Contoh Kucing 40d")
         }
       }
     }
@@ -634,6 +648,9 @@ private fun SynthesisOutputCard(
   onSaveWavAs: (Uri, String) -> Unit,
 ) {
   val hasReadyModel = ttsState.selectedVoice?.isInstalled == true
+  val nonBlankLines = ttsState.dialogueLines.filter { it.text.isNotBlank() }
+  val isSfxOnly = nonBlankLines.isNotEmpty() && nonBlankLines.all { SherpaTtsEngine.isSfxLine(it) }
+  val canSynthesize = nonBlankLines.isNotEmpty() && (hasReadyModel || isSfxOnly)
 
   Card(
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -648,18 +665,18 @@ private fun SynthesisOutputCard(
 
       Button(
         onClick = onGenerateAudio,
-        enabled = !isBusy && hasReadyModel,
+        enabled = !isBusy && canSynthesize,
         modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("generate_tts_button"),
         shape = MaterialTheme.shapes.medium,
       ) {
         Icon(Icons.Default.RecordVoiceOver, contentDescription = null)
         Spacer(Modifier.width(8.dp))
-        Text("Buat Suara Dialog (.wav)")
+        Text(if (isSfxOnly) "Buat Suara Sintesis / SFX (.wav)" else "Buat Suara Dialog (.wav)")
       }
 
-      if (!hasReadyModel) {
+      if (!hasReadyModel && !isSfxOnly) {
         Text(
-          text = "Unduh atau impor model suara offline di bagian atas terlebih dahulu.",
+          text = "Unduh atau impor model suara offline di bagian atas untuk baris ucapan, atau pakai baris @sfx: untuk sintesis langsung.",
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.error,
         )

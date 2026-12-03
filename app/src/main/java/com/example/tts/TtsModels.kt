@@ -159,3 +159,33 @@ sealed interface TtsSynthesisPhase {
   ) : TtsSynthesisPhase
   data class Error(val message: String) : TtsSynthesisPhase
 }
+
+enum class ProsodyMood {
+  STORY_CADENCE,
+  CURIOUS,
+  SHOCK,
+  QUESTION,
+  WARM_GENTLE,
+}
+
+data class SfxCueSpec(
+  val tag: String,
+  val label: String,
+  val defaultPitch: Float = 1.0f,
+  val defaultSpeed: Float = 1.0f,
+  val defaultReverb: Float = 0.18f,
+  val defaultEq: EqPreset = EqPreset.NATURAL,
+  val defaultPauseMs: Int = 350,
+)
+
+val SFX_CATALOG = listOf(
+  SfxCueSpec("window_breeze", "Angin Jendela", 1.00f, 0.90f, 0.28f, EqPreset.WARM, 250),
+  SfxCueSpec("cat_steps_sniff", "Langkah & Endus", 1.02f, 1.00f, 0.14f, EqPreset.NATURAL, 450),
+  SfxCueSpec("cat_meow_curious", "Meong Tanya", 1.15f, 1.00f, 0.18f, EqPreset.BRIGHT, 350),
+  SfxCueSpec("sachet_crinkle", "Kresekan Sachet", 1.04f, 1.05f, 0.12f, EqPreset.BRIGHT, 200),
+  SfxCueSpec("cat_shock_leap", "Lompat Kaget!", 1.25f, 0.95f, 0.22f, EqPreset.BRIGHT, 800),
+  SfxCueSpec("eye_sparkle", "Mata Berbinar", 1.05f, 0.85f, 0.36f, EqPreset.WARM, 900),
+  SfxCueSpec("orbit_whoosh", "Kamera Putar 360°", 1.00f, 0.82f, 0.30f, EqPreset.WARM, 1200),
+  SfxCueSpec("cat_purr_hug", "Peluk & Dengkur", 1.05f, 0.78f, 0.26f, EqPreset.WARM, 350),
+)
+

@@ -389,6 +389,7 @@ private fun GhibliStudioApp(viewModel: StudioViewModel) {
               },
               onClearPendingCustomFiles = { viewModel.clearPendingCustomModel() },
               onAddLine = { viewModel.addDialogueLine(it) },
+              onAddSfxLine = { viewModel.addSfxLine() },
               onRemoveLine = { viewModel.removeDialogueLine(it) },
               onMoveLine = { id, dir -> viewModel.moveDialogueLine(id, dir) },
               onUpdateLine = { id, transform -> viewModel.updateDialogueLine(id, transform) },
