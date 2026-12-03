@@ -1,0 +1,778 @@
+package com.example.ui
+
+import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.FileOpen
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.outlined.Article
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.tts.DialogueLine
+import com.example.tts.InstalledVoiceState
+import com.example.tts.ModelDownloadPhase
+import com.example.tts.TtsSynthesisPhase
+import com.example.tts.VoiceCharacterPreset
+import java.util.Locale
+
+@Composable
+fun TtsStudioScreen(
+  ttsState: TtsUiState,
+  onSelectVoice: (String) -> Unit,
+  onDownloadVoice: (String) -> Unit,
+  onDeleteVoice: (String) -> Unit,
+  onDismissDownloadError: () -> Unit,
+  onPickCustomOnnx: () -> Unit,
+  onPickCustomTokens: () -> Unit,
+  onConfirmImportCustomModel: (String) -> Unit,
+  onClearPendingCustomFiles: () -> Unit,
+  onAddLine: (VoiceCharacterPreset) -> Unit,
+  onRemoveLine: (String) -> Unit,
+  onMoveLine: (String, Int) -> Unit,
+  onUpdateLine: (String, (DialogueLine) -> DialogueLine) -> Unit,
+  onApplyPreset: (String, VoiceCharacterPreset) -> Unit,
+  onResetSample: () -> Unit,
+  onImportQuickScript: (String) -> Unit,
+  onGenerateAudio: () -> Unit,
+  onTogglePlayAudio: () -> Unit,
+  onApplyToStudio: (Boolean) -> Unit,
+  onShareWav: (Uri, String) -> Unit,
+  onSaveWavAs: (Uri, String) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val isDownloading = ttsState.downloadPhase is ModelDownloadPhase.Downloading
+  val isGenerating = ttsState.synthesisPhase is TtsSynthesisPhase.Generating
+  val isBusy = isDownloading || isGenerating
+
+  var showQuickScriptDialog by remember { mutableStateOf(false) }
+  var quickScriptText by remember { mutableStateOf("") }
+  var showCustomImportDialog by remember { mutableStateOf(false) }
+  var customVoiceName by remember { mutableStateOf("Suara Kustom") }
+
+  BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+    val isWide = maxWidth >= 840.dp
+    if (isWide) {
+      Row(
+        modifier = Modifier
+          .fillMaxSize()
+          .padding(horizontal = 16.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+      ) {
+        Column(
+          modifier = Modifier
+            .weight(1.1f)
+            .verticalScroll(rememberScrollState()),
+          verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          DialogueHeaderCard(
+            lineCount = ttsState.dialogueLines.size,
+            isBusy = isBusy,
+            onAddLine = { onAddLine(VoiceCharacterPreset.NARATOR) },
+            onOpenScriptImport = { showQuickScriptDialog = true },
+            onResetSample = onResetSample,
+          )
+          ttsState.dialogueLines.forEachIndexed { idx, line ->
+            TtsDialogueCard(
+              index = idx,
+              totalCount = ttsState.dialogueLines.size,
+              line = line,
+              isBusy = isBusy,
+              onSelectPreset = { onApplyPreset(line.id, it) },
+              onUpdateLine = { transform -> onUpdateLine(line.id, transform) },
+              onMoveUp = { onMoveLine(line.id, -1) },
+              onMoveDown = { onMoveLine(line.id, +1) },
+              onDelete = { onRemoveLine(line.id) },
+            )
+          }
+          Spacer(Modifier.height(12.dp))
+        }
+        Column(
+          modifier = Modifier
+            .weight(0.9f)
+            .verticalScroll(rememberScrollState()),
+          verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          VoiceModelManagerCard(
+            ttsState = ttsState,
+            isBusy = isBusy,
+            onSelectVoice = onSelectVoice,
+            onDownloadVoice = onDownloadVoice,
+            onDeleteVoice = onDeleteVoice,
+            onDismissDownloadError = onDismissDownloadError,
+            onOpenCustomImport = { showCustomImportDialog = true },
+          )
+          SynthesisOutputCard(
+            ttsState = ttsState,
+            isBusy = isBusy,
+            onGenerateAudio = onGenerateAudio,
+            onTogglePlay = onTogglePlayAudio,
+            onApplyToStudio = onApplyToStudio,
+            onShareWav = onShareWav,
+            onSaveWavAs = onSaveWavAs,
+          )
+        }
+      }
+    } else {
+      Column(
+        modifier = Modifier
+          .fillMaxSize()
+          .verticalScroll(rememberScrollState())
+          .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        VoiceModelManagerCard(
+          ttsState = ttsState,
+          isBusy = isBusy,
+          onSelectVoice = onSelectVoice,
+          onDownloadVoice = onDownloadVoice,
+          onDeleteVoice = onDeleteVoice,
+          onDismissDownloadError = onDismissDownloadError,
+          onOpenCustomImport = { showCustomImportDialog = true },
+        )
+        DialogueHeaderCard(
+          lineCount = ttsState.dialogueLines.size,
+          isBusy = isBusy,
+          onAddLine = { onAddLine(VoiceCharacterPreset.NARATOR) },
+          onOpenScriptImport = { showQuickScriptDialog = true },
+          onResetSample = onResetSample,
+        )
+        ttsState.dialogueLines.forEachIndexed { idx, line ->
+          TtsDialogueCard(
+            index = idx,
+            totalCount = ttsState.dialogueLines.size,
+            line = line,
+            isBusy = isBusy,
+            onSelectPreset = { onApplyPreset(line.id, it) },
+            onUpdateLine = { transform -> onUpdateLine(line.id, transform) },
+            onMoveUp = { onMoveLine(line.id, -1) },
+            onMoveDown = { onMoveLine(line.id, +1) },
+            onDelete = { onRemoveLine(line.id) },
+          )
+        }
+        SynthesisOutputCard(
+          ttsState = ttsState,
+          isBusy = isBusy,
+          onGenerateAudio = onGenerateAudio,
+          onTogglePlay = onTogglePlayAudio,
+          onApplyToStudio = onApplyToStudio,
+          onShareWav = onShareWav,
+          onSaveWavAs = onSaveWavAs,
+        )
+        Spacer(Modifier.height(12.dp))
+      }
+    }
+  }
+
+  if (showQuickScriptDialog) {
+    AlertDialog(
+      onDismissRequest = { showQuickScriptDialog = false },
+      title = { Text("Tempel Skrip Dialog") },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Text(
+            "Format otomatis: tulis setiap baris dengan awalan [Nama Tokoh]: kalimat agar langsung terpecah & diberi karakter suara.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          OutlinedTextField(
+            value = quickScriptText,
+            onValueChange = { quickScriptText = it },
+            minLines = 6,
+            maxLines = 12,
+            placeholder = {
+              Text("[Narator]: Malam turun di lembah.\n[Tokoh Muda]: Ayo cepat bersembunyi!\n[Tokoh Berat]: Jangan takut, bertahanlah.")
+            },
+            modifier = Modifier.fillMaxWidth().testTag("quick_script_input"),
+          )
+        }
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            onImportQuickScript(quickScriptText)
+            quickScriptText = ""
+            showQuickScriptDialog = false
+          },
+          modifier = Modifier.testTag("confirm_quick_script_button"),
+        ) {
+          Text("Terapkan Skrip")
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { showQuickScriptDialog = false }) { Text("Batal") }
+      },
+    )
+  }
+
+  if (showCustomImportDialog) {
+    AlertDialog(
+      onDismissRequest = {
+        onClearPendingCustomFiles()
+        showCustomImportDialog = false
+      },
+      title = { Text("Impor Model Piper / VITS (.onnx)") },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          Text(
+            "Pilih file .onnx dan tokens.txt dari penyimpanan HP Anda untuk dipakai 100% offline oleh Sherpa-ONNX.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          OutlinedTextField(
+            value = customVoiceName,
+            onValueChange = { customVoiceName = it },
+            label = { Text("Nama Model Suara") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("custom_voice_name_input"),
+          )
+          OutlinedButton(
+            onClick = onPickCustomOnnx,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("pick_custom_onnx_button"),
+          ) {
+            Icon(Icons.Default.FileOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(
+              text = ttsState.pendingCustomOnnxName.ifBlank { "1. Pilih File .onnx" },
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+          OutlinedButton(
+            onClick = onPickCustomTokens,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("pick_custom_tokens_button"),
+          ) {
+            Icon(Icons.Default.FileOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(
+              text = ttsState.pendingCustomTokensName.ifBlank { "2. Pilih File tokens.txt" },
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+        }
+      },
+      confirmButton = {
+        val ready = ttsState.pendingCustomOnnxUri != null && ttsState.pendingCustomTokensUri != null
+        Button(
+          onClick = {
+            onConfirmImportCustomModel(customVoiceName)
+            showCustomImportDialog = false
+          },
+          enabled = ready,
+          modifier = Modifier.testTag("confirm_import_custom_voice_button"),
+        ) {
+          Text("Impor Sekarang")
+        }
+      },
+      dismissButton = {
+        TextButton(
+          onClick = {
+            onClearPendingCustomFiles()
+            showCustomImportDialog = false
+          },
+        ) {
+          Text("Batal")
+        }
+      },
+    )
+  }
+}
+
+@Composable
+private fun VoiceModelManagerCard(
+  ttsState: TtsUiState,
+  isBusy: Boolean,
+  onSelectVoice: (String) -> Unit,
+  onDownloadVoice: (String) -> Unit,
+  onDeleteVoice: (String) -> Unit,
+  onDismissDownloadError: () -> Unit,
+  onOpenCustomImport: () -> Unit,
+) {
+  var catalogExpanded by rememberSaveable { mutableStateOf(false) }
+  val selected = ttsState.selectedVoice
+  val isSelectedReady = selected?.isInstalled == true
+
+  Card(
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+    shape = MaterialTheme.shapes.large,
+  ) {
+    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Row(
+          modifier = Modifier.weight(1f),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Icon(Icons.Default.RecordVoiceOver, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+          Column {
+            Text("Mesin Suara Offline (Sherpa-ONNX)", style = MaterialTheme.typography.titleMedium)
+            Text(
+              text = selected?.spec?.name ?: "Belum ada suara dipilih",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+        }
+        Surface(
+          color = if (isSelectedReady) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.errorContainer,
+          shape = RoundedCornerShape(8.dp),
+        ) {
+          Text(
+            text = if (isSelectedReady) "Siap Offline" else "Belum Terpasang",
+            style = MaterialTheme.typography.labelSmall,
+            color = if (isSelectedReady) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onErrorContainer,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+          )
+        }
+      }
+
+      if (selected != null && !selected.isInstalled && !selected.spec.isCustom &&
+        ttsState.downloadPhase !is ModelDownloadPhase.Downloading
+      ) {
+        Button(
+          onClick = { onDownloadVoice(selected.spec.id) },
+          enabled = !isBusy,
+          modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("download_selected_voice_button"),
+        ) {
+          Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(Modifier.width(8.dp))
+          Text("Unduh ${selected.spec.name} (~${selected.spec.approxSizeMb} MB)")
+        }
+      }
+
+      when (val dl = ttsState.downloadPhase) {
+        is ModelDownloadPhase.Downloading -> {
+          Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+              Text(dl.label, style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
+              Text("${(dl.progress * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
+            }
+            LinearProgressIndicator(
+              progress = { dl.progress },
+              modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
+            )
+          }
+        }
+        is ModelDownloadPhase.Error -> {
+          Surface(color = MaterialTheme.colorScheme.errorContainer, shape = MaterialTheme.shapes.medium) {
+            Row(
+              modifier = Modifier.fillMaxWidth().padding(10.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+              Text(
+                text = dl.message,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+                modifier = Modifier.weight(1f),
+              )
+              TextButton(onClick = onDismissDownloadError) { Text("Tutup") }
+            }
+          }
+        }
+        ModelDownloadPhase.Idle -> Unit
+      }
+
+      Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier
+          .fillMaxWidth()
+          .clip(MaterialTheme.shapes.medium)
+          .clickable { catalogExpanded = !catalogExpanded }
+          .testTag("toggle_voice_catalog_button"),
+      ) {
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Text(
+            text = "Katalog Model (${ttsState.voices.count { it.isInstalled }}/${ttsState.voices.size} terpasang) & Impor .onnx",
+            style = MaterialTheme.typography.labelLarge,
+          )
+          Icon(
+            imageVector = if (catalogExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+            contentDescription = if (catalogExpanded) "Tutup katalog model" else "Buka katalog model",
+          )
+        }
+      }
+
+      AnimatedVisibility(visible = catalogExpanded) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          ttsState.voices.forEach { voice ->
+            VoiceCatalogItem(
+              voice = voice,
+              isSelected = voice.spec.id == ttsState.selectedVoiceId,
+              isBusy = isBusy,
+              onSelect = { onSelectVoice(voice.spec.id) },
+              onDownload = { onDownloadVoice(voice.spec.id) },
+              onDelete = { onDeleteVoice(voice.spec.id) },
+            )
+          }
+          OutlinedButton(
+            onClick = onOpenCustomImport,
+            enabled = !isBusy,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("open_custom_onnx_dialog_button"),
+          ) {
+            Icon(Icons.Default.FileOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Impor Model Piper .onnx + tokens.txt Lokal")
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun VoiceCatalogItem(
+  voice: InstalledVoiceState,
+  isSelected: Boolean,
+  isBusy: Boolean,
+  onSelect: () -> Unit,
+  onDownload: () -> Unit,
+  onDelete: () -> Unit,
+) {
+  val sizeText = if (voice.isInstalled && voice.sizeBytes > 0L) {
+    String.format(Locale.US, "%.1f MB terpasang", voice.sizeBytes / (1024f * 1024f))
+  } else {
+    "~${voice.spec.approxSizeMb} MB • ${voice.spec.languageLabel}"
+  }
+
+  Card(
+    colors = CardDefaults.cardColors(
+      containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+      else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+    ),
+    border = if (isSelected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
+    shape = MaterialTheme.shapes.medium,
+  ) {
+    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Column(modifier = Modifier.weight(1f)) {
+          Text(voice.spec.name, style = MaterialTheme.typography.titleSmall)
+          Text(sizeText, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+          if (voice.isInstalled) {
+            FilledTonalButton(
+              onClick = onSelect,
+              enabled = !isBusy,
+              modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+              Text(if (isSelected) "Aktif" else "Pakai")
+            }
+            IconButton(onClick = onDelete, enabled = !isBusy) {
+              Icon(Icons.Default.DeleteOutline, contentDescription = "Hapus model ${voice.spec.name}")
+            }
+          } else if (!voice.spec.isCustom) {
+            FilledTonalButton(
+              onClick = onDownload,
+              enabled = !isBusy,
+              modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+              Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+              Spacer(Modifier.width(4.dp))
+              Text("Unduh")
+            }
+          }
+        }
+      }
+      Text(
+        text = voice.spec.description,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    }
+  }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DialogueHeaderCard(
+  lineCount: Int,
+  isBusy: Boolean,
+  onAddLine: () -> Unit,
+  onOpenScriptImport: () -> Unit,
+  onResetSample: () -> Unit,
+) {
+  Card(
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+    shape = MaterialTheme.shapes.large,
+  ) {
+    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Column {
+          Text("Naskah Dialog ($lineCount baris)", style = MaterialTheme.typography.titleMedium)
+          Text(
+            "Bedakan tokoh lewat preset karakter, pitch WSOLA, EQ, reverb & jeda napas.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+      }
+      FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilledTonalButton(
+          onClick = onAddLine,
+          enabled = !isBusy,
+          modifier = Modifier.heightIn(min = 48.dp).testTag("add_dialogue_line_button"),
+        ) {
+          Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(Modifier.width(6.dp))
+          Text("Tambah Baris")
+        }
+        OutlinedButton(
+          onClick = onOpenScriptImport,
+          enabled = !isBusy,
+          modifier = Modifier.heightIn(min = 48.dp).testTag("open_quick_script_button"),
+        ) {
+          Icon(Icons.Outlined.Article, contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(Modifier.width(6.dp))
+          Text("Tempel Skrip")
+        }
+        OutlinedButton(
+          onClick = onResetSample,
+          enabled = !isBusy,
+          modifier = Modifier.heightIn(min = 48.dp).testTag("reset_sample_dialogue_button"),
+        ) {
+          Icon(Icons.Default.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(Modifier.width(6.dp))
+          Text("Contoh")
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun SynthesisOutputCard(
+  ttsState: TtsUiState,
+  isBusy: Boolean,
+  onGenerateAudio: () -> Unit,
+  onTogglePlay: () -> Unit,
+  onApplyToStudio: (Boolean) -> Unit,
+  onShareWav: (Uri, String) -> Unit,
+  onSaveWavAs: (Uri, String) -> Unit,
+) {
+  val hasReadyModel = ttsState.selectedVoice?.isInstalled == true
+
+  Card(
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+    shape = MaterialTheme.shapes.large,
+  ) {
+    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Icon(Icons.Default.GraphicEq, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+        Text("Hasil & Integrasi ke Render", style = MaterialTheme.typography.titleMedium)
+      }
+
+      Button(
+        onClick = onGenerateAudio,
+        enabled = !isBusy && hasReadyModel,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("generate_tts_button"),
+        shape = MaterialTheme.shapes.medium,
+      ) {
+        Icon(Icons.Default.RecordVoiceOver, contentDescription = null)
+        Spacer(Modifier.width(8.dp))
+        Text("Buat Suara Dialog (.wav)")
+      }
+
+      if (!hasReadyModel) {
+        Text(
+          text = "Unduh atau impor model suara offline di bagian atas terlebih dahulu.",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.error,
+        )
+      }
+
+      when (val phase = ttsState.synthesisPhase) {
+        is TtsSynthesisPhase.Generating -> {
+          Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(phase.detail, style = MaterialTheme.typography.bodySmall)
+            LinearProgressIndicator(
+              progress = { phase.progress },
+              modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
+            )
+          }
+        }
+        is TtsSynthesisPhase.Ready -> {
+          val durSec = phase.durationMs / 1000f
+          val sizeKb = phase.sizeBytes / 1024f
+          HorizontalDivider()
+          Surface(
+            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f),
+            shape = MaterialTheme.shapes.medium,
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth().padding(12.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              Icon(Icons.Default.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+              Column(modifier = Modifier.weight(1f)) {
+                Text(phase.fileName, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                  text = String.format(
+                    Locale.US,
+                    "%.1f detik • %.0f KB • %d baris (%s)",
+                    durSec,
+                    sizeKb,
+                    phase.lineCount,
+                    phase.voiceName,
+                  ),
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+            }
+          }
+
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilledTonalButton(
+              onClick = onTogglePlay,
+              modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("play_tts_wav_button"),
+            ) {
+              Icon(
+                imageVector = if (ttsState.isPreviewPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+              )
+              Spacer(Modifier.width(6.dp))
+              Text(if (ttsState.isPreviewPlaying) "Henti" else "Putar")
+            }
+            OutlinedButton(
+              onClick = { onShareWav(phase.wavUri, phase.fileName) },
+              modifier = Modifier.heightIn(min = 48.dp).testTag("share_tts_wav_button"),
+              contentPadding = PaddingValues(horizontal = 14.dp),
+            ) {
+              Icon(Icons.Default.Share, contentDescription = "Bagikan WAV", modifier = Modifier.size(18.dp))
+            }
+            OutlinedButton(
+              onClick = { onSaveWavAs(phase.wavUri, phase.fileName) },
+              modifier = Modifier.heightIn(min = 48.dp).testTag("save_tts_wav_button"),
+              contentPadding = PaddingValues(horizontal = 14.dp),
+            ) {
+              Icon(Icons.Outlined.Download, contentDescription = "Simpan WAV", modifier = Modifier.size(18.dp))
+            }
+          }
+
+          Button(
+            onClick = { onApplyToStudio(true) },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).testTag("apply_tts_match_duration_button"),
+          ) {
+            Icon(Icons.Default.Movie, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Pakai ke Studio & Samakan Durasi (${String.format(Locale.US, "%.0f", kotlin.math.ceil(durSec))}d)")
+          }
+          OutlinedButton(
+            onClick = { onApplyToStudio(false) },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("apply_tts_keep_duration_button"),
+          ) {
+            Text("Pakai ke Studio (Durasi Video Tetap)")
+          }
+        }
+        is TtsSynthesisPhase.Error -> {
+          Surface(color = MaterialTheme.colorScheme.errorContainer, shape = MaterialTheme.shapes.medium) {
+            Row(
+              modifier = Modifier.fillMaxWidth().padding(12.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Outlined.ErrorOutline,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onErrorContainer,
+              )
+              Text(
+                text = phase.message,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+              )
+            }
+          }
+        }
+        TtsSynthesisPhase.Idle -> Unit
+      }
+    }
+  }
+}

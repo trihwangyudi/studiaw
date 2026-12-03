@@ -4,6 +4,7 @@ import android.app.Application
 import android.net.Uri
 import android.widget.FrameLayout
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
 import com.example.render.AnimationSourceType
 import com.example.render.AudioBundleConfig
 import com.example.render.AudioPreviewPlayer
@@ -19,12 +20,38 @@ import com.example.render.SavedScript
 import com.example.render.ScriptRepository
 import com.example.render.SsaaOption
 import com.example.render.VideoResolution
+import com.example.tts.DialogueLine
+import com.example.tts.InstalledVoiceState
+import com.example.tts.ModelDownloadPhase
+import com.example.tts.SherpaTtsEngine
+import com.example.tts.TtsModelRepository
+import com.example.tts.TtsSynthesisPhase
+import com.example.tts.VoiceCharacterPreset
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.util.UUID
 import kotlin.math.ceil
 import kotlin.math.roundToInt
+
+data class TtsUiState(
+  val voices: List<InstalledVoiceState> = emptyList(),
+  val selectedVoiceId: String = TtsModelRepository.DEFAULT_VOICE_ID,
+  val downloadPhase: ModelDownloadPhase = ModelDownloadPhase.Idle,
+  val dialogueLines: List<DialogueLine> = emptyList(),
+  val synthesisPhase: TtsSynthesisPhase = TtsSynthesisPhase.Idle,
+  val isPreviewPlaying: Boolean = false,
+  val pendingCustomOnnxUri: Uri? = null,
+  val pendingCustomOnnxName: String = "",
+  val pendingCustomTokensUri: Uri? = null,
+  val pendingCustomTokensName: String = "",
+) {
+  val selectedVoice: InstalledVoiceState?
+    get() = voices.firstOrNull { it.spec.id == selectedVoiceId } ?: voices.firstOrNull()
+}
 
 data class StudioUiState(
   val sourceType: AnimationSourceType = AnimationSourceType.THREEJS,
@@ -54,21 +81,41 @@ data class StudioUiState(
 class StudioViewModel(application: Application) : AndroidViewModel(application) {
   private val appContext = application.applicationContext
   private val repo = ScriptRepository(appContext)
+  private val ttsRepo = TtsModelRepository(appContext)
+  private val ttsEngine = SherpaTtsEngine(appContext)
   private val engineHost = EngineHost.get(appContext)
   private val audioPreview = AudioPreviewPlayer(appContext)
 
   private val initialLottie = repo.loadCurrentLottie()
+  private val initialLottieMeta = repo.parseLottieMeta(initialLottie)
+  private val initialSourceType = repo.loadSourceType()
+  private val initialDurationText = if (initialSourceType == AnimationSourceType.LOTTIE && initialLottieMeta != null) {
+    ceil(initialLottieMeta.cycleSec).toInt().coerceIn(1, 7200).toString()
+  } else {
+    "24"
+  }
   private val _uiState = MutableStateFlow(
     StudioUiState(
-      sourceType = repo.loadSourceType(),
+      sourceType = initialSourceType,
       code = repo.loadCurrentCode(),
       lottieJson = initialLottie,
-      lottieMeta = repo.parseLottieMeta(initialLottie),
+      lottieBgOption = LottieBgOption.DARK,
+      lottieMeta = initialLottieMeta,
       customExtensionCode = repo.loadCustomExtension(),
+      durationSecText = initialDurationText,
       savedScripts = repo.getSavedScripts(),
     )
   )
   val uiState: StateFlow<StudioUiState> = _uiState.asStateFlow()
+
+  private val _ttsState = MutableStateFlow(
+    TtsUiState(
+      voices = ttsRepo.getAllVoiceStates(),
+      selectedVoiceId = ttsRepo.getSelectedVoiceId(),
+      dialogueLines = ttsRepo.loadDialogueDraft(),
+    )
+  )
+  val ttsState: StateFlow<TtsUiState> = _ttsState.asStateFlow()
 
   val engineReady: StateFlow<Boolean> = engineHost.engineReady
   val sceneStatus: StateFlow<String> = engineHost.sceneStatus
@@ -206,6 +253,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun togglePreview() {
+    stopTtsPreview()
     val s = _uiState.value
     val nextPlay = !s.isPreviewPlaying
     _uiState.update { it.copy(isPreviewPlaying = nextPlay) }
@@ -218,6 +266,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   private fun stopPreviewOnly() {
+    stopTtsPreview()
     if (_uiState.value.isPreviewPlaying) {
       _uiState.update { it.copy(isPreviewPlaying = false) }
       engineHost.setPlaying(false, _uiState.value.durationSec, _uiState.value.fpsOption.fps)
@@ -228,7 +277,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   fun resetToDefaultScene() {
     if (_uiState.value.sourceType == AnimationSourceType.LOTTIE) {
       val defLottie = repo.loadDefaultLottie()
+      val defMeta = repo.parseLottieMeta(defLottie)
       updateCode(defLottie)
+      if (defMeta != null) {
+        val sec = ceil(defMeta.cycleSec).toInt().coerceIn(1, 7200)
+        _uiState.update { it.copy(durationSecText = sec.toString()) }
+      }
       runScene()
       showMessage("Contoh Lottie bawaan dimuat.")
     } else {
@@ -335,6 +389,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
           uri = info.uri,
           displayName = info.displayName,
           durationMs = info.durationMs,
+          isTtsGenerated = false,
         )
       )
     }
@@ -414,6 +469,328 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
   }
 
+  // --- Sherpa-ONNX Offline TTS Studio ---
+
+  fun selectTtsVoice(voiceId: String) {
+    ttsRepo.saveSelectedVoiceId(voiceId)
+    _ttsState.update { it.copy(selectedVoiceId = voiceId) }
+  }
+
+  fun downloadTtsVoice(voiceId: String) {
+    if (_ttsState.value.downloadPhase is ModelDownloadPhase.Downloading) return
+    val target = _ttsState.value.voices.firstOrNull { it.spec.id == voiceId } ?: return
+    viewModelScope.launch(Dispatchers.IO) {
+      _ttsState.update {
+        it.copy(downloadPhase = ModelDownloadPhase.Downloading(voiceId, "Menyiapkan unduhan…", 0.02f))
+      }
+      try {
+        ttsRepo.downloadBuiltInVoice(target.spec) { progress, label ->
+          _ttsState.update {
+            it.copy(downloadPhase = ModelDownloadPhase.Downloading(voiceId, label, progress))
+          }
+        }
+        ttsRepo.saveSelectedVoiceId(voiceId)
+        _ttsState.update {
+          it.copy(
+            voices = ttsRepo.getAllVoiceStates(),
+            selectedVoiceId = voiceId,
+            downloadPhase = ModelDownloadPhase.Idle,
+          )
+        }
+        showMessage("Model suara '${target.spec.name}' siap dipakai offline!")
+      } catch (e: Exception) {
+        _ttsState.update {
+          it.copy(
+            voices = ttsRepo.getAllVoiceStates(),
+            downloadPhase = ModelDownloadPhase.Error(
+              "Gagal mengunduh model: ${e.message ?: "Periksa koneksi internet Anda."}"
+            ),
+          )
+        }
+      }
+    }
+  }
+
+  fun setPendingCustomOnnxUri(uri: Uri) {
+    val label = uri.lastPathSegment?.substringAfterLast('/') ?: "model.onnx"
+    _ttsState.update { it.copy(pendingCustomOnnxUri = uri, pendingCustomOnnxName = label) }
+  }
+
+  fun setPendingCustomTokensUri(uri: Uri) {
+    val label = uri.lastPathSegment?.substringAfterLast('/') ?: "tokens.txt"
+    _ttsState.update { it.copy(pendingCustomTokensUri = uri, pendingCustomTokensName = label) }
+  }
+
+  fun clearPendingCustomModel() {
+    _ttsState.update {
+      it.copy(
+        pendingCustomOnnxUri = null,
+        pendingCustomOnnxName = "",
+        pendingCustomTokensUri = null,
+        pendingCustomTokensName = "",
+      )
+    }
+  }
+
+  fun importCustomTtsModel(onnxUri: Uri, tokensUri: Uri, displayName: String) {
+    if (_ttsState.value.downloadPhase is ModelDownloadPhase.Downloading) return
+    clearPendingCustomModel()
+    viewModelScope.launch(Dispatchers.IO) {
+      _ttsState.update {
+        it.copy(downloadPhase = ModelDownloadPhase.Downloading("custom", "Mengimpor model lokal…", 0.1f))
+      }
+      try {
+        val spec = ttsRepo.importCustomModel(onnxUri, tokensUri, displayName) { p, label ->
+          _ttsState.update {
+            it.copy(downloadPhase = ModelDownloadPhase.Downloading("custom", label, p))
+          }
+        }
+        ttsRepo.saveSelectedVoiceId(spec.id)
+        _ttsState.update {
+          it.copy(
+            voices = ttsRepo.getAllVoiceStates(),
+            selectedVoiceId = spec.id,
+            downloadPhase = ModelDownloadPhase.Idle,
+          )
+        }
+        showMessage("Model kustom '${spec.name}' siap dipakai offline!")
+      } catch (e: Exception) {
+        _ttsState.update {
+          it.copy(
+            downloadPhase = ModelDownloadPhase.Error("Gagal impor model: ${e.message ?: "Kesalahan file"}"),
+          )
+        }
+      }
+    }
+  }
+
+  fun deleteTtsVoice(voiceId: String) {
+    ttsEngine.release()
+    ttsRepo.deleteVoice(voiceId)
+    val updated = ttsRepo.getAllVoiceStates()
+    val nextSelected = if (_ttsState.value.selectedVoiceId == voiceId) {
+      updated.firstOrNull { it.isInstalled }?.spec?.id ?: TtsModelRepository.DEFAULT_VOICE_ID
+    } else {
+      _ttsState.value.selectedVoiceId
+    }
+    ttsRepo.saveSelectedVoiceId(nextSelected)
+    _ttsState.update { it.copy(voices = updated, selectedVoiceId = nextSelected) }
+    showMessage("File model suara dihapus.")
+  }
+
+  fun dismissTtsDownloadError() {
+    _ttsState.update { it.copy(downloadPhase = ModelDownloadPhase.Idle) }
+  }
+
+  fun addDialogueLine(preset: VoiceCharacterPreset = VoiceCharacterPreset.NARATOR) {
+    val updated = _ttsState.value.dialogueLines + DialogueLine(
+      id = UUID.randomUUID().toString(),
+      speakerName = preset.defaultTag,
+      preset = preset,
+    )
+    saveAndPublishDialogue(updated)
+  }
+
+  fun removeDialogueLine(lineId: String) {
+    val current = _ttsState.value.dialogueLines
+    if (current.size <= 1) {
+      showMessage("Minimal harus ada 1 baris dialog.")
+      return
+    }
+    saveAndPublishDialogue(current.filterNot { it.id == lineId })
+  }
+
+  fun moveDialogueLine(lineId: String, direction: Int) {
+    val current = _ttsState.value.dialogueLines.toMutableList()
+    val idx = current.indexOfFirst { it.id == lineId }
+    if (idx < 0) return
+    val targetIdx = idx + direction
+    if (targetIdx !in current.indices) return
+    val item = current.removeAt(idx)
+    current.add(targetIdx, item)
+    saveAndPublishDialogue(current)
+  }
+
+  fun updateDialogueLine(lineId: String, transform: (DialogueLine) -> DialogueLine) {
+    val updated = _ttsState.value.dialogueLines.map { line ->
+      if (line.id == lineId) transform(line) else line
+    }
+    saveAndPublishDialogue(updated)
+  }
+
+  fun applyDialoguePreset(lineId: String, preset: VoiceCharacterPreset) {
+    updateDialogueLine(lineId) { it.withPreset(preset) }
+  }
+
+  fun resetSampleDialogue() {
+    saveAndPublishDialogue(TtsModelRepository.defaultSampleDialogue())
+    showMessage("Contoh dialog 2 tokoh dimuat ulang.")
+  }
+
+  fun importScriptToDialogueLines(scriptText: String) {
+    val rawLines = scriptText.lines().map { it.trim() }.filter { it.isNotBlank() }
+    if (rawLines.isEmpty()) {
+      showMessage("Teks skrip kosong.")
+      return
+    }
+    val regexTag = Regex("^\\[?([A-Za-z0-9 _\\-]{1,28})\\]?\\s*:\\s*(.+)$")
+    val parsed = rawLines.map { line ->
+      val m = regexTag.matchEntire(line)
+      if (m != null) {
+        val speaker = m.groupValues[1].trim()
+        val spoken = m.groupValues[2].trim()
+        val lower = speaker.lowercase()
+        val preset = when {
+          lower.contains("anak") -> VoiceCharacterPreset.ANAK_KECIL
+          lower.contains("muda") || lower.contains("ceria") -> VoiceCharacterPreset.CERIA_MUDA
+          lower.contains("berat") || lower.contains("tegas") || lower.contains("raja") || lower.contains("antagonis") ->
+            VoiceCharacterPreset.BERAT_ANTAGONIS
+          lower.contains("batin") || lower.contains("gema") || lower.contains("pikiran") ->
+            VoiceCharacterPreset.BATIN_REVERB
+          lower.contains("radio") || lower.contains("robot") || lower.contains("mesin") ->
+            VoiceCharacterPreset.RADIO_KOMUNIKATOR
+          else -> VoiceCharacterPreset.NARATOR
+        }
+        DialogueLine(
+          id = UUID.randomUUID().toString(),
+          speakerName = speaker,
+          preset = preset,
+          text = spoken,
+        )
+      } else {
+        DialogueLine(
+          id = UUID.randomUUID().toString(),
+          speakerName = "Narator",
+          preset = VoiceCharacterPreset.NARATOR,
+          text = line,
+        )
+      }
+    }
+    saveAndPublishDialogue(parsed)
+    showMessage("${parsed.size} baris dialog berhasil dipecah ke daftar tokoh.")
+  }
+
+  private fun saveAndPublishDialogue(lines: List<DialogueLine>) {
+    _ttsState.update { it.copy(dialogueLines = lines) }
+    ttsRepo.saveDialogueDraft(lines)
+  }
+
+  fun generateDialogueAudio() {
+    val state = _ttsState.value
+    if (state.synthesisPhase is TtsSynthesisPhase.Generating) return
+    val voice = state.selectedVoice
+    if (voice == null || !voice.isInstalled) {
+      _ttsState.update {
+        it.copy(synthesisPhase = TtsSynthesisPhase.Error("Unduh atau pilih model suara offline terlebih dahulu."))
+      }
+      return
+    }
+    val validLines = state.dialogueLines.filter { it.text.isNotBlank() }
+    if (validLines.isEmpty()) {
+      _ttsState.update {
+        it.copy(synthesisPhase = TtsSynthesisPhase.Error("Tuliskan minimal satu baris teks dialog."))
+      }
+      return
+    }
+
+    stopPreviewOnly()
+    viewModelScope.launch(Dispatchers.IO) {
+      _ttsState.update {
+        it.copy(
+          isPreviewPlaying = false,
+          synthesisPhase = TtsSynthesisPhase.Generating(0.05f, "Memuat model neural Sherpa-ONNX…"),
+        )
+      }
+      try {
+        val result = ttsEngine.synthesizeDialogueToWav(voice, validLines) { progress, detail ->
+          _ttsState.update {
+            it.copy(synthesisPhase = TtsSynthesisPhase.Generating(progress, detail))
+          }
+        }
+        _ttsState.update {
+          it.copy(
+            synthesisPhase = TtsSynthesisPhase.Ready(
+              wavUri = result.uri,
+              fileName = result.fileName,
+              durationMs = result.durationMs,
+              sizeBytes = result.sizeBytes,
+              voiceName = voice.spec.name,
+              lineCount = validLines.size,
+            )
+          )
+        }
+      } catch (e: Exception) {
+        _ttsState.update {
+          it.copy(
+            synthesisPhase = TtsSynthesisPhase.Error(
+              "Gagal memproses suara TTS: ${e.message ?: "Kesalahan sintesis"}"
+            )
+          )
+        }
+      }
+    }
+  }
+
+  fun togglePlayGeneratedTts() {
+    val ready = _ttsState.value.synthesisPhase as? TtsSynthesisPhase.Ready ?: return
+    if (_ttsState.value.isPreviewPlaying) {
+      audioPreview.stop()
+      _ttsState.update { it.copy(isPreviewPlaying = false) }
+    } else {
+      stopPreviewOnly()
+      _ttsState.update { it.copy(isPreviewPlaying = true) }
+      audioPreview.start(ready.wavUri, looping = false) {
+        _ttsState.update { it.copy(isPreviewPlaying = false) }
+      }
+    }
+  }
+
+  fun stopTtsPreview() {
+    if (_ttsState.value.isPreviewPlaying) {
+      audioPreview.stop()
+      _ttsState.update { it.copy(isPreviewPlaying = false) }
+    }
+  }
+
+  fun applyGeneratedTtsToStudio(matchVideoDuration: Boolean) {
+    val ready = _ttsState.value.synthesisPhase as? TtsSynthesisPhase.Ready ?: return
+    stopTtsPreview()
+    val durSec = (ready.durationMs / 1000.0).roundToInt().coerceIn(1, 7200)
+    _uiState.update { state ->
+      state.copy(
+        durationSecText = if (matchVideoDuration) durSec.toString() else state.durationSecText,
+        audioConfig = state.audioConfig.copy(
+          uri = ready.wavUri,
+          displayName = "${ready.fileName} (TTS)",
+          durationMs = ready.durationMs,
+          loopIfShorter = false,
+          fadeOutEnd = true,
+          syncPreviewAudio = true,
+          isTtsGenerated = true,
+        ),
+      )
+    }
+    if (matchVideoDuration) {
+      runScene()
+      showMessage("Suara TTS terpasang & durasi video disesuaikan ke $durSec dtk.")
+    } else {
+      showMessage("Suara TTS siap digabungkan di tab Studio.")
+    }
+  }
+
+  fun exportTtsWavToUri(sourceUri: Uri, destUri: Uri) {
+    try {
+      appContext.contentResolver.openInputStream(sourceUri)?.use { input ->
+        appContext.contentResolver.openOutputStream(destUri)?.use { output ->
+          input.copyTo(output)
+        }
+      }
+      showMessage("File audio WAV berhasil disimpan.")
+    } catch (e: Exception) {
+      showMessage("Gagal menyimpan audio WAV: ${e.message}")
+    }
+  }
+
   fun showMessage(msg: String) {
     _uiState.update { it.copy(toastMessage = msg) }
   }
@@ -424,6 +801,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
   override fun onCleared() {
     audioPreview.stop()
+    ttsEngine.release()
     super.onCleared()
   }
 }

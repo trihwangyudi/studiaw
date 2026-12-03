@@ -9,7 +9,7 @@ class AudioPreviewPlayer(private val context: Context) {
   private var player: MediaPlayer? = null
   private var currentUri: Uri? = null
 
-  fun start(uri: Uri, looping: Boolean) {
+  fun start(uri: Uri, looping: Boolean, onComplete: () -> Unit = {}) {
     stop()
     try {
       val mp = MediaPlayer().apply {
@@ -21,6 +21,12 @@ class AudioPreviewPlayer(private val context: Context) {
         )
         setDataSource(context, uri)
         isLooping = looping
+        setOnCompletionListener {
+          if (!looping) {
+            stop()
+            onComplete()
+          }
+        }
         prepare()
         start()
       }
@@ -28,6 +34,7 @@ class AudioPreviewPlayer(private val context: Context) {
       currentUri = uri
     } catch (_: Exception) {
       stop()
+      onComplete()
     }
   }
 

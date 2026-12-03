@@ -1,0 +1,161 @@
+package com.example.tts
+
+import android.net.Uri
+import java.util.UUID
+
+enum class EqPreset(val label: String) {
+  NATURAL("Natural"),
+  WARM("Hangat (Narator)"),
+  DEEP("Berat (Bass)"),
+  BRIGHT("Jernih (Tinggi)"),
+  RADIO("Radio / Komunikator"),
+}
+
+enum class VoiceCharacterPreset(
+  val label: String,
+  val defaultTag: String,
+  val speed: Float,
+  val noiseScale: Float,
+  val noiseScaleW: Float,
+  val pitchFactor: Float,
+  val reverbAmount: Float,
+  val eqPreset: EqPreset,
+) {
+  NARATOR(
+    label = "Narator",
+    defaultTag = "Narator",
+    speed = 1.00f,
+    noiseScale = 0.667f,
+    noiseScaleW = 0.80f,
+    pitchFactor = 1.00f,
+    reverbAmount = 0.08f,
+    eqPreset = EqPreset.WARM,
+  ),
+  CERIA_MUDA(
+    label = "Ceria / Muda",
+    defaultTag = "Tokoh Muda",
+    speed = 1.12f,
+    noiseScale = 0.78f,
+    noiseScaleW = 0.92f,
+    pitchFactor = 1.15f,
+    reverbAmount = 0.05f,
+    eqPreset = EqPreset.BRIGHT,
+  ),
+  BERAT_ANTAGONIS(
+    label = "Berat / Tegas",
+    defaultTag = "Tokoh Berat",
+    speed = 0.90f,
+    noiseScale = 0.60f,
+    noiseScaleW = 0.72f,
+    pitchFactor = 0.82f,
+    reverbAmount = 0.14f,
+    eqPreset = EqPreset.DEEP,
+  ),
+  ANAK_KECIL(
+    label = "Anak Kecil",
+    defaultTag = "Anak",
+    speed = 1.08f,
+    noiseScale = 0.76f,
+    noiseScaleW = 0.88f,
+    pitchFactor = 1.28f,
+    reverbAmount = 0.04f,
+    eqPreset = EqPreset.BRIGHT,
+  ),
+  BATIN_REVERB(
+    label = "Batin / Gema",
+    defaultTag = "Suara Batin",
+    speed = 0.92f,
+    noiseScale = 0.64f,
+    noiseScaleW = 0.84f,
+    pitchFactor = 0.97f,
+    reverbAmount = 0.42f,
+    eqPreset = EqPreset.WARM,
+  ),
+  RADIO_KOMUNIKATOR(
+    label = "Radio / Mesin",
+    defaultTag = "Radio",
+    speed = 1.05f,
+    noiseScale = 0.55f,
+    noiseScaleW = 0.70f,
+    pitchFactor = 1.02f,
+    reverbAmount = 0.06f,
+    eqPreset = EqPreset.RADIO,
+  ),
+}
+
+data class DialogueLine(
+  val id: String = UUID.randomUUID().toString(),
+  val speakerName: String = "Narator",
+  val preset: VoiceCharacterPreset = VoiceCharacterPreset.NARATOR,
+  val text: String = "",
+  val speed: Float = preset.speed,
+  val noiseScale: Float = preset.noiseScale,
+  val noiseScaleW: Float = preset.noiseScaleW,
+  val pitchFactor: Float = preset.pitchFactor,
+  val reverbAmount: Float = preset.reverbAmount,
+  val eqPreset: EqPreset = preset.eqPreset,
+  val pauseAfterMs: Int = 350,
+  val includeBreath: Boolean = true,
+) {
+  fun withPreset(newPreset: VoiceCharacterPreset): DialogueLine {
+    return copy(
+      preset = newPreset,
+      speakerName = newPreset.defaultTag,
+      speed = newPreset.speed,
+      noiseScale = newPreset.noiseScale,
+      noiseScaleW = newPreset.noiseScaleW,
+      pitchFactor = newPreset.pitchFactor,
+      reverbAmount = newPreset.reverbAmount,
+      eqPreset = newPreset.eqPreset,
+    )
+  }
+}
+
+data class TtsVoiceSpec(
+  val id: String,
+  val name: String,
+  val languageLabel: String,
+  val description: String,
+  val approxSizeMb: Int,
+  val modelFileName: String,
+  val modelUrl: String,
+  val tokensUrl: String,
+  val requiresEspeakData: Boolean = true,
+  val isCustom: Boolean = false,
+)
+
+data class InstalledVoiceState(
+  val spec: TtsVoiceSpec,
+  val isInstalled: Boolean,
+  val modelPath: String,
+  val tokensPath: String,
+  val espeakDataPath: String,
+  val sizeBytes: Long = 0L,
+)
+
+sealed interface ModelDownloadPhase {
+  data object Idle : ModelDownloadPhase
+  data class Downloading(
+    val voiceId: String,
+    val label: String,
+    val progress: Float,
+  ) : ModelDownloadPhase
+  data class Error(val message: String) : ModelDownloadPhase
+}
+
+sealed interface TtsSynthesisPhase {
+  data object Idle : TtsSynthesisPhase
+  data class Generating(
+    val progress: Float,
+    val detail: String,
+  ) : TtsSynthesisPhase
+  data class Ready(
+    val wavUri: Uri,
+    val fileName: String,
+    val durationMs: Long,
+    val sizeBytes: Long,
+    val voiceName: String,
+    val lineCount: Int,
+  ) : TtsSynthesisPhase
+  data class Error(val message: String) : TtsSynthesisPhase
+}

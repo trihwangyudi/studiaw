@@ -16,6 +16,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -23,11 +24,14 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.RecordVoiceOver
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -38,6 +42,7 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -50,6 +55,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -61,6 +67,7 @@ import com.example.render.AnimationSourceType
 import com.example.ui.ExtensionScreen
 import com.example.ui.StudioScreen
 import com.example.ui.StudioViewModel
+import com.example.ui.TtsStudioScreen
 import com.example.ui.theme.GhibliStudioTheme
 
 class MainActivity : ComponentActivity() {
@@ -92,6 +99,7 @@ class MainActivity : ComponentActivity() {
 private fun GhibliStudioApp(viewModel: StudioViewModel) {
   val context = LocalContext.current
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+  val ttsState by viewModel.ttsState.collectAsStateWithLifecycle()
   val engineReady by viewModel.engineReady.collectAsStateWithLifecycle()
   val sceneStatus by viewModel.sceneStatus.collectAsStateWithLifecycle()
   val sceneHasError by viewModel.sceneHasError.collectAsStateWithLifecycle()
@@ -99,10 +107,14 @@ private fun GhibliStudioApp(viewModel: StudioViewModel) {
   val previewTimeSec by viewModel.previewTimeSec.collectAsStateWithLifecycle()
 
   var selectedTab by rememberSaveable { mutableIntStateOf(0) }
-  BackHandler(enabled = selectedTab != 0) { selectedTab = 0 }
+  BackHandler(enabled = selectedTab != 0) {
+    viewModel.stopTtsPreview()
+    selectedTab = 0
+  }
   val snackbarHostState = remember { SnackbarHostState() }
 
   var pendingExportVideoUri by remember { mutableStateOf<Uri?>(null) }
+  var pendingExportWavUri by remember { mutableStateOf<Uri?>(null) }
 
   var notificationsGranted by remember {
     mutableStateOf(
@@ -138,6 +150,14 @@ private fun GhibliStudioApp(viewModel: StudioViewModel) {
     contract = ActivityResultContracts.OpenDocument(),
   ) { uri -> uri?.let { viewModel.importAudioFromUri(it) } }
 
+  val pickCustomOnnxLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocument(),
+  ) { uri -> uri?.let { viewModel.setPendingCustomOnnxUri(it) } }
+
+  val pickCustomTokensLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocument(),
+  ) { uri -> uri?.let { viewModel.setPendingCustomTokensUri(it) } }
+
   val saveVideoAsLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.CreateDocument("video/mp4"),
   ) { destUri ->
@@ -146,6 +166,16 @@ private fun GhibliStudioApp(viewModel: StudioViewModel) {
       viewModel.exportCompletedVideoToUri(src, destUri)
     }
     pendingExportVideoUri = null
+  }
+
+  val saveWavAsLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.CreateDocument("audio/wav"),
+  ) { destUri ->
+    val src = pendingExportWavUri
+    if (destUri != null && src != null) {
+      viewModel.exportTtsWavToUri(src, destUri)
+    }
+    pendingExportWavUri = null
   }
 
   val activity = context as? Activity
@@ -168,8 +198,14 @@ private fun GhibliStudioApp(viewModel: StudioViewModel) {
 
   val tabs = listOf(
     Triple(stringResource(R.string.tab_studio), Icons.Filled.Movie, Icons.Outlined.Movie),
+    Triple(stringResource(R.string.tab_tts), Icons.Filled.RecordVoiceOver, Icons.Outlined.RecordVoiceOver),
     Triple(stringResource(R.string.tab_engine), Icons.Filled.Extension, Icons.Outlined.Extension),
   )
+
+  val onTabSelect: (Int) -> Unit = { idx ->
+    if (idx != 1) viewModel.stopTtsPreview()
+    selectedTab = idx
+  }
 
   BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
     val useRail = maxWidth >= 840.dp
@@ -177,10 +213,39 @@ private fun GhibliStudioApp(viewModel: StudioViewModel) {
       topBar = {
         TopAppBar(
           title = {
-            Text(
-              text = stringResource(R.string.app_name),
-              style = MaterialTheme.typography.titleLarge,
-            )
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Text(
+                text = stringResource(R.string.app_name),
+                style = MaterialTheme.typography.titleLarge,
+              )
+              Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = RoundedCornerShape(8.dp),
+              ) {
+                Text(
+                  text = if (uiState.sourceType == AnimationSourceType.LOTTIE) "Lottie" else "Three.js",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                )
+              }
+              if (uiState.audioConfig.uri != null) {
+                Surface(
+                  color = MaterialTheme.colorScheme.secondaryContainer,
+                  shape = RoundedCornerShape(8.dp),
+                ) {
+                  Text(
+                    text = if (uiState.audioConfig.isTtsGenerated) "+ TTS" else "+ Audio",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                  )
+                }
+              }
+            }
           },
           colors = TopAppBarDefaults.topAppBarColors(
             containerColor = MaterialTheme.colorScheme.background,
@@ -194,7 +259,7 @@ private fun GhibliStudioApp(viewModel: StudioViewModel) {
             tabs.forEachIndexed { idx, (label, activeIcon, inactiveIcon) ->
               NavigationBarItem(
                 selected = selectedTab == idx,
-                onClick = { selectedTab = idx },
+                onClick = { onTabSelect(idx) },
                 icon = {
                   Icon(
                     imageVector = if (selectedTab == idx) activeIcon else inactiveIcon,
@@ -219,7 +284,7 @@ private fun GhibliStudioApp(viewModel: StudioViewModel) {
             tabs.forEachIndexed { idx, (label, activeIcon, inactiveIcon) ->
               NavigationRailItem(
                 selected = selectedTab == idx,
-                onClick = { selectedTab = idx },
+                onClick = { onTabSelect(idx) },
                 icon = {
                   Icon(
                     imageVector = if (selectedTab == idx) activeIcon else inactiveIcon,
@@ -271,6 +336,7 @@ private fun GhibliStudioApp(viewModel: StudioViewModel) {
               onSelectMode = { viewModel.setRenderMode(it) },
               onSelectBatchSize = { viewModel.setBatchSize(it) },
               onPickAudio = { pickAudioLauncher.launch(arrayOf("audio/*")) },
+              onOpenTtsTab = { onTabSelect(1) },
               onClearAudio = { viewModel.clearAudio() },
               onMatchDurationToAudio = { viewModel.matchDurationToAudio() },
               onAudioLoopChanged = { viewModel.setAudioLoop(it) },
@@ -304,6 +370,49 @@ private fun GhibliStudioApp(viewModel: StudioViewModel) {
               onSaveVideoAs = { uri, name ->
                 pendingExportVideoUri = uri
                 saveVideoAsLauncher.launch(name)
+              },
+            )
+            1 -> TtsStudioScreen(
+              ttsState = ttsState,
+              onSelectVoice = { viewModel.selectTtsVoice(it) },
+              onDownloadVoice = { viewModel.downloadTtsVoice(it) },
+              onDeleteVoice = { viewModel.deleteTtsVoice(it) },
+              onDismissDownloadError = { viewModel.dismissTtsDownloadError() },
+              onPickCustomOnnx = { pickCustomOnnxLauncher.launch(arrayOf("*/*")) },
+              onPickCustomTokens = { pickCustomTokensLauncher.launch(arrayOf("text/*", "*/*")) },
+              onConfirmImportCustomModel = { name ->
+                val onnx = ttsState.pendingCustomOnnxUri
+                val tokens = ttsState.pendingCustomTokensUri
+                if (onnx != null && tokens != null) {
+                  viewModel.importCustomTtsModel(onnx, tokens, name)
+                }
+              },
+              onClearPendingCustomFiles = { viewModel.clearPendingCustomModel() },
+              onAddLine = { viewModel.addDialogueLine(it) },
+              onRemoveLine = { viewModel.removeDialogueLine(it) },
+              onMoveLine = { id, dir -> viewModel.moveDialogueLine(id, dir) },
+              onUpdateLine = { id, transform -> viewModel.updateDialogueLine(id, transform) },
+              onApplyPreset = { id, preset -> viewModel.applyDialoguePreset(id, preset) },
+              onResetSample = { viewModel.resetSampleDialogue() },
+              onImportQuickScript = { viewModel.importScriptToDialogueLines(it) },
+              onGenerateAudio = { viewModel.generateDialogueAudio() },
+              onTogglePlayAudio = { viewModel.togglePlayGeneratedTts() },
+              onApplyToStudio = { matchDuration ->
+                viewModel.applyGeneratedTtsToStudio(matchDuration)
+                selectedTab = 0
+              },
+              onShareWav = { uri, name ->
+                val share = Intent(Intent.ACTION_SEND).apply {
+                  type = "audio/wav"
+                  putExtra(Intent.EXTRA_STREAM, uri)
+                  putExtra(Intent.EXTRA_SUBJECT, name)
+                  addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                context.startActivity(Intent.createChooser(share, "Bagikan Suara Dialog WAV"))
+              },
+              onSaveWavAs = { uri, name ->
+                pendingExportWavUri = uri
+                saveWavAsLauncher.launch(name)
               },
             )
             else -> ExtensionScreen(

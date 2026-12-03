@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.outlined.Download
@@ -106,6 +107,7 @@ fun StudioScreen(
   onSelectMode: (RenderMode) -> Unit,
   onSelectBatchSize: (BatchSizeOption) -> Unit,
   onPickAudio: () -> Unit,
+  onOpenTtsTab: () -> Unit,
   onClearAudio: () -> Unit,
   onMatchDurationToAudio: () -> Unit,
   onAudioLoopChanged: (Boolean) -> Unit,
@@ -196,6 +198,7 @@ fun StudioScreen(
             uiState = uiState,
             isRendering = isRendering,
             onPickAudio = onPickAudio,
+            onOpenTtsTab = onOpenTtsTab,
             onClearAudio = onClearAudio,
             onMatchDuration = onMatchDurationToAudio,
             onLoopChanged = onAudioLoopChanged,
@@ -252,6 +255,7 @@ fun StudioScreen(
           uiState = uiState,
           isRendering = isRendering,
           onPickAudio = onPickAudio,
+          onOpenTtsTab = onOpenTtsTab,
           onClearAudio = onClearAudio,
           onMatchDuration = onMatchDurationToAudio,
           onLoopChanged = onAudioLoopChanged,
@@ -427,6 +431,7 @@ private fun AudioBundleCard(
   uiState: StudioUiState,
   isRendering: Boolean,
   onPickAudio: () -> Unit,
+  onOpenTtsTab: () -> Unit,
   onClearAudio: () -> Unit,
   onMatchDuration: () -> Unit,
   onLoopChanged: (Boolean) -> Unit,
@@ -448,27 +453,58 @@ private fun AudioBundleCard(
     shape = MaterialTheme.shapes.large,
   ) {
     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Icon(Icons.Default.AudioFile, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
-        Column {
-          Text("Bagian Audio (Opsional)", style = MaterialTheme.typography.titleMedium)
-          Text(
-            "Impor MP3, M4A, WAV, atau OGG untuk digabung saat render",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Row(
+          modifier = Modifier.weight(1f),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Icon(Icons.Default.AudioFile, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+          Column {
+            Text("Bagian Audio & Sulih Suara", style = MaterialTheme.typography.titleMedium)
+            Text(
+              "Impor file audio atau buat dialog langsung di tab Suara TTS",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+        }
+        if (audio.isTtsGenerated && audio.uri != null) {
+          Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(8.dp)) {
+            Text(
+              text = "TTS Offline",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onPrimaryContainer,
+              modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+          }
         }
       }
 
       if (audio.uri == null) {
-        OutlinedButton(
-          onClick = onPickAudio,
-          enabled = !isRendering,
-          modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("pick_audio_button"),
-        ) {
-          Icon(Icons.Outlined.GraphicEq, contentDescription = null, modifier = Modifier.size(18.dp))
-          Spacer(Modifier.width(8.dp))
-          Text("Impor File Audio")
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          OutlinedButton(
+            onClick = onPickAudio,
+            enabled = !isRendering,
+            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("pick_audio_button"),
+          ) {
+            Icon(Icons.Outlined.GraphicEq, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Impor Audio", maxLines = 1, overflow = TextOverflow.Ellipsis)
+          }
+          FilledTonalButton(
+            onClick = onOpenTtsTab,
+            enabled = !isRendering,
+            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("open_tts_tab_shortcut_button"),
+          ) {
+            Icon(Icons.Default.RecordVoiceOver, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Buat Suara TTS", maxLines = 1, overflow = TextOverflow.Ellipsis)
+          }
         }
       } else {
         Surface(
@@ -495,13 +531,18 @@ private fun AudioBundleCard(
             onClick = onPickAudio,
             enabled = !isRendering,
             modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-          ) { Text("Ganti Audio") }
+          ) { Text("Ganti File") }
+          OutlinedButton(
+            onClick = onOpenTtsTab,
+            enabled = !isRendering,
+            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("edit_tts_shortcut_button"),
+          ) { Text("Studio TTS") }
           if (audio.durationMs > 0L) {
             FilledTonalButton(
               onClick = onMatchDuration,
               enabled = !isRendering,
               modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("match_audio_duration_button"),
-            ) { Text("Samakan Durasi") }
+            ) { Text("Pas Durasi") }
           }
         }
 

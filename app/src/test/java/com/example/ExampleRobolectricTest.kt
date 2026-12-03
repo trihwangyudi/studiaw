@@ -62,4 +62,44 @@ class ExampleRobolectricTest {
     )
     assertTrue(host.renderPhase.value is RenderPhase.Cancelled || host.renderPhase.value is RenderPhase.Preparing)
   }
+
+  @Test
+  fun `audio post processor preserves duration and writes valid wav`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val sampleRate = 22050
+    val sine = FloatArray(sampleRate) { idx ->
+      kotlin.math.sin(2.0 * kotlin.math.PI * 220.0 * idx / sampleRate).toFloat() * 0.4f
+    }
+    val shiftedNoTail = com.example.tts.AudioPostProcessor.processLine(
+      rawSamples = sine,
+      sampleRate = sampleRate,
+      pitchFactor = 1.25f,
+      eqPreset = com.example.tts.EqPreset.WARM,
+      reverbAmount = 0.0f,
+    )
+    assertEquals(sine.size, shiftedNoTail.size)
+
+    val shifted = com.example.tts.AudioPostProcessor.processLine(
+      rawSamples = sine,
+      sampleRate = sampleRate,
+      pitchFactor = 1.25f,
+      eqPreset = com.example.tts.EqPreset.WARM,
+      reverbAmount = 0.25f,
+    )
+    assertEquals(sine.size + (sampleRate * 0.35f).toInt(), shifted.size)
+
+    val wavFile = java.io.File(context.cacheDir, "test_tts_out.wav")
+    com.example.tts.AudioPostProcessor.writeWavFile(shifted, sampleRate, wavFile)
+    val bytes = wavFile.readBytes()
+    assertTrue(bytes.size == 44 + shifted.size * 2)
+    assertEquals('R', bytes[0].toInt().toChar())
+    assertEquals('I', bytes[1].toInt().toChar())
+    assertEquals('F', bytes[2].toInt().toChar())
+    assertEquals('F', bytes[3].toInt().toChar())
+    assertEquals('W', bytes[8].toInt().toChar())
+    assertEquals('A', bytes[9].toInt().toChar())
+    assertEquals('V', bytes[10].toInt().toChar())
+    assertEquals('E', bytes[11].toInt().toChar())
+    wavFile.delete()
+  }
 }

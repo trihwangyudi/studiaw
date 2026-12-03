@@ -63,6 +63,7 @@ data class AudioBundleConfig(
   val loopIfShorter: Boolean = true,
   val fadeOutEnd: Boolean = true,
   val syncPreviewAudio: Boolean = true,
+  val isTtsGenerated: Boolean = false,
 )
 
 data class SavedScript(

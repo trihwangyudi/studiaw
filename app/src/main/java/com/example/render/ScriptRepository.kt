@@ -31,6 +31,16 @@ class ScriptRepository(private val context: Context) {
   }
 
   fun loadCurrentLottie(): String {
+    val savedVer = prefs.getInt("default_lottie_version", 0)
+    if (savedVer < DEFAULT_LOTTIE_VERSION) {
+      val def = loadDefaultLottie()
+      prefs.edit()
+        .putString("current_lottie_json", def)
+        .putString("current_source_type", AnimationSourceType.LOTTIE.code)
+        .putInt("default_lottie_version", DEFAULT_LOTTIE_VERSION)
+        .apply()
+      return def
+    }
     return prefs.getString("current_lottie_json", null) ?: loadDefaultLottie()
   }
 
@@ -39,12 +49,16 @@ class ScriptRepository(private val context: Context) {
   }
 
   fun loadSourceType(): AnimationSourceType {
-    val raw = prefs.getString("current_source_type", AnimationSourceType.THREEJS.code)
-    return AnimationSourceType.entries.firstOrNull { it.code == raw } ?: AnimationSourceType.THREEJS
+    val raw = prefs.getString("current_source_type", AnimationSourceType.LOTTIE.code)
+    return AnimationSourceType.entries.firstOrNull { it.code == raw } ?: AnimationSourceType.LOTTIE
   }
 
   fun saveSourceType(type: AnimationSourceType) {
     prefs.edit().putString("current_source_type", type.code).apply()
+  }
+
+  companion object {
+    private const val DEFAULT_LOTTIE_VERSION = 2
   }
 
   fun parseLottieMeta(jsonStr: String): LottieMeta? {

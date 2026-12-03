@@ -46,6 +46,13 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
+      - name: Ensure Sherpa-ONNX Android AAR
+        run: |
+          mkdir -p app/libs
+          if [ ! -f app/libs/sherpa-onnx-1.13.8.aar ]; then
+            curl -fsSL -L https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/sherpa-onnx-1.13.8.aar -o app/libs/sherpa-onnx-1.13.8.aar
+          fi
+
       - name: Build signed Debug APK
         run: /tmp/gradle/gradle-9.3.1/bin/gradle assembleDebug --no-daemon
 
