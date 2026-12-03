@@ -374,6 +374,9 @@ private fun GhibliStudioApp(viewModel: StudioViewModel) {
             )
             1 -> TtsStudioScreen(
               ttsState = ttsState,
+              onSelectEngineType = { viewModel.selectTtsEngineType(it) },
+              onSelectSystemVoice = { viewModel.selectSystemVoice(it) },
+              onRefreshSystemVoices = { viewModel.refreshSystemVoices() },
               onSelectVoice = { viewModel.selectTtsVoice(it) },
               onDownloadVoice = { viewModel.downloadTtsVoice(it) },
               onDeleteVoice = { viewModel.deleteTtsVoice(it) },

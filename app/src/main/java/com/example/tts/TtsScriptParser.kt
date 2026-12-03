@@ -359,6 +359,8 @@ object TtsScriptParser {
     val lower = speaker.lowercase()
     val preset = when {
       lower.contains("sfx") -> VoiceCharacterPreset.NARATOR
+      lower.contains("cowok") || lower.contains("pria") || lower.contains("host") || lower.contains("asik") ->
+        VoiceCharacterPreset.COWOK_ASIK
       lower.contains("anak") || lower.contains("kucing") || lower.contains("cat") -> VoiceCharacterPreset.ANAK_KECIL
       lower.contains("muda") || lower.contains("ceria") -> VoiceCharacterPreset.CERIA_MUDA
       lower.contains("berat") || lower.contains("tegas") || lower.contains("raja") || lower.contains("antagonis") ->

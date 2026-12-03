@@ -32,6 +32,7 @@ object AudioPostProcessor {
     reverbAmount: Float,
     prosodyMood: ProsodyMood = ProsodyMood.STORY_CADENCE,
     expressiveness: Float = 0.65f,
+    usePitchContour: Boolean = true,
   ): FloatArray {
     if (rawSamples.isEmpty()) return rawSamples
 
@@ -40,7 +41,7 @@ object AudioPostProcessor {
     // 1. Duration-preserving pitch & expressive intonation contour via 75%-overlap WSOLA + cubic resample
     val clampedPitch = pitchFactor.coerceIn(0.65f, 1.45f)
     val expLevel = expressiveness.coerceIn(0f, 1f)
-    if (abs(clampedPitch - 1.0f) >= 0.015f || expLevel >= 0.20f) {
+    if (usePitchContour && (abs(clampedPitch - 1.0f) >= 0.015f || expLevel >= 0.20f)) {
       data = pitchContourPreserveDuration(
         input = data,
         sampleRate = sampleRate,
@@ -134,6 +135,115 @@ object AudioPostProcessor {
         bos.write(pcmBuf.array(), 0, pcmBuf.position())
       }
     }
+  }
+
+  /**
+   * Decodes an Android-generated RIFF PCM WAV file into mono normalized floats + sampleRate.
+   */
+  fun readWavFileAsMonoFloat(wavFile: File): Pair<FloatArray, Int> {
+    val bytes = wavFile.readBytes()
+    require(bytes.size >= 44) { "File WAV hasil sintesis tidak valid." }
+    val bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+    val riff = ByteArray(4).also { bb.get(it) }
+    require(String(riff, Charsets.US_ASCII) == "RIFF") { "Header RIFF WAV tidak valid." }
+    bb.int // chunkSize
+    val wave = ByteArray(4).also { bb.get(it) }
+    require(String(wave, Charsets.US_ASCII) == "WAVE") { "Header WAVE tidak valid." }
+
+    var channels = 1
+    var sampleRate = 22050
+    var bitsPerSample = 16
+    var dataOffset = -1
+    var dataLen = 0
+
+    while (bb.remaining() >= 8) {
+      val idBytes = ByteArray(4).also { bb.get(it) }
+      val id = String(idBytes, Charsets.US_ASCII)
+      val size = bb.int
+      if (size < 0 || size > bb.remaining()) break
+      when (id) {
+        "fmt " -> {
+          val startPos = bb.position()
+          bb.short // audioFormat (1 = PCM)
+          channels = bb.short.toInt().coerceAtLeast(1)
+          sampleRate = bb.int.coerceAtLeast(8000)
+          bb.int // byteRate
+          bb.short // blockAlign
+          bitsPerSample = bb.short.toInt().coerceAtLeast(8)
+          bb.position(startPos + size + (size and 1))
+        }
+        "data" -> {
+          dataOffset = bb.position()
+          dataLen = size
+          break
+        }
+        else -> {
+          bb.position(bb.position() + size + (size and 1))
+        }
+      }
+    }
+
+    require(dataOffset >= 0 && dataLen > 0) { "Chunk data audio WAV kosong." }
+    bb.position(dataOffset)
+    val bytesPerSample = (bitsPerSample / 8).coerceAtLeast(1)
+    val frameCount = dataLen / (channels * bytesPerSample)
+    val out = FloatArray(frameCount)
+
+    for (f in 0 until frameCount) {
+      var sum = 0f
+      for (c in 0 until channels) {
+        val sample = when (bitsPerSample) {
+          16 -> bb.short / 32768f
+          8 -> ((bb.get().toInt() and 0xFF) - 128) / 128f
+          else -> {
+            repeat(bytesPerSample - 2) { bb.get() }
+            bb.short / 32768f
+          }
+        }
+        sum += sample
+      }
+      out[f] = sum / channels.toFloat()
+    }
+    return out to sampleRate
+  }
+
+  fun resampleCubic(input: FloatArray, srcRate: Int, dstRate: Int): FloatArray {
+    if (input.size < 4 || srcRate == dstRate || srcRate <= 0 || dstRate <= 0) return input
+    val ratio = srcRate.toDouble() / dstRate.toDouble()
+    val outLen = max(1, (input.size.toDouble() / ratio).roundToInt())
+    val out = FloatArray(outLen)
+    val maxIdx = input.size - 1
+    for (i in 0 until outLen) {
+      val pos = (i * ratio).coerceIn(0.0, (maxIdx - 1).toDouble())
+      val idx = pos.toInt()
+      val t = (pos - idx).toFloat()
+      val p0 = input[(idx - 1).coerceAtLeast(0)]
+      val p1 = input[idx]
+      val p2 = input[(idx + 1).coerceAtMost(maxIdx)]
+      val p3 = input[(idx + 2).coerceAtMost(maxIdx)]
+      val t2 = t * t
+      val t3 = t2 * t
+      out[i] = 0.5f * (
+        (2f * p1) +
+          (-p0 + p2) * t +
+          (2f * p0 - 5f * p1 + 4f * p2 - p3) * t2 +
+          (-p0 + 3f * p1 - 3f * p2 + p3) * t3
+        )
+    }
+    return out
+  }
+
+  fun trimSilence(samples: FloatArray, sampleRate: Int): FloatArray {
+    if (samples.isEmpty()) return samples
+    val threshold = 0.004f
+    var start = 0
+    while (start < samples.size && abs(samples[start]) < threshold) start++
+    if (start >= samples.size) return FloatArray(0)
+    var end = samples.size - 1
+    while (end > start && abs(samples[end]) < threshold) end--
+    val padStart = (start - (sampleRate * 0.025f).toInt()).coerceAtLeast(0)
+    val padEnd = (end + 1 + (sampleRate * 0.055f).toInt()).coerceAtMost(samples.size)
+    return samples.copyOfRange(padStart, padEnd)
   }
 
   /**

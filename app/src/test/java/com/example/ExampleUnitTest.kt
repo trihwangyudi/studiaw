@@ -126,7 +126,8 @@ class ExampleUnitTest {
     val compactDefault = com.example.tts.TtsModelRepository.defaultSampleDialogue()
     assertEquals(1, compactDefault.size)
     assertFalse(com.example.tts.SherpaTtsEngine.isSfxLine(compactDefault.first()))
-    assertEquals(0.93f, compactDefault.first().pitchFactor, 0.01f)
+    assertEquals(com.example.tts.VoiceCharacterPreset.COWOK_ASIK, compactDefault.first().preset)
+    assertEquals(0.94f, compactDefault.first().pitchFactor, 0.01f)
 
     val lines = com.example.tts.TtsModelRepository.catStoryboard40sDialogue()
     assertTrue("Expected at least 8 cues in 40s storyboard", lines.size >= 8)
@@ -232,6 +233,41 @@ class ExampleUnitTest {
         if (a > peak) peak = a
       }
       assertTrue("Silent output for $mood", peak > 0.05f)
+    }
+  }
+
+  @Test
+  fun parseScriptLines_mapsCowokAsikAndWavRoundTripWithCubicResample() {
+    val parsed = com.example.tts.TtsScriptParser.parseScriptLines(
+      "[Cowok Asik | emosi=ceria | speed=1.08]: Wah liat nih, si kucing ketemu sachet biskuit!"
+    )
+    assertEquals(1, parsed.size)
+    assertEquals(com.example.tts.VoiceCharacterPreset.COWOK_ASIK, parsed[0].preset)
+    assertEquals(com.example.tts.VoiceEmotion.CURIOUS, parsed[0].emotion)
+    assertEquals(1.08f, parsed[0].speed, 0.001f)
+
+    // Write 16kHz sine WAV, read back, and cubic-resample to 22050Hz
+    val srcRate = 16000
+    val dstRate = 22050
+    val srcSamples = FloatArray(srcRate / 2) { i ->
+      (kotlin.math.sin(2.0 * kotlin.math.PI * 220.0 * i / srcRate) * 0.5).toFloat()
+    }
+    val tmpFile = java.io.File.createTempFile("test_roundtrip_", ".wav")
+    try {
+      com.example.tts.AudioPostProcessor.writeWavFile(srcSamples, srcRate, tmpFile)
+      val (decoded, decodedRate) = com.example.tts.AudioPostProcessor.readWavFileAsMonoFloat(tmpFile)
+      assertEquals(srcRate, decodedRate)
+      assertEquals(srcSamples.size, decoded.size)
+
+      val resampled = com.example.tts.AudioPostProcessor.resampleCubic(decoded, decodedRate, dstRate)
+      val expectedLen = (dstRate / 2)
+      assertTrue("Resampled length ${resampled.size} out of bounds", kotlin.math.abs(resampled.size - expectedLen) <= 4)
+      for (s in resampled) {
+        assertFalse(s.isNaN())
+        assertFalse(s.isInfinite())
+      }
+    } finally {
+      tmpFile.delete()
     }
   }
 }

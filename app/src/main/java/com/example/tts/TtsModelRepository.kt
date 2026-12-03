@@ -33,15 +33,33 @@ class TtsModelRepository(private val context: Context) {
     prefs.edit().putString("selected_voice_id", id).apply()
   }
 
+  fun getEngineType(): TtsEngineType {
+    val raw = prefs.getString("tts_engine_type", TtsEngineType.SYSTEM_NEURAL.name)
+    return TtsEngineType.entries.firstOrNull { it.name == raw } ?: TtsEngineType.SYSTEM_NEURAL
+  }
+
+  fun saveEngineType(type: TtsEngineType) {
+    prefs.edit().putString("tts_engine_type", type.name).apply()
+  }
+
+  fun getSelectedSystemVoiceName(): String? {
+    return prefs.getString("selected_system_voice_name", null)
+  }
+
+  fun saveSelectedSystemVoiceName(name: String) {
+    prefs.edit().putString("selected_system_voice_name", name).apply()
+  }
+
   fun loadDialogueDraft(): List<DialogueLine> {
     val raw = prefs.getString("dialogue_draft_json", null)
     val ver = prefs.getInt("dialogue_sample_version", 0)
     val isLegacySample = raw != null && (
       raw.contains("Di balik perbukitan hijau yang berkabut") ||
-        (ver < 3 && raw.contains("SFX • Jendela Pagi") && raw.contains("SFX • Pelukan & Dengkuran"))
+        (ver < 3 && raw.contains("SFX • Jendela Pagi") && raw.contains("SFX • Pelukan & Dengkuran")) ||
+        (ver < 4 && raw.contains("Di balik jendela kayu yang hangat, si kucing hitam tiba-tiba terpaku"))
       )
     if (raw.isNullOrBlank() || isLegacySample) {
-      prefs.edit().putInt("dialogue_sample_version", 3).apply()
+      prefs.edit().putInt("dialogue_sample_version", 4).apply()
       return defaultSampleDialogue()
     }
     return try {
@@ -103,7 +121,7 @@ class TtsModelRepository(private val context: Context) {
     }
     prefs.edit()
       .putString("dialogue_draft_json", arr.toString())
-      .putInt("dialogue_sample_version", 3)
+      .putInt("dialogue_sample_version", 4)
       .apply()
   }
 
@@ -417,15 +435,15 @@ class TtsModelRepository(private val context: Context) {
       ),
     )
 
-    /** Compact 1-line default so the render button is always right within reach without 12 stacked cards. */
+    /** Compact 1-line default with upbeat Cowok Asik storytelling cadence. */
     fun defaultSampleDialogue(): List<DialogueLine> = listOf(
       DialogueLine(
-        speakerName = "Narator",
-        preset = VoiceCharacterPreset.NARATOR,
-        text = "Di balik jendela kayu yang hangat, si kucing hitam tiba-tiba terpaku melihat setumpuk sachet biskuit! Harta karun apa ini?",
+        speakerName = "Cowok Asik",
+        preset = VoiceCharacterPreset.COWOK_ASIK,
+        text = "Eh liat deh, si kucing hitam sampai melompat kaget nemu setumpuk sachet biskuit! Auto pesta besar nih si meong!",
         pauseAfterMs = 350,
         includeBreath = true,
-        emotion = VoiceEmotion.AUTO,
+        emotion = VoiceEmotion.CURIOUS,
       ),
     )
 

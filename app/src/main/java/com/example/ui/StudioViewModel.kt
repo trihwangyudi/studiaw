@@ -20,11 +20,14 @@ import com.example.render.SavedScript
 import com.example.render.ScriptRepository
 import com.example.render.SsaaOption
 import com.example.render.VideoResolution
+import com.example.tts.AndroidSystemTtsEngine
 import com.example.tts.DialogueLine
 import com.example.tts.InstalledVoiceState
 import com.example.tts.ModelDownloadPhase
 import com.example.tts.SFX_CATALOG
 import com.example.tts.SherpaTtsEngine
+import com.example.tts.SystemVoiceInfo
+import com.example.tts.TtsEngineType
 import com.example.tts.TtsModelRepository
 import com.example.tts.TtsScriptParser
 import com.example.tts.TtsSynthesisPhase
@@ -40,6 +43,10 @@ import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 data class TtsUiState(
+  val engineType: TtsEngineType = TtsEngineType.SYSTEM_NEURAL,
+  val systemVoices: List<SystemVoiceInfo> = emptyList(),
+  val selectedSystemVoiceName: String? = null,
+  val systemTtsLoading: Boolean = true,
   val voices: List<InstalledVoiceState> = emptyList(),
   val selectedVoiceId: String = TtsModelRepository.DEFAULT_VOICE_ID,
   val downloadPhase: ModelDownloadPhase = ModelDownloadPhase.Idle,
@@ -53,6 +60,9 @@ data class TtsUiState(
 ) {
   val selectedVoice: InstalledVoiceState?
     get() = voices.firstOrNull { it.spec.id == selectedVoiceId } ?: voices.firstOrNull()
+
+  val selectedSystemVoice: SystemVoiceInfo?
+    get() = systemVoices.firstOrNull { it.name == selectedSystemVoiceName } ?: systemVoices.firstOrNull()
 }
 
 data class StudioUiState(
@@ -85,6 +95,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   private val repo = ScriptRepository(appContext)
   private val ttsRepo = TtsModelRepository(appContext)
   private val ttsEngine = SherpaTtsEngine(appContext)
+  private val systemTtsEngine = AndroidSystemTtsEngine(appContext)
   private val engineHost = EngineHost.get(appContext)
   private val audioPreview = AudioPreviewPlayer(appContext)
 
@@ -112,12 +123,18 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
   private val _ttsState = MutableStateFlow(
     TtsUiState(
+      engineType = ttsRepo.getEngineType(),
+      selectedSystemVoiceName = ttsRepo.getSelectedSystemVoiceName(),
       voices = ttsRepo.getAllVoiceStates(),
       selectedVoiceId = ttsRepo.getSelectedVoiceId(),
       dialogueLines = ttsRepo.loadDialogueDraft(),
     )
   )
   val ttsState: StateFlow<TtsUiState> = _ttsState.asStateFlow()
+
+  init {
+    refreshSystemVoices()
+  }
 
   val engineReady: StateFlow<Boolean> = engineHost.engineReady
   val sceneStatus: StateFlow<String> = engineHost.sceneStatus
@@ -471,7 +488,57 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
   }
 
-  // --- Sherpa-ONNX Offline TTS Studio ---
+  // --- Dual Engine TTS Studio (Google / Sistem HP Neural & Sherpa-ONNX Offline) ---
+
+  fun selectTtsEngineType(type: TtsEngineType) {
+    ttsRepo.saveEngineType(type)
+    _ttsState.update { it.copy(engineType = type) }
+    if (type == TtsEngineType.SYSTEM_NEURAL && _ttsState.value.systemVoices.isEmpty()) {
+      refreshSystemVoices()
+    }
+  }
+
+  fun selectSystemVoice(voiceName: String) {
+    ttsRepo.saveSelectedSystemVoiceName(voiceName)
+    _ttsState.update { it.copy(selectedSystemVoiceName = voiceName) }
+  }
+
+  fun refreshSystemVoices() {
+    _ttsState.update { it.copy(systemTtsLoading = true) }
+    viewModelScope.launch(Dispatchers.IO) {
+      val loaded = runCatching { systemTtsEngine.loadAvailableVoices() }.getOrDefault(emptyList())
+      val stored = _ttsState.value.selectedSystemVoiceName
+      val chosen = if (!stored.isNullOrBlank() && loaded.any { it.name == stored }) {
+        stored
+      } else {
+        loaded.firstOrNull {
+          (it.localeTag.startsWith("id", ignoreCase = true) || it.localeTag.startsWith("in", ignoreCase = true)) &&
+            it.isLocal && it.isLikelyMale
+        }?.name
+          ?: loaded.firstOrNull {
+            (it.localeTag.startsWith("id", ignoreCase = true) || it.localeTag.startsWith("in", ignoreCase = true)) &&
+              it.isLikelyMale
+          }?.name
+          ?: loaded.firstOrNull {
+            (it.localeTag.startsWith("id", ignoreCase = true) || it.localeTag.startsWith("in", ignoreCase = true)) &&
+              it.isLocal
+          }?.name
+          ?: loaded.firstOrNull()?.name
+      }
+      if (!chosen.isNullOrBlank()) {
+        ttsRepo.saveSelectedSystemVoiceName(chosen)
+      }
+      _ttsState.update { state ->
+        val fallbackToSherpa = loaded.isEmpty() && state.selectedVoice?.isInstalled == true
+        state.copy(
+          systemVoices = loaded,
+          selectedSystemVoiceName = chosen ?: state.selectedSystemVoiceName,
+          systemTtsLoading = false,
+          engineType = if (fallbackToSherpa) TtsEngineType.SHERPA_OFFLINE else state.engineType,
+        )
+      }
+    }
+  }
 
   fun selectTtsVoice(voiceId: String) {
     ttsRepo.saveSelectedVoiceId(voiceId)
@@ -692,10 +759,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
       return
     }
     val voice = state.selectedVoice
+    val isSherpa = state.engineType == TtsEngineType.SHERPA_OFFLINE
     val needsSpeechModel = validLines.any { !SherpaTtsEngine.isSfxLine(it) }
-    if (needsSpeechModel && (voice == null || !voice.isInstalled)) {
+    if (needsSpeechModel && isSherpa && (voice == null || !voice.isInstalled)) {
       _ttsState.update {
-        it.copy(synthesisPhase = TtsSynthesisPhase.Error("Unduh atau pilih model suara offline terlebih dahulu."))
+        it.copy(synthesisPhase = TtsSynthesisPhase.Error("Unduh atau pilih model suara Sherpa-ONNX terlebih dahulu, atau ganti ke mesin Google / Sistem HP."))
       }
       return
     }
@@ -707,15 +775,30 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
           isPreviewPlaying = false,
           synthesisPhase = TtsSynthesisPhase.Generating(
             0.05f,
-            if (needsSpeechModel) "Memuat model neural Sherpa-ONNX…" else "Menyiapkan sintesis suara DSP…",
+            when {
+              !needsSpeechModel -> "Menyiapkan sintesis suara DSP…"
+              isSherpa -> "Memuat model neural Sherpa-ONNX…"
+              else -> "Menyintesis suara Google / Sistem HP…"
+            },
           ),
         )
       }
       try {
-        val result = ttsEngine.synthesizeDialogueToWav(voice, validLines) { progress, detail ->
+        val result = ttsEngine.synthesizeDialogueToWav(
+          voice = voice,
+          lines = validLines,
+          engineType = state.engineType,
+          systemEngine = systemTtsEngine,
+          systemVoiceName = state.selectedSystemVoiceName,
+        ) { progress, detail ->
           _ttsState.update {
             it.copy(synthesisPhase = TtsSynthesisPhase.Generating(progress, detail))
           }
+        }
+        val readyVoiceLabel = when {
+          !needsSpeechModel -> "Sintesis DSP"
+          isSherpa -> voice?.spec?.name ?: "Sherpa-ONNX"
+          else -> state.selectedSystemVoice?.label?.substringBefore(" [") ?: "Google / Sistem HP"
         }
         _ttsState.update {
           it.copy(
@@ -724,7 +807,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
               fileName = result.fileName,
               durationMs = result.durationMs,
               sizeBytes = result.sizeBytes,
-              voiceName = if (needsSpeechModel) (voice?.spec?.name ?: "TTS") else "Sintesis DSP",
+              voiceName = readyVoiceLabel,
               lineCount = validLines.size,
             )
           )
@@ -812,6 +895,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   override fun onCleared() {
     audioPreview.stop()
     ttsEngine.release()
+    systemTtsEngine.release()
     super.onCleared()
   }
 

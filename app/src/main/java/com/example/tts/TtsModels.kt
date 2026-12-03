@@ -31,6 +31,16 @@ enum class VoiceCharacterPreset(
     reverbAmount = 0.12f,
     eqPreset = EqPreset.WARM,
   ),
+  COWOK_ASIK(
+    label = "Cowok Asik",
+    defaultTag = "Cowok Asik",
+    speed = 1.07f,
+    noiseScale = 0.88f,
+    noiseScaleW = 0.96f,
+    pitchFactor = 0.94f,
+    reverbAmount = 0.08f,
+    eqPreset = EqPreset.WARM,
+  ),
   CERIA_MUDA(
     label = "Ceria / Muda",
     defaultTag = "Tokoh Muda",
@@ -119,6 +129,19 @@ data class DialogueLine(
     )
   }
 }
+
+enum class TtsEngineType(val label: String) {
+  SYSTEM_NEURAL("Google / Sistem HP"),
+  SHERPA_OFFLINE("Sherpa-ONNX Offline"),
+}
+
+data class SystemVoiceInfo(
+  val name: String,
+  val label: String,
+  val localeTag: String,
+  val isLocal: Boolean,
+  val isLikelyMale: Boolean,
+)
 
 data class TtsVoiceSpec(
   val id: String,

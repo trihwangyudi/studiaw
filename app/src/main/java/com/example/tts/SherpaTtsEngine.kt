@@ -76,9 +76,12 @@ class SherpaTtsEngine(private val context: Context) {
     val sizeBytes: Long,
   )
 
-  fun synthesizeDialogueToWav(
+  suspend fun synthesizeDialogueToWav(
     voice: InstalledVoiceState?,
     lines: List<DialogueLine>,
+    engineType: TtsEngineType = TtsEngineType.SHERPA_OFFLINE,
+    systemEngine: AndroidSystemTtsEngine? = null,
+    systemVoiceName: String? = null,
     onProgress: (Float, String) -> Unit,
   ): SynthesisResult {
     val validLines = lines.filter { it.text.isNotBlank() }
@@ -95,10 +98,12 @@ class SherpaTtsEngine(private val context: Context) {
     val needsSpeechModel = expandedPerLine.any { (_, steps) ->
       steps.any { it is TtsScriptParser.ExecutionStep.Speech }
     }
-    if (needsSpeechModel) {
+    if (needsSpeechModel && engineType == TtsEngineType.SHERPA_OFFLINE) {
       require(voice != null && voice.isInstalled) {
         "Model suara '${voice?.spec?.name ?: "offline"}' belum terpasang untuk baris ucapan."
       }
+    } else if (needsSpeechModel && engineType == TtsEngineType.SYSTEM_NEURAL) {
+      require(systemEngine != null) { "Mesin suara Google / Sistem HP belum siap." }
     }
 
     val segments = mutableListOf<FloatArray>()
@@ -129,30 +134,63 @@ class SherpaTtsEngine(private val context: Context) {
           }
           is TtsScriptParser.ExecutionStep.Speech -> {
             onProgress(stepBase, "Menghasilkan baris ${idx + 1}/${expandedPerLine.size} (${step.line.speakerName})…")
-            val tts = getOrCreateTts(
-              voice = voice!!,
-              noiseScale = step.line.noiseScale,
-              noiseScaleW = step.line.noiseScaleW,
-            )
-            sampleRate = tts.sampleRate().takeIf { it > 0 } ?: 22050
-
             val cleanText = TtsScriptParser.cleanSpokenText(step.spokenText)
             if (cleanText.isNotBlank()) {
-              val rawAudio = tts.generate(
-                text = cleanText,
-                sid = 0,
-                speed = step.line.speed.coerceIn(0.55f, 1.8f),
-              )
               val expressiveness = ((step.line.noiseScale - 0.2f) / 0.8f).coerceIn(0.45f, 1.0f)
-              val processed = AudioPostProcessor.processLine(
-                rawSamples = trimTrailingSilence(rawAudio.samples, sampleRate),
-                sampleRate = sampleRate,
-                pitchFactor = step.line.pitchFactor,
-                eqPreset = step.line.eqPreset,
-                reverbAmount = step.line.reverbAmount,
-                prosodyMood = step.mood,
-                expressiveness = expressiveness,
-              )
+              val processed = if (engineType == TtsEngineType.SYSTEM_NEURAL && systemEngine != null) {
+                val moodPitchMul = when (step.mood) {
+                  ProsodyMood.SHOCK -> 1.07f
+                  ProsodyMood.QUESTION -> 1.05f
+                  ProsodyMood.CURIOUS -> 1.04f
+                  ProsodyMood.WARM_GENTLE -> 0.96f
+                  ProsodyMood.STORY_CADENCE -> 1.00f
+                }
+                val moodRateMul = when (step.mood) {
+                  ProsodyMood.SHOCK -> 1.06f
+                  ProsodyMood.CURIOUS -> 1.04f
+                  ProsodyMood.WARM_GENTLE -> 0.94f
+                  else -> 1.00f
+                }
+                val rawSys = systemEngine.synthesizeToMonoFloat(
+                  text = cleanText,
+                  voiceName = systemVoiceName,
+                  pitch = (step.line.pitchFactor * moodPitchMul).coerceIn(0.65f, 1.45f),
+                  speechRate = (step.line.speed * moodRateMul).coerceIn(0.60f, 1.55f),
+                  targetSampleRate = sampleRate,
+                )
+                AudioPostProcessor.processLine(
+                  rawSamples = rawSys,
+                  sampleRate = sampleRate,
+                  pitchFactor = 1.0f,
+                  eqPreset = step.line.eqPreset,
+                  reverbAmount = step.line.reverbAmount,
+                  prosodyMood = step.mood,
+                  expressiveness = expressiveness,
+                  usePitchContour = false,
+                )
+              } else {
+                val tts = getOrCreateTts(
+                  voice = voice!!,
+                  noiseScale = step.line.noiseScale,
+                  noiseScaleW = step.line.noiseScaleW,
+                )
+                sampleRate = tts.sampleRate().takeIf { it > 0 } ?: 22050
+                val rawAudio = tts.generate(
+                  text = cleanText,
+                  sid = 0,
+                  speed = step.line.speed.coerceIn(0.55f, 1.8f),
+                )
+                AudioPostProcessor.processLine(
+                  rawSamples = trimTrailingSilence(rawAudio.samples, sampleRate),
+                  sampleRate = sampleRate,
+                  pitchFactor = step.line.pitchFactor,
+                  eqPreset = step.line.eqPreset,
+                  reverbAmount = step.line.reverbAmount,
+                  prosodyMood = step.mood,
+                  expressiveness = expressiveness,
+                  usePitchContour = true,
+                )
+              }
               segments.add(processed)
               if (step.postClausePauseMs > 0) {
                 segments.add(AudioPostProcessor.createSilence(sampleRate, step.postClausePauseMs))
