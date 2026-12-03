@@ -36,8 +36,12 @@ class TtsModelRepository(private val context: Context) {
   fun loadDialogueDraft(): List<DialogueLine> {
     val raw = prefs.getString("dialogue_draft_json", null)
     val ver = prefs.getInt("dialogue_sample_version", 0)
-    if (raw.isNullOrBlank() || (ver < 2 && raw.contains("Di balik perbukitan hijau yang berkabut"))) {
-      prefs.edit().putInt("dialogue_sample_version", 2).apply()
+    val isLegacySample = raw != null && (
+      raw.contains("Di balik perbukitan hijau yang berkabut") ||
+        (ver < 3 && raw.contains("SFX • Jendela Pagi") && raw.contains("SFX • Pelukan & Dengkuran"))
+      )
+    if (raw.isNullOrBlank() || isLegacySample) {
+      prefs.edit().putInt("dialogue_sample_version", 3).apply()
       return defaultSampleDialogue()
     }
     return try {
@@ -50,6 +54,8 @@ class TtsModelRepository(private val context: Context) {
             ?: VoiceCharacterPreset.NARATOR
           val eqName = o.optString("eqPreset", preset.eqPreset.name)
           val eq = EqPreset.entries.firstOrNull { it.name == eqName } ?: preset.eqPreset
+          val emoName = o.optString("emotion", VoiceEmotion.AUTO.name)
+          val emo = VoiceEmotion.entries.firstOrNull { it.name == emoName } ?: VoiceEmotion.AUTO
           add(
             DialogueLine(
               id = o.optString("id"),
@@ -64,6 +70,7 @@ class TtsModelRepository(private val context: Context) {
               eqPreset = eq,
               pauseAfterMs = o.optInt("pauseAfterMs", 350),
               includeBreath = o.optBoolean("includeBreath", true),
+              emotion = emo,
             )
           )
         }
@@ -90,12 +97,13 @@ class TtsModelRepository(private val context: Context) {
           put("eqPreset", line.eqPreset.name)
           put("pauseAfterMs", line.pauseAfterMs)
           put("includeBreath", line.includeBreath)
+          put("emotion", line.emotion.name)
         }
       )
     }
     prefs.edit()
       .putString("dialogue_draft_json", arr.toString())
-      .putInt("dialogue_sample_version", 2)
+      .putInt("dialogue_sample_version", 3)
       .apply()
   }
 
@@ -409,7 +417,19 @@ class TtsModelRepository(private val context: Context) {
       ),
     )
 
+    /** Compact 1-line default so the render button is always right within reach without 12 stacked cards. */
     fun defaultSampleDialogue(): List<DialogueLine> = listOf(
+      DialogueLine(
+        speakerName = "Narator",
+        preset = VoiceCharacterPreset.NARATOR,
+        text = "Di balik jendela kayu yang hangat, si kucing hitam tiba-tiba terpaku melihat setumpuk sachet biskuit! Harta karun apa ini?",
+        pauseAfterMs = 350,
+        includeBreath = true,
+        emotion = VoiceEmotion.AUTO,
+      ),
+    )
+
+    fun catStoryboard40sDialogue(): List<DialogueLine> = listOf(
       DialogueLine(
         speakerName = "SFX • Jendela Pagi",
         preset = VoiceCharacterPreset.NARATOR,

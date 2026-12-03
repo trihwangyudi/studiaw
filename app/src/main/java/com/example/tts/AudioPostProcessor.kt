@@ -37,10 +37,10 @@ object AudioPostProcessor {
 
     var data = rawSamples.copyOf()
 
-    // 1. Duration-preserving pitch & expressive intonation contour via variable-rate WSOLA
+    // 1. Duration-preserving pitch & expressive intonation contour via 75%-overlap WSOLA + cubic resample
     val clampedPitch = pitchFactor.coerceIn(0.65f, 1.45f)
     val expLevel = expressiveness.coerceIn(0f, 1f)
-    if (abs(clampedPitch - 1.0f) >= 0.02f || expLevel >= 0.25f) {
+    if (abs(clampedPitch - 1.0f) >= 0.015f || expLevel >= 0.20f) {
       data = pitchContourPreserveDuration(
         input = data,
         sampleRate = sampleRate,
@@ -50,17 +50,20 @@ object AudioPostProcessor {
       )
     }
 
-    // 2. Character EQ shaping
+    // 2. Expressive amplitude dynamics + smooth micro fade-in/out to remove harsh edges
+    applyProsodyEnvelope(data, sampleRate, prosodyMood, expLevel)
+
+    // 3. Character EQ + high-frequency VITS buzz smoothing
     data = applyEq(data, sampleRate, eqPreset)
 
-    // 3. Optional Room Reverb with short decay tail
+    // 4. Optional Room Reverb with short decay tail
     val rev = reverbAmount.coerceIn(0f, 0.7f)
     if (rev >= 0.02f) {
       data = applySchroederReverb(data, sampleRate, rev)
     }
 
-    // 4. Broadcast compressor + soft peak limiter
-    applySoftCompressor(data, drive = if (eqPreset == EqPreset.RADIO) 1.55f else 1.25f)
+    // 5. Warm broadcast compressor + soft peak limiter
+    applySoftCompressor(data, drive = if (eqPreset == EqPreset.RADIO) 1.55f else 1.22f)
 
     return data
   }
@@ -485,35 +488,68 @@ object AudioPostProcessor {
   ): Float {
     val depth = (0.35f + expressiveness.coerceIn(0f, 1f) * 0.90f)
     val x = u.coerceIn(0f, 1f)
+    // Contours centered around ~0 average shift so NARATOR stays warm rather than drifting shrill
     val delta = when (mood) {
       ProsodyMood.QUESTION -> {
-        val midDip = -0.045f * sin(min(1f, x * 1.4f) * PI.toFloat())
-        val endRise = if (x > 0.52f) 0.22f * ((x - 0.52f) / 0.48f).pow(1.25f) else 0f
+        val midDip = -0.055f * sin(min(1f, x * 1.35f) * PI.toFloat())
+        val endRise = if (x > 0.50f) 0.20f * ((x - 0.50f) / 0.50f).pow(1.25f) else 0f
         (midDip + endRise) * depth
       }
       ProsodyMood.SHOCK -> {
-        val surge = 0.19f * sin(min(1f, x * 2.5f) * PI.toFloat() * 0.62f)
-        val tailDrop = -0.09f * (x * x)
+        val surge = 0.16f * sin(min(1f, x * 2.4f) * PI.toFloat() * 0.65f)
+        val tailDrop = -0.10f * (x * x)
         (surge + tailDrop) * depth
       }
       ProsodyMood.CURIOUS -> {
-        val wave1 = 0.10f * sin(x * PI.toFloat() * 1.5f)
-        val wave2 = 0.055f * sin(x * 2f * PI.toFloat() * 2.1f)
+        val wave1 = 0.08f * sin(x * PI.toFloat() * 1.5f)
+        val wave2 = 0.05f * sin(x * 2f * PI.toFloat() * 2.0f) - 0.02f
         (wave1 + wave2) * depth
       }
       ProsodyMood.WARM_GENTLE -> {
-        val arch = 0.06f * sin(x * PI.toFloat())
-        val cadence = if (x > 0.58f) -0.085f * ((x - 0.58f) / 0.42f) else 0f
+        val arch = 0.03f * sin(x * PI.toFloat()) - 0.015f
+        val cadence = if (x > 0.55f) -0.085f * ((x - 0.55f) / 0.45f) else 0f
         (arch + cadence) * depth
       }
       ProsodyMood.STORY_CADENCE -> {
-        val openLift = 0.065f * sin(min(1f, x * 2.2f) * PI.toFloat())
-        val midWave = 0.04f * sin(x * 2f * PI.toFloat() * 1.35f)
-        val endCadence = if (x > 0.68f) -0.075f * ((x - 0.68f) / 0.32f) else 0f
+        val openLift = 0.045f * sin(min(1f, x * 2.1f) * PI.toFloat())
+        val midWave = 0.035f * sin(x * 2f * PI.toFloat() * 1.6f) - 0.015f
+        val endCadence = if (x > 0.64f) -0.080f * ((x - 0.64f) / 0.36f) else 0f
         (openLift + midWave + endCadence) * depth
       }
     }
-    return (basePitch * (1.0f + delta).coerceIn(0.74f, 1.34f)).coerceIn(0.62f, 1.48f)
+    return (basePitch * (1.0f + delta).coerceIn(0.76f, 1.32f)).coerceIn(0.62f, 1.46f)
+  }
+
+  private fun applyProsodyEnvelope(
+    samples: FloatArray,
+    sampleRate: Int,
+    mood: ProsodyMood,
+    expressiveness: Float,
+  ) {
+    if (samples.isEmpty()) return
+    val n = samples.size
+    val fadeIn = min(n / 4, (sampleRate * 0.008f).toInt()).coerceAtLeast(1)
+    val fadeOut = min(n / 4, (sampleRate * 0.014f).toInt()).coerceAtLeast(1)
+    val depth = 0.3f + expressiveness.coerceIn(0f, 1f) * 0.7f
+
+    for (i in 0 until n) {
+      val u = i.toFloat() / n.toFloat()
+      var dyn = when (mood) {
+        ProsodyMood.SHOCK -> 1.14f - 0.16f * (u * u)
+        ProsodyMood.QUESTION -> 0.94f + 0.18f * (u * u)
+        ProsodyMood.WARM_GENTLE -> 0.98f + 0.08f * sin(u * PI.toFloat()) - 0.22f * max(0f, u - 0.62f)
+        ProsodyMood.CURIOUS -> 0.96f + 0.12f * sin(u * 2f * PI.toFloat() * 1.5f)
+        ProsodyMood.STORY_CADENCE -> 1.04f + 0.08f * sin(u * PI.toFloat() * 1.8f) - 0.18f * max(0f, u - 0.68f)
+      }
+      dyn = 1.0f + (dyn - 1.0f) * depth
+      if (i < fadeIn) {
+        dyn *= sin((i.toFloat() / fadeIn) * PI.toFloat() * 0.5f)
+      } else if (i >= n - fadeOut) {
+        val rem = (n - 1 - i).coerceAtLeast(0).toFloat() / fadeOut
+        dyn *= sin(rem * PI.toFloat() * 0.5f)
+      }
+      samples[i] *= dyn
+    }
   }
 
   private fun pitchContourPreserveDuration(
@@ -532,7 +568,7 @@ object AudioPostProcessor {
       mood = mood,
       expressiveness = expressiveness,
     )
-    if (stretched.size < 2 || contentLen < 2) return input.copyOf()
+    if (stretched.size < 4 || contentLen < 4) return input.copyOf()
 
     val targetLen = input.size
     val cumPos = DoubleArray(targetLen)
@@ -542,15 +578,28 @@ object AudioPostProcessor {
       cumPos[i] = cumPos[i - 1] + contourPitchAt(basePitch, u, mood, expressiveness).toDouble()
     }
     val totalCum = cumPos[targetLen - 1].coerceAtLeast(1.0)
-    val safeEnd = (contentLen - 1).coerceIn(1, stretched.size - 1).toDouble()
+    val safeEnd = (contentLen - 2).coerceIn(1, stretched.size - 2).toDouble()
     val scale = safeEnd / totalCum
 
+    // 4-tap Catmull-Rom cubic interpolation for smooth, alias-free speech timbre
     val out = FloatArray(targetLen)
+    val maxIdx = stretched.size - 1
     for (i in 0 until targetLen) {
-      val pos = (cumPos[i] * scale).coerceIn(0.0, (stretched.size - 2).toDouble())
+      val pos = (cumPos[i] * scale).coerceIn(0.0, (maxIdx - 1).toDouble())
       val idx = pos.toInt()
-      val frac = (pos - idx).toFloat()
-      out[i] = stretched[idx] + (stretched[idx + 1] - stretched[idx]) * frac
+      val t = (pos - idx).toFloat()
+      val p0 = stretched[(idx - 1).coerceAtLeast(0)]
+      val p1 = stretched[idx]
+      val p2 = stretched[(idx + 1).coerceAtMost(maxIdx)]
+      val p3 = stretched[(idx + 2).coerceAtMost(maxIdx)]
+      val t2 = t * t
+      val t3 = t2 * t
+      out[i] = 0.5f * (
+        (2f * p1) +
+          (-p0 + p2) * t +
+          (2f * p0 - 5f * p1 + 4f * p2 - p3) * t2 +
+          (-p0 + 3f * p1 - 3f * p2 + p3) * t3
+        )
     }
     return out
   }
@@ -562,12 +611,13 @@ object AudioPostProcessor {
     mood: ProsodyMood,
     expressiveness: Float,
   ): Pair<FloatArray, Int> {
-    val winSize = ((sampleRate * 0.034f).toInt()).coerceIn(256, 2048) and 0xFFFE
+    // 40ms window with 75% overlap (hopOut = winSize/4) for noticeably smoother speech
+    val winSize = ((sampleRate * 0.040f).toInt()).coerceIn(256, 2048) and 0xFFFC
     if (input.size <= winSize + 32) return input.copyOf() to input.size
 
-    val hopOut = winSize / 2
-    val searchRadius = (sampleRate * 0.012f).toInt().coerceIn(32, 400)
-    val maxCapacity = (input.size * 1.65f).roundToInt() + winSize * 3
+    val hopOut = winSize / 4
+    val searchRadius = (sampleRate * 0.011f).toInt().coerceIn(32, 360)
+    val maxCapacity = (input.size * 1.65f).roundToInt() + winSize * 4
     val out = FloatArray(maxCapacity)
     val norm = FloatArray(maxCapacity)
 
@@ -589,15 +639,15 @@ object AudioPostProcessor {
     while (outPos + winSize < maxCapacity && inPos.toInt() + winSize < input.size) {
       val u = (inPos / input.size.toDouble()).toFloat().coerceIn(0f, 1f)
       lastPitch = contourPitchAt(basePitch, u, mood, expressiveness)
-      val hopInIdeal = max(12.0, hopOut.toDouble() / lastPitch.toDouble())
+      val hopInIdeal = max(8.0, hopOut.toDouble() / lastPitch.toDouble())
 
       val centerIn = inPos.toInt()
       val minOff = max(0, centerIn - searchRadius)
       val maxOff = min(input.size - winSize, centerIn + searchRadius)
 
       var bestOff = centerIn.coerceIn(minOff, maxOff)
-      var bestCorr = Float.NEGATIVE_INFINITY
-      val overlapCheck = hopOut / 2
+      var bestScore = Float.NEGATIVE_INFINITY
+      val overlapCheck = (hopOut * 2).coerceAtMost(winSize / 2)
 
       var cand = minOff
       while (cand <= maxOff) {
@@ -611,9 +661,11 @@ object AudioPostProcessor {
           magA += a * a
           magB += b * b
         }
-        val score = dot / sqrt(magA * magB)
-        if (score > bestCorr) {
-          bestCorr = score
+        // Small proximity tie-breaker prevents sub-harmonic jumps that cause metallic phase warble
+        val distPenalty = 0.08f * (abs(cand - centerIn).toFloat() / searchRadius.toFloat())
+        val score = (dot / sqrt(magA * magB)) - distPenalty
+        if (score > bestScore) {
+          bestScore = score
           bestOff = cand
         }
         cand += 2
@@ -736,21 +788,27 @@ object AudioPostProcessor {
 
   private fun applyEq(input: FloatArray, sr: Int, eqPreset: EqPreset): FloatArray {
     val filters = when (eqPreset) {
-      EqPreset.NATURAL -> listOf(Biquad.highPass(sr, 75.0))
+      EqPreset.NATURAL -> listOf(
+        Biquad.highPass(sr, 75.0),
+        Biquad.lowPass(sr, (sr * 0.34).coerceAtMost(7400.0), 0.72),
+      )
       EqPreset.WARM -> listOf(
-        Biquad.highPass(sr, 80.0),
-        Biquad.lowShelf(sr, 240.0, 3.5),
-        Biquad.highShelf(sr, 5200.0, -2.0),
+        Biquad.highPass(sr, 75.0),
+        Biquad.lowShelf(sr, 210.0, 4.5),
+        Biquad.highShelf(sr, 4500.0, -3.2),
+        Biquad.lowPass(sr, (sr * 0.32).coerceAtMost(6800.0), 0.72),
       )
       EqPreset.DEEP -> listOf(
-        Biquad.highPass(sr, 65.0),
-        Biquad.lowShelf(sr, 190.0, 5.5),
-        Biquad.highShelf(sr, 3600.0, -3.0),
+        Biquad.highPass(sr, 60.0),
+        Biquad.lowShelf(sr, 165.0, 6.5),
+        Biquad.highShelf(sr, 3200.0, -4.5),
+        Biquad.lowPass(sr, (sr * 0.28).coerceAtMost(5800.0), 0.75),
       )
       EqPreset.BRIGHT -> listOf(
-        Biquad.highPass(sr, 110.0),
-        Biquad.lowShelf(sr, 220.0, -2.0),
-        Biquad.highShelf(sr, 2800.0, 4.2),
+        Biquad.highPass(sr, 105.0),
+        Biquad.lowShelf(sr, 240.0, 1.5),
+        Biquad.highShelf(sr, 2400.0, 2.8),
+        Biquad.lowPass(sr, (sr * 0.34).coerceAtMost(7400.0), 0.72),
       )
       EqPreset.RADIO -> listOf(
         Biquad.highPass(sr, 380.0, 0.9),

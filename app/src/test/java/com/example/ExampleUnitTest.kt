@@ -122,9 +122,14 @@ class ExampleUnitTest {
   }
 
   @Test
-  fun defaultSampleDialogue_matchesApprox40SecondStoryboard() {
-    val lines = com.example.tts.TtsModelRepository.defaultSampleDialogue()
-    assertTrue("Expected at least 8 cues in default storyboard", lines.size >= 8)
+  fun defaultSampleDialogue_isCompactOneLineAndStoryboardIs40Seconds() {
+    val compactDefault = com.example.tts.TtsModelRepository.defaultSampleDialogue()
+    assertEquals(1, compactDefault.size)
+    assertFalse(com.example.tts.SherpaTtsEngine.isSfxLine(compactDefault.first()))
+    assertEquals(0.93f, compactDefault.first().pitchFactor, 0.01f)
+
+    val lines = com.example.tts.TtsModelRepository.catStoryboard40sDialogue()
+    assertTrue("Expected at least 8 cues in 40s storyboard", lines.size >= 8)
     assertTrue(lines.all { com.example.tts.SherpaTtsEngine.isSfxLine(it) })
 
     val sr = 22050
@@ -145,6 +150,16 @@ class ExampleUnitTest {
     }
     val totalSeconds = totalSamples.toDouble() / sr.toDouble()
     assertTrue("Expected ~36-44s total duration, got ${totalSeconds}s", totalSeconds in 35.0..44.0)
+
+    val parsedEmotion = com.example.tts.TtsScriptParser.parseScriptLines(
+      "[Narator | emosi=kaget | pitch=0.90]: Tiba-tiba biskuit itu jatuh."
+    )
+    assertEquals(1, parsedEmotion.size)
+    assertEquals(com.example.tts.VoiceEmotion.EXCITED, parsedEmotion.first().emotion)
+    assertEquals(
+      com.example.tts.ProsodyMood.SHOCK,
+      com.example.tts.TtsScriptParser.inferProsodyMood(parsedEmotion.first().text, parsedEmotion.first()),
+    )
   }
 
   @Test

@@ -37,13 +37,14 @@ object TtsScriptParser {
     RegexOption.IGNORE_CASE,
   )
   private val REGEX_KV = Regex(
-    "(pitch|p|speed|s|noise|nada|rhythm|noise_w|ritme|reverb|rev|r|pause|jeda|breath|napas|eq|mood|ekspresi)\\s*[:=]\\s*([^|\\]\\s,;]+)",
+    "(pitch|p|speed|s|noise|nada|rhythm|noise_w|ritme|reverb|rev|r|pause|jeda|breath|napas|eq|mood|ekspresi|emosi|emotion)\\s*[:=]\\s*([^|\\]\\s,;]+)",
     RegexOption.IGNORE_CASE,
   )
 
   fun looksLikeStructuredScript(raw: String): Boolean {
     val nonBlank = raw.lines().map { it.trim() }.filter { it.isNotBlank() }
     if (nonBlank.size < 2) return false
+    if (raw.contains("\n\n")) return true
     return nonBlank.any { line ->
       REGEX_BRACKET_COLON.matches(line) ||
         line.contains("@sfx:", ignoreCase = true) ||
@@ -317,6 +318,7 @@ object TtsScriptParser {
   }
 
   fun inferProsodyMood(text: String, line: DialogueLine): ProsodyMood {
+    line.emotion.mood?.let { return it }
     val trimmed = text.trim()
     val lower = trimmed.lowercase()
     return when {
@@ -429,6 +431,23 @@ object TtsScriptParser {
           EqPreset.entries.firstOrNull { it.name.equals(v, ignoreCase = true) }?.let { eq ->
             result = result.copy(eqPreset = eq)
           }
+        }
+        "mood", "ekspresi", "emosi", "emotion" -> {
+          val mv = v.lowercase()
+          val mapped = when {
+            mv.contains("kaget") || mv.contains("seru") || mv.contains("shock") || mv.contains("excited") ->
+              VoiceEmotion.EXCITED
+            mv.contains("tanya") || mv.contains("question") ->
+              VoiceEmotion.QUESTION
+            mv.contains("hangat") || mv.contains("pelan") || mv.contains("warm") || mv.contains("cerita") ->
+              VoiceEmotion.WARM
+            mv.contains("ceria") || mv.contains("curious") || mv.contains("lincah") ->
+              VoiceEmotion.CURIOUS
+            mv == "auto" || mv == "otomatis" ->
+              VoiceEmotion.AUTO
+            else -> null
+          }
+          if (mapped != null) result = result.copy(emotion = mapped)
         }
       }
     }

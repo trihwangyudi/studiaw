@@ -175,53 +175,72 @@ fun TtsStudioScreen(
         }
       }
     } else {
-      Column(
-        modifier = Modifier
-          .fillMaxSize()
-          .verticalScroll(rememberScrollState())
-          .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-      ) {
-        VoiceModelManagerCard(
-          ttsState = ttsState,
-          isBusy = isBusy,
-          onSelectVoice = onSelectVoice,
-          onDownloadVoice = onDownloadVoice,
-          onDeleteVoice = onDeleteVoice,
-          onDismissDownloadError = onDismissDownloadError,
-          onOpenCustomImport = { showCustomImportDialog = true },
-        )
-        DialogueHeaderCard(
-          lineCount = ttsState.dialogueLines.size,
-          isBusy = isBusy,
-          onAddLine = { onAddLine(VoiceCharacterPreset.NARATOR) },
-          onAddSfxLine = onAddSfxLine,
-          onOpenScriptImport = { showQuickScriptDialog = true },
-          onResetSample = onResetSample,
-        )
-        ttsState.dialogueLines.forEachIndexed { idx, line ->
-          TtsDialogueCard(
-            index = idx,
-            totalCount = ttsState.dialogueLines.size,
-            line = line,
+      Column(modifier = Modifier.fillMaxSize()) {
+        Column(
+          modifier = Modifier
+            .weight(1f)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+          verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          VoiceModelManagerCard(
+            ttsState = ttsState,
             isBusy = isBusy,
-            onSelectPreset = { onApplyPreset(line.id, it) },
-            onUpdateLine = { transform -> onUpdateLine(line.id, transform) },
-            onMoveUp = { onMoveLine(line.id, -1) },
-            onMoveDown = { onMoveLine(line.id, +1) },
-            onDelete = { onRemoveLine(line.id) },
+            onSelectVoice = onSelectVoice,
+            onDownloadVoice = onDownloadVoice,
+            onDeleteVoice = onDeleteVoice,
+            onDismissDownloadError = onDismissDownloadError,
+            onOpenCustomImport = { showCustomImportDialog = true },
           )
+          DialogueHeaderCard(
+            lineCount = ttsState.dialogueLines.size,
+            isBusy = isBusy,
+            onAddLine = { onAddLine(VoiceCharacterPreset.NARATOR) },
+            onAddSfxLine = onAddSfxLine,
+            onOpenScriptImport = { showQuickScriptDialog = true },
+            onResetSample = onResetSample,
+          )
+          ttsState.dialogueLines.forEachIndexed { idx, line ->
+            TtsDialogueCard(
+              index = idx,
+              totalCount = ttsState.dialogueLines.size,
+              line = line,
+              isBusy = isBusy,
+              onSelectPreset = { onApplyPreset(line.id, it) },
+              onUpdateLine = { transform -> onUpdateLine(line.id, transform) },
+              onMoveUp = { onMoveLine(line.id, -1) },
+              onMoveDown = { onMoveLine(line.id, +1) },
+              onDelete = { onRemoveLine(line.id) },
+            )
+          }
+          Spacer(Modifier.height(6.dp))
         }
-        SynthesisOutputCard(
-          ttsState = ttsState,
-          isBusy = isBusy,
-          onGenerateAudio = onGenerateAudio,
-          onTogglePlay = onTogglePlayAudio,
-          onApplyToStudio = onApplyToStudio,
-          onShareWav = onShareWav,
-          onSaveWavAs = onSaveWavAs,
-        )
-        Spacer(Modifier.height(12.dp))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+        Surface(
+          tonalElevation = 4.dp,
+          shadowElevation = 6.dp,
+          color = MaterialTheme.colorScheme.surface,
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Column(
+            modifier = Modifier
+              .fillMaxWidth()
+              .heightIn(max = 260.dp)
+              .verticalScroll(rememberScrollState())
+              .padding(horizontal = 14.dp, vertical = 10.dp),
+          ) {
+            SynthesisOutputCard(
+              ttsState = ttsState,
+              isBusy = isBusy,
+              isCompactDock = true,
+              onGenerateAudio = onGenerateAudio,
+              onTogglePlay = onTogglePlayAudio,
+              onApplyToStudio = onApplyToStudio,
+              onShareWav = onShareWav,
+              onSaveWavAs = onSaveWavAs,
+            )
+          }
+        }
       }
     }
   }
@@ -641,6 +660,7 @@ private fun DialogueHeaderCard(
 private fun SynthesisOutputCard(
   ttsState: TtsUiState,
   isBusy: Boolean,
+  isCompactDock: Boolean = false,
   onGenerateAudio: () -> Unit,
   onTogglePlay: () -> Unit,
   onApplyToStudio: (Boolean) -> Unit,
@@ -652,21 +672,22 @@ private fun SynthesisOutputCard(
   val isSfxOnly = nonBlankLines.isNotEmpty() && nonBlankLines.all { SherpaTtsEngine.isSfxLine(it) }
   val canSynthesize = nonBlankLines.isNotEmpty() && (hasReadyModel || isSfxOnly)
 
-  Card(
-    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
-    shape = MaterialTheme.shapes.large,
-  ) {
-    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Icon(Icons.Default.GraphicEq, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
-        Text("Hasil & Integrasi ke Render", style = MaterialTheme.typography.titleMedium)
+  val innerContent: @Composable () -> Unit = {
+    Column(
+      modifier = if (isCompactDock) Modifier.fillMaxWidth() else Modifier.padding(14.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      if (!isCompactDock) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          Icon(Icons.Default.GraphicEq, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+          Text("Hasil & Integrasi ke Render", style = MaterialTheme.typography.titleMedium)
+        }
       }
 
       Button(
         onClick = onGenerateAudio,
         enabled = !isBusy && canSynthesize,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("generate_tts_button"),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).testTag("generate_tts_button"),
         shape = MaterialTheme.shapes.medium,
       ) {
         Icon(Icons.Default.RecordVoiceOver, contentDescription = null)
@@ -790,6 +811,18 @@ private fun SynthesisOutputCard(
         }
         TtsSynthesisPhase.Idle -> Unit
       }
+    }
+  }
+
+  if (isCompactDock) {
+    innerContent()
+  } else {
+    Card(
+      colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+      border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+      shape = MaterialTheme.shapes.large,
+    ) {
+      innerContent()
     }
   }
 }

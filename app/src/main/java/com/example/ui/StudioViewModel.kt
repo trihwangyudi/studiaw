@@ -662,7 +662,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun resetSampleDialogue() {
-    saveAndPublishDialogue(TtsModelRepository.defaultSampleDialogue())
+    saveAndPublishDialogue(TtsModelRepository.catStoryboard40sDialogue())
     showMessage("Skrip suara adegan kucing 40 detik dimuat.")
   }
 
