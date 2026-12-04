@@ -264,7 +264,7 @@ fun TtsStudioScreen(
       text = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
           Text(
-            "Format: [Nama Tokoh | pitch=1.15 | speed=1.0 | reverb=0.2 | eq=BRIGHT | pause=500]: kalimat. Gunakan @sfx:nama untuk efek suara sintesis (window_breeze, cat_steps_sniff, cat_meow_curious, sachet_crinkle, cat_shock_leap, eye_sparkle, orbit_whoosh, cat_purr_hug).",
+            "Dukung tag emosi langsung [kaget] Apa?! [bisik] pelan-pelan... atau [Tokoh | emosi=ceria]. Kata HURUF BESAR atau *bintang* otomatis ditekan (+3 st) dan teks dipecah jadi frasa 3–8 kata dengan kurva intonasi.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
@@ -274,7 +274,7 @@ fun TtsStudioScreen(
             minLines = 6,
             maxLines = 12,
             placeholder = {
-              Text("[SFX | pitch=1.25 | pause=600]: @sfx:cat_shock_leap\n[Narator | speed=0.95]: Kucing itu terkejut melihat tumpukan biskuit!")
+              Text("[Cowok Asik]: [kaget] APA?! [bisik] Jangan berisik...\n[SFX | pitch=1.25]: @sfx:cat_shock_leap")
             },
             modifier = Modifier.fillMaxWidth().testTag("quick_script_input"),
           )
@@ -387,29 +387,40 @@ private fun VoiceModelManagerCard(
 ) {
   var catalogExpanded by rememberSaveable { mutableStateOf(false) }
   var systemVoicesExpanded by rememberSaveable { mutableStateOf(false) }
-  val isSystemEngine = ttsState.engineType == TtsEngineType.SYSTEM_NEURAL
+  val engineType = ttsState.engineType
+  val isSystemSectionVisible = engineType != TtsEngineType.SHERPA_OFFLINE
+  val isSherpaSectionVisible = engineType != TtsEngineType.SYSTEM_NEURAL
   val selectedSherpa = ttsState.selectedVoice
-  val isSelectedReady = if (isSystemEngine) {
-    !ttsState.systemTtsLoading
-  } else {
-    selectedSherpa?.isInstalled == true
+  val sherpaReady = selectedSherpa?.isInstalled == true
+  val systemReady = !ttsState.systemTtsLoading
+
+  val isSelectedReady = when (engineType) {
+    TtsEngineType.HYBRID_AUTO -> sherpaReady || systemReady
+    TtsEngineType.SYSTEM_NEURAL -> systemReady
+    TtsEngineType.SHERPA_OFFLINE -> sherpaReady
   }
 
   val statusLabel = when {
-    isSystemEngine && ttsState.systemTtsLoading -> "Memuat…"
-    isSystemEngine -> "Siap (Sistem HP)"
-    isSelectedReady -> "Siap Offline"
+    engineType == TtsEngineType.HYBRID_AUTO && sherpaReady -> "Hibrida Siap"
+    engineType == TtsEngineType.HYBRID_AUTO && systemReady -> "Online Siap"
+    engineType == TtsEngineType.SYSTEM_NEURAL && ttsState.systemTtsLoading -> "Memuat…"
+    engineType == TtsEngineType.SYSTEM_NEURAL -> "Siap (HP)"
+    sherpaReady -> "Siap Lokal"
     else -> "Belum Terpasang"
   }
 
-  val activeSubtitle = if (isSystemEngine) {
-    ttsState.selectedSystemVoice?.label ?: if (ttsState.systemTtsLoading) {
+  val activeSubtitle = when (engineType) {
+    TtsEngineType.HYBRID_AUTO -> {
+      val sys = ttsState.selectedSystemVoice?.label?.substringBefore(" [") ?: "Google/HP"
+      val loc = if (sherpaReady) selectedSherpa?.spec?.name ?: "Sherpa" else "Lokal belum diunduh"
+      "Online: $sys • Fallback: $loc"
+    }
+    TtsEngineType.SYSTEM_NEURAL -> ttsState.selectedSystemVoice?.label ?: if (ttsState.systemTtsLoading) {
       "Mendeteksi suara Google / HP…"
     } else {
       "Suara Indonesia Default HP"
     }
-  } else {
-    selectedSherpa?.spec?.name ?: "Belum ada suara dipilih"
+    TtsEngineType.SHERPA_OFFLINE -> selectedSherpa?.spec?.name ?: "Belum ada suara dipilih"
   }
 
   Card(
@@ -431,7 +442,11 @@ private fun VoiceModelManagerCard(
           Icon(Icons.Default.RecordVoiceOver, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
           Column {
             Text(
-              text = if (isSystemEngine) "Mesin Suara Organik (Google / HP)" else "Mesin Suara Offline (Sherpa-ONNX)",
+              text = when (engineType) {
+                TtsEngineType.HYBRID_AUTO -> "Mesin Hibrida (Online + Prosodi Lokal)"
+                TtsEngineType.SYSTEM_NEURAL -> "Mesin Suara Organik (Google / HP)"
+                TtsEngineType.SHERPA_OFFLINE -> "Mesin Prosodi Lokal (Sherpa-ONNX)"
+              },
               style = MaterialTheme.typography.titleMedium,
             )
             Text(
@@ -456,47 +471,46 @@ private fun VoiceModelManagerCard(
         }
       }
 
-      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (isSystemEngine) {
-          FilledTonalButton(
-            onClick = { onSelectEngineType(TtsEngineType.SYSTEM_NEURAL) },
-            enabled = !isBusy,
-            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("engine_system_neural_button"),
-          ) {
-            Text("Google / HP", maxLines = 1)
-          }
-          OutlinedButton(
-            onClick = { onSelectEngineType(TtsEngineType.SHERPA_OFFLINE) },
-            enabled = !isBusy,
-            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("engine_sherpa_offline_button"),
-          ) {
-            Text("Sherpa Offline", maxLines = 1)
-          }
-        } else {
-          OutlinedButton(
-            onClick = { onSelectEngineType(TtsEngineType.SYSTEM_NEURAL) },
-            enabled = !isBusy,
-            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("engine_system_neural_button"),
-          ) {
-            Text("Google / HP", maxLines = 1)
-          }
-          FilledTonalButton(
-            onClick = { onSelectEngineType(TtsEngineType.SHERPA_OFFLINE) },
-            enabled = !isBusy,
-            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("engine_sherpa_offline_button"),
-          ) {
-            Text("Sherpa Offline", maxLines = 1)
+      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        val modes = listOf(
+          Triple(TtsEngineType.HYBRID_AUTO, "Hibrida", "engine_hybrid_auto_button"),
+          Triple(TtsEngineType.SYSTEM_NEURAL, "Google/HP", "engine_system_neural_button"),
+          Triple(TtsEngineType.SHERPA_OFFLINE, "Sherpa Lokal", "engine_sherpa_offline_button"),
+        )
+        modes.forEach { (modeType, shortTitle, tag) ->
+          if (engineType == modeType) {
+            FilledTonalButton(
+              onClick = { onSelectEngineType(modeType) },
+              enabled = !isBusy,
+              contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+              modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag(tag),
+            ) {
+              Text(shortTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+          } else {
+            OutlinedButton(
+              onClick = { onSelectEngineType(modeType) },
+              enabled = !isBusy,
+              contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+              modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag(tag),
+            ) {
+              Text(shortTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
           }
         }
       }
 
-      if (isSystemEngine) {
-        Text(
-          text = "Menggunakan suara neural Google / sistem Android (mendukung suara Cowok & Cewek Indonesia organik), lalu dipadukan otomatis dengan @sfx kucing.",
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+      Text(
+        text = when (engineType) {
+          TtsEngineType.HYBRID_AUTO -> "Otomatis pakai Google/HP saat online, lalu fallback mulus ke mesin prosodi lokal Sherpa-ONNX saat offline dengan 1 skrip yang sama."
+          TtsEngineType.SYSTEM_NEURAL -> "Memecah kalimat menjadi frasa 3–8 kata dan dikirim per frasa ke suara Cowok/Cewek Google/HP."
+          TtsEngineType.SHERPA_OFFLINE -> "Full lokal offline: pemecah frasa 3–8 kata, kurva semitone otomatis (? ! ... kata penting), multiplier emosi, & sambungan crossfade."
+        },
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
 
+      if (isSystemSectionVisible) {
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -541,10 +555,10 @@ private fun VoiceModelManagerCard(
           }
         }
 
-        if (!ttsState.systemTtsLoading && ttsState.systemVoices.isEmpty()) {
+        if (!ttsState.systemTtsLoading && ttsState.systemVoices.isEmpty() && engineType == TtsEngineType.SYSTEM_NEURAL) {
           Surface(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f), shape = MaterialTheme.shapes.medium) {
             Text(
-              text = "Daftar suara detail tidak diekspos perangkat, namun mode default Bahasa Indonesia HP tetap bisa dicoba atau beralih ke Sherpa Offline.",
+              text = "Daftar suara detail tidak diekspos perangkat, namun mode default Bahasa Indonesia HP tetap bisa dicoba atau beralih ke Sherpa Lokal.",
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
               modifier = Modifier.padding(10.dp),
@@ -564,7 +578,9 @@ private fun VoiceModelManagerCard(
             }
           }
         }
-      } else {
+      }
+
+      if (isSherpaSectionVisible) {
         if (selectedSherpa != null && !selectedSherpa.isInstalled && !selectedSherpa.spec.isCustom &&
           ttsState.downloadPhase !is ModelDownloadPhase.Downloading
         ) {
@@ -630,7 +646,7 @@ private fun VoiceModelManagerCard(
             horizontalArrangement = Arrangement.SpaceBetween,
           ) {
             Text(
-              text = "Katalog Model (${ttsState.voices.count { it.isInstalled }}/${ttsState.voices.size} terpasang) & Impor .onnx",
+              text = "Katalog Model Lokal (${ttsState.voices.count { it.isInstalled }}/${ttsState.voices.size} terpasang) & Impor .onnx",
               style = MaterialTheme.typography.labelLarge,
             )
             Icon(
@@ -859,11 +875,12 @@ private fun SynthesisOutputCard(
   onShareWav: (Uri, String) -> Unit,
   onSaveWavAs: (Uri, String) -> Unit,
 ) {
-  val isSystemEngine = ttsState.engineType == TtsEngineType.SYSTEM_NEURAL
-  val hasReadyModel = if (isSystemEngine) {
-    !ttsState.systemTtsLoading
-  } else {
-    ttsState.selectedVoice?.isInstalled == true
+  val sherpaReady = ttsState.selectedVoice?.isInstalled == true
+  val systemReady = !ttsState.systemTtsLoading
+  val hasReadyModel = when (ttsState.engineType) {
+    TtsEngineType.SYSTEM_NEURAL -> systemReady
+    TtsEngineType.SHERPA_OFFLINE -> sherpaReady
+    TtsEngineType.HYBRID_AUTO -> sherpaReady || systemReady
   }
   val nonBlankLines = ttsState.dialogueLines.filter { it.text.isNotBlank() }
   val isSfxOnly = nonBlankLines.isNotEmpty() && nonBlankLines.all { SherpaTtsEngine.isSfxLine(it) }
@@ -893,14 +910,15 @@ private fun SynthesisOutputCard(
       }
 
       if (!hasReadyModel && !isSfxOnly) {
+        val isWaitingSystem = ttsState.engineType != TtsEngineType.SHERPA_OFFLINE && ttsState.systemTtsLoading
         Text(
-          text = if (isSystemEngine) {
+          text = if (isWaitingSystem) {
             "Sedang memuat mesin suara Google / Sistem HP…"
           } else {
-            "Unduh atau impor model suara offline di bagian atas untuk baris ucapan, atau ganti ke Google / HP."
+            "Unduh atau impor model suara lokal di bagian atas untuk baris ucapan, atau pakai Hibrida / Google HP."
           },
           style = MaterialTheme.typography.bodySmall,
-          color = if (isSystemEngine) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+          color = if (isWaitingSystem) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
         )
       }
 

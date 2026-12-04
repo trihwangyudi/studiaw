@@ -73,7 +73,7 @@ class TtsModelRepository(private val context: Context) {
           val eqName = o.optString("eqPreset", preset.eqPreset.name)
           val eq = EqPreset.entries.firstOrNull { it.name == eqName } ?: preset.eqPreset
           val emoName = o.optString("emotion", VoiceEmotion.AUTO.name)
-          val emo = VoiceEmotion.entries.firstOrNull { it.name == emoName } ?: VoiceEmotion.AUTO
+          val emo = VoiceEmotion.fromSerializedName(emoName)
           add(
             DialogueLine(
               id = o.optString("id"),
@@ -443,7 +443,7 @@ class TtsModelRepository(private val context: Context) {
         text = "Eh liat deh, si kucing hitam sampai melompat kaget nemu setumpuk sachet biskuit! Auto pesta besar nih si meong!",
         pauseAfterMs = 350,
         includeBreath = true,
-        emotion = VoiceEmotion.CURIOUS,
+        emotion = VoiceEmotion.CERIA,
       ),
     )
 

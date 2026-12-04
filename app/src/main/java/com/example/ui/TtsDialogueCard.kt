@@ -311,7 +311,7 @@ fun TtsDialogueCard(
             placeholder = {
               Text(
                 if (isSfx) "Pilih tombol efek di atas atau tulis @sfx:cat_meow_curious"
-                else "Ketik kalimat… (tempel beberapa paragraf/baris otomatis dipisah)",
+                else "Contoh: [kaget] APA?! [bisik] jangan keras-keras...",
               )
             },
             modifier = Modifier.fillMaxWidth().testTag("tts_text_input_$index"),

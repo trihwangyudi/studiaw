@@ -93,12 +93,39 @@ enum class VoiceCharacterPreset(
   ),
 }
 
-enum class VoiceEmotion(val label: String, val mood: ProsodyMood?) {
-  AUTO("Otomatis (! ?)", null),
-  WARM("Hangat / Cerita", ProsodyMood.WARM_GENTLE),
-  EXCITED("Kaget / Seru!", ProsodyMood.SHOCK),
-  CURIOUS("Ceria / Lincah", ProsodyMood.CURIOUS),
-  QUESTION("Nada Tanya?", ProsodyMood.QUESTION),
+enum class VoiceEmotion(
+  val label: String,
+  val mood: ProsodyMood?,
+  val pitchSemitones: Float,
+  val pitchRangeMul: Float,
+  val speedMul: Float,
+  val noiseScaleTarget: Float,
+  val noiseScaleWTarget: Float,
+  val energyGain: Float,
+) {
+  AUTO("Otomatis (! ?)", null, 0f, 1.30f, 1.00f, 0.86f, 0.96f, 1.00f),
+  CERIA("Ceria (+2st)", ProsodyMood.CURIOUS, +2.0f, 1.40f, 1.10f, 0.90f, 1.00f, 1.06f),
+  KAGET("Kaget! (+4st)", ProsodyMood.SHOCK, +4.0f, 1.60f, 1.20f, 0.96f, 1.08f, 1.16f),
+  SEDIH("Sedih (-2st)", ProsodyMood.WARM_GENTLE, -2.0f, 0.60f, 0.85f, 0.56f, 0.74f, 0.84f),
+  MARAH("Marah (-1st)", ProsodyMood.SHOCK, -1.0f, 1.50f, 1.10f, 0.88f, 1.06f, 1.18f),
+  RAGU("Ragu...", ProsodyMood.WARM_GENTLE, 0.0f, 1.15f, 0.90f, 0.76f, 0.94f, 0.95f),
+  BISIK("Bisik", ProsodyMood.WARM_GENTLE, -1.0f, 0.75f, 0.90f, 0.58f, 0.78f, 0.70f),
+  TENANG("Tenang", ProsodyMood.STORY_CADENCE, 0.0f, 0.80f, 0.95f, 0.68f, 0.86f, 0.96f),
+  ;
+
+  companion object {
+    fun fromSerializedName(raw: String?): VoiceEmotion {
+      val clean = raw?.trim()?.uppercase().orEmpty()
+      entries.firstOrNull { it.name == clean }?.let { return it }
+      return when (clean) {
+        "EXCITED" -> KAGET
+        "CURIOUS" -> CERIA
+        "WARM" -> TENANG
+        "QUESTION" -> RAGU
+        else -> AUTO
+      }
+    }
+  }
 }
 
 data class DialogueLine(
@@ -131,8 +158,9 @@ data class DialogueLine(
 }
 
 enum class TtsEngineType(val label: String) {
+  HYBRID_AUTO("Hibrida (Auto)"),
   SYSTEM_NEURAL("Google / Sistem HP"),
-  SHERPA_OFFLINE("Sherpa-ONNX Offline"),
+  SHERPA_OFFLINE("Sherpa-ONNX Lokal"),
 }
 
 data class SystemVoiceInfo(
@@ -193,12 +221,36 @@ sealed interface TtsSynthesisPhase {
 }
 
 enum class ProsodyMood {
-  STORY_CADENCE,
-  CURIOUS,
-  SHOCK,
-  QUESTION,
-  WARM_GENTLE,
+  STORY_CADENCE,   // Pernyataan (.): turun +-2 st di akhir, normal, 250ms
+  CURIOUS,         // Frasa lincah / ceria (,)
+  SHOCK,           // Seru / Kaget (!): naik di awal, tekanan kuat, +10%, 200ms
+  QUESTION,        // Tanya (?): naik +-4 st di akhir, normal, 300ms
+  WARM_GENTLE,     // Ragu / Sedih / Bisik (...): melandai bergelombang, -10%, 400ms
+  PARAGRAPH_END,   // Akhir paragraf: turun dalam (-4 st), -15% speed, 500ms
 }
+
+data class EmphasisSpan(
+  val startRatio: Float,
+  val endRatio: Float,
+  val extraSemitones: Float = 3.0f,
+  val durationStretch: Float = 1.20f,
+)
+
+data class PhraseProsodyPlan(
+  val mood: ProsodyMood,
+  val emotion: VoiceEmotion,
+  val basePitchFactor: Float,
+  val intonationRange: Float,
+  val speedFactor: Float,
+  val noiseScale: Float,
+  val noiseScaleW: Float,
+  val energyGain: Float,
+  val pauseAfterMs: Int,
+  val includeBreathBeforeNext: Boolean,
+  val isParagraphEnd: Boolean,
+  val hasInitialWordLift: Boolean = true,
+  val emphasisSpans: List<EmphasisSpan> = emptyList(),
+)
 
 data class SfxCueSpec(
   val tag: String,

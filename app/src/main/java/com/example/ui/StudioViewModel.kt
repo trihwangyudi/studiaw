@@ -493,7 +493,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   fun selectTtsEngineType(type: TtsEngineType) {
     ttsRepo.saveEngineType(type)
     _ttsState.update { it.copy(engineType = type) }
-    if (type == TtsEngineType.SYSTEM_NEURAL && _ttsState.value.systemVoices.isEmpty()) {
+    if (type != TtsEngineType.SHERPA_OFFLINE && _ttsState.value.systemVoices.isEmpty()) {
       refreshSystemVoices()
     }
   }
@@ -529,7 +529,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         ttsRepo.saveSelectedSystemVoiceName(chosen)
       }
       _ttsState.update { state ->
-        val fallbackToSherpa = loaded.isEmpty() && state.selectedVoice?.isInstalled == true
+        val fallbackToSherpa = loaded.isEmpty() &&
+          state.engineType == TtsEngineType.SYSTEM_NEURAL &&
+          state.selectedVoice?.isInstalled == true
         state.copy(
           systemVoices = loaded,
           selectedSystemVoiceName = chosen ?: state.selectedSystemVoiceName,
@@ -759,11 +761,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
       return
     }
     val voice = state.selectedVoice
-    val isSherpa = state.engineType == TtsEngineType.SHERPA_OFFLINE
+    val isSherpaOnly = state.engineType == TtsEngineType.SHERPA_OFFLINE
     val needsSpeechModel = validLines.any { !SherpaTtsEngine.isSfxLine(it) }
-    if (needsSpeechModel && isSherpa && (voice == null || !voice.isInstalled)) {
+    if (needsSpeechModel && isSherpaOnly && (voice == null || !voice.isInstalled)) {
       _ttsState.update {
-        it.copy(synthesisPhase = TtsSynthesisPhase.Error("Unduh atau pilih model suara Sherpa-ONNX terlebih dahulu, atau ganti ke mesin Google / Sistem HP."))
+        it.copy(synthesisPhase = TtsSynthesisPhase.Error("Unduh atau pilih model suara Sherpa-ONNX terlebih dahulu, atau ganti ke Hibrida / Google HP."))
       }
       return
     }
@@ -777,8 +779,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             0.05f,
             when {
               !needsSpeechModel -> "Menyiapkan sintesis suara DSP…"
-              isSherpa -> "Memuat model neural Sherpa-ONNX…"
-              else -> "Menyintesis suara Google / Sistem HP…"
+              state.engineType == TtsEngineType.HYBRID_AUTO -> "Menyiapkan sintesis Hibrida (frasa & prosodi)…"
+              isSherpaOnly -> "Memuat mesin prosodi lokal Sherpa-ONNX…"
+              else -> "Menyintesis frasa Google / Sistem HP…"
             },
           ),
         )
@@ -795,11 +798,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             it.copy(synthesisPhase = TtsSynthesisPhase.Generating(progress, detail))
           }
         }
-        val readyVoiceLabel = when {
-          !needsSpeechModel -> "Sintesis DSP"
-          isSherpa -> voice?.spec?.name ?: "Sherpa-ONNX"
-          else -> state.selectedSystemVoice?.label?.substringBefore(" [") ?: "Google / Sistem HP"
-        }
         _ttsState.update {
           it.copy(
             synthesisPhase = TtsSynthesisPhase.Ready(
@@ -807,7 +805,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
               fileName = result.fileName,
               durationMs = result.durationMs,
               sizeBytes = result.sizeBytes,
-              voiceName = readyVoiceLabel,
+              voiceName = result.engineUsedLabel,
               lineCount = validLines.size,
             )
           )

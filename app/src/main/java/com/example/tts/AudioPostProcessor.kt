@@ -33,26 +33,32 @@ object AudioPostProcessor {
     prosodyMood: ProsodyMood = ProsodyMood.STORY_CADENCE,
     expressiveness: Float = 0.65f,
     usePitchContour: Boolean = true,
+    intonationRange: Float = 1.0f,
+    emphasisSpans: List<EmphasisSpan> = emptyList(),
+    energyGain: Float = 1.0f,
   ): FloatArray {
     if (rawSamples.isEmpty()) return rawSamples
 
     var data = rawSamples.copyOf()
 
-    // 1. Duration-preserving pitch & expressive intonation contour via 75%-overlap WSOLA + cubic resample
-    val clampedPitch = pitchFactor.coerceIn(0.65f, 1.45f)
+    // 1. Duration-preserving pitch & semitone rule contour via 75%-overlap WSOLA + cubic resample
+    val clampedPitch = pitchFactor.coerceIn(0.62f, 1.48f)
     val expLevel = expressiveness.coerceIn(0f, 1f)
-    if (usePitchContour && (abs(clampedPitch - 1.0f) >= 0.015f || expLevel >= 0.20f)) {
+    val rangeMul = intonationRange.coerceIn(0.45f, 1.85f)
+    if (usePitchContour && (abs(clampedPitch - 1.0f) >= 0.015f || expLevel >= 0.15f || emphasisSpans.isNotEmpty())) {
       data = pitchContourPreserveDuration(
         input = data,
         sampleRate = sampleRate,
         basePitch = clampedPitch,
         mood = prosodyMood,
         expressiveness = expLevel,
+        intonationRange = rangeMul,
+        emphasisSpans = emphasisSpans,
       )
     }
 
-    // 2. Expressive amplitude dynamics + smooth micro fade-in/out to remove harsh edges
-    applyProsodyEnvelope(data, sampleRate, prosodyMood, expLevel)
+    // 2. Expressive amplitude dynamics + emotion energyGain + smooth micro fade-in/out
+    applyProsodyEnvelope(data, sampleRate, prosodyMood, expLevel, energyGain)
 
     // 3. Character EQ + high-frequency VITS buzz smoothing
     data = applyEq(data, sampleRate, eqPreset)
@@ -67,6 +73,44 @@ object AudioPostProcessor {
     applySoftCompressor(data, drive = if (eqPreset == EqPreset.RADIO) 1.55f else 1.22f)
 
     return data
+  }
+
+  /**
+   * Concatenates audio buffers with optional raised-cosine crossfade between adjacent speech phrases
+   * so chunked phrase synthesis joins smoothly without clicks or abrupt cuts.
+   */
+  fun concatSegmentsWithCrossfade(
+    segments: List<Pair<FloatArray, Boolean>>,
+    sampleRate: Int,
+    crossfadeMs: Int = 16,
+  ): FloatArray {
+    if (segments.isEmpty()) return FloatArray(0)
+    val maxFade = ((sampleRate * crossfadeMs) / 1000).coerceIn(1, 1024)
+    val estTotal = segments.sumOf { it.first.size }
+    val out = FloatArray(estTotal)
+    var writePos = 0
+
+    for ((idx, pair) in segments.withIndex()) {
+      val seg = pair.first
+      val allowFade = pair.second
+      if (seg.isEmpty()) continue
+      if (idx == 0 || !allowFade || writePos < maxFade || seg.size < maxFade * 2) {
+        seg.copyInto(out, destinationOffset = writePos)
+        writePos += seg.size
+      } else {
+        val fadeLen = minOf(maxFade, writePos / 2, seg.size / 3)
+        val overlapStart = writePos - fadeLen
+        for (k in 0 until fadeLen) {
+          val t = k.toFloat() / fadeLen.toFloat()
+          val wOut = 0.5f * (1f + cos(t * PI.toFloat()))
+          val wIn = 1f - wOut
+          out[overlapStart + k] = out[overlapStart + k] * wOut + seg[k] * wIn
+        }
+        seg.copyInto(out, destinationOffset = writePos, startIndex = fadeLen, endIndex = seg.size)
+        writePos += (seg.size - fadeLen)
+      }
+    }
+    return if (writePos == out.size) out else out.copyOf(writePos)
   }
 
   fun createBreathSample(sampleRate: Int, durationMs: Int = 220): FloatArray {
@@ -595,39 +639,84 @@ object AudioPostProcessor {
     u: Float,
     mood: ProsodyMood,
     expressiveness: Float,
+    intonationRange: Float = 1.0f,
+    emphasisSpans: List<EmphasisSpan> = emptyList(),
   ): Float {
-    val depth = (0.35f + expressiveness.coerceIn(0f, 1f) * 0.90f)
+    val range = (intonationRange * (0.60f + expressiveness.coerceIn(0f, 1f) * 0.55f)).coerceIn(0.35f, 2.0f)
     val x = u.coerceIn(0f, 1f)
-    // Contours centered around ~0 average shift so NARATOR stays warm rather than drifting shrill
-    val delta = when (mood) {
-      ProsodyMood.QUESTION -> {
-        val midDip = -0.055f * sin(min(1f, x * 1.35f) * PI.toFloat())
-        val endRise = if (x > 0.50f) 0.20f * ((x - 0.50f) / 0.50f).pow(1.25f) else 0f
-        (midDip + endRise) * depth
-      }
-      ProsodyMood.SHOCK -> {
-        val surge = 0.16f * sin(min(1f, x * 2.4f) * PI.toFloat() * 0.65f)
-        val tailDrop = -0.10f * (x * x)
-        (surge + tailDrop) * depth
-      }
-      ProsodyMood.CURIOUS -> {
-        val wave1 = 0.08f * sin(x * PI.toFloat() * 1.5f)
-        val wave2 = 0.05f * sin(x * 2f * PI.toFloat() * 2.0f) - 0.02f
-        (wave1 + wave2) * depth
-      }
-      ProsodyMood.WARM_GENTLE -> {
-        val arch = 0.03f * sin(x * PI.toFloat()) - 0.015f
-        val cadence = if (x > 0.55f) -0.085f * ((x - 0.55f) / 0.45f) else 0f
-        (arch + cadence) * depth
-      }
-      ProsodyMood.STORY_CADENCE -> {
-        val openLift = 0.045f * sin(min(1f, x * 2.1f) * PI.toFloat())
-        val midWave = 0.035f * sin(x * 2f * PI.toFloat() * 1.6f) - 0.015f
-        val endCadence = if (x > 0.64f) -0.080f * ((x - 0.64f) / 0.36f) else 0f
-        (openLift + midWave + endCadence) * depth
+
+    // 1. Kata pertama frasa: +1 semitone awalan segar
+    val initialLiftSt = if (x < 0.22f) {
+      1.0f * sin((x / 0.22f) * PI.toFloat()) * minOf(range, 1.4f)
+    } else 0f
+
+    // 2. Kata penting (ALL CAPS / *teks* / kata kunci): +3 semitone lokal
+    var emphasisSt = 0f
+    for (span in emphasisSpans) {
+      val width = (span.endRatio - span.startRatio).coerceAtLeast(0.05f)
+      if (x in span.startRatio..span.endRatio) {
+        val localU = ((x - span.startRatio) / width).coerceIn(0f, 1f)
+        emphasisSt += span.extraSemitones * sin(localU * PI.toFloat()) * minOf(range, 1.35f)
       }
     }
-    return (basePitch * (1.0f + delta).coerceIn(0.76f, 1.32f)).coerceIn(0.62f, 1.46f)
+
+    // 3. Aturan pola tanda baca dalam semitone (dikonversi 2^(st/12)):
+    val patternSt = when (mood) {
+      ProsodyMood.QUESTION -> {
+        // Tanya (?): sedikit turun di tengah lalu naik +4 st di kata terakhir
+        val midDip = -0.8f * sin(min(1f, x * 1.4f) * PI.toFloat())
+        val endRise = if (x > 0.68f) 4.0f * ((x - 0.68f) / 0.32f).pow(1.2f) else 0f
+        (midDip + endRise) * range
+      }
+      ProsodyMood.SHOCK -> {
+        // Seru (!): naik tajam di awal (+3 st), tekanan kuat, sedikit turun di ujung
+        val surge = 3.0f * sin(min(1f, x * 2.5f) * PI.toFloat() * 0.70f)
+        val tailDrop = -1.1f * (x * x)
+        (surge + tailDrop) * range
+      }
+      ProsodyMood.PARAGRAPH_END -> {
+        // Akhir paragraf: turun lebih dalam (-4 st)
+        val openLift = 0.6f * sin(min(1f, x * 2.0f) * PI.toFloat())
+        val deepDrop = if (x > 0.60f) -4.0f * ((x - 0.60f) / 0.40f).pow(1.1f) else 0f
+        (openLift + deepDrop) * range
+      }
+      ProsodyMood.WARM_GENTLE -> {
+        // Ragu (...) / Sedih: melandai, bergelombang kecil
+        val droop = -1.4f * x
+        val wave = 0.9f * sin(x * PI.toFloat() * 3.0f)
+        (droop + wave) * range
+      }
+      ProsodyMood.CURIOUS -> {
+        // Ceria / koma (,): bergelombang hidup
+        val arch1 = 1.4f * sin(x * PI.toFloat() * 1.5f)
+        val arch2 = 0.7f * sin(x * 2f * PI.toFloat() * 2.0f) - 0.3f
+        (arch1 + arch2) * range
+      }
+      ProsodyMood.STORY_CADENCE -> {
+        // Pernyataan (.): naik ringan tengah lalu turun -2 st di kata terakhir
+        val midWave = 0.7f * sin(x * PI.toFloat() * 1.6f)
+        val endDrop = if (x > 0.70f) -2.0f * ((x - 0.70f) / 0.30f) else 0f
+        (midWave + endDrop) * range
+      }
+    }
+
+    val totalSemitones = (initialLiftSt + emphasisSt + patternSt).coerceIn(-6.5f, +7.5f)
+    val multiplier = 2.0.pow(totalSemitones / 12.0).toFloat()
+    return (basePitch * multiplier).coerceIn(0.58f, 1.52f)
+  }
+
+  private fun emphasisStretchAt(u: Float, emphasisSpans: List<EmphasisSpan>): Float {
+    if (emphasisSpans.isEmpty()) return 1.0f
+    var stretch = 1.0f
+    for (span in emphasisSpans) {
+      val width = (span.endRatio - span.startRatio).coerceAtLeast(0.05f)
+      if (u in span.startRatio..span.endRatio) {
+        val localU = ((u - span.startRatio) / width).coerceIn(0f, 1f)
+        val s = 1.0f + (span.durationStretch - 1.0f) * sin(localU * PI.toFloat())
+        if (s > stretch) stretch = s
+      }
+    }
+    return stretch.coerceIn(1.0f, 1.30f)
   }
 
   private fun applyProsodyEnvelope(
@@ -635,23 +724,26 @@ object AudioPostProcessor {
     sampleRate: Int,
     mood: ProsodyMood,
     expressiveness: Float,
+    energyGain: Float = 1.0f,
   ) {
     if (samples.isEmpty()) return
     val n = samples.size
     val fadeIn = min(n / 4, (sampleRate * 0.008f).toInt()).coerceAtLeast(1)
     val fadeOut = min(n / 4, (sampleRate * 0.014f).toInt()).coerceAtLeast(1)
     val depth = 0.3f + expressiveness.coerceIn(0f, 1f) * 0.7f
+    val clampedGain = energyGain.coerceIn(0.55f, 1.35f)
 
     for (i in 0 until n) {
       val u = i.toFloat() / n.toFloat()
       var dyn = when (mood) {
-        ProsodyMood.SHOCK -> 1.14f - 0.16f * (u * u)
-        ProsodyMood.QUESTION -> 0.94f + 0.18f * (u * u)
-        ProsodyMood.WARM_GENTLE -> 0.98f + 0.08f * sin(u * PI.toFloat()) - 0.22f * max(0f, u - 0.62f)
-        ProsodyMood.CURIOUS -> 0.96f + 0.12f * sin(u * 2f * PI.toFloat() * 1.5f)
-        ProsodyMood.STORY_CADENCE -> 1.04f + 0.08f * sin(u * PI.toFloat() * 1.8f) - 0.18f * max(0f, u - 0.68f)
+        ProsodyMood.SHOCK -> 1.15f - 0.16f * (u * u)
+        ProsodyMood.QUESTION -> 0.94f + 0.20f * (u * u)
+        ProsodyMood.PARAGRAPH_END -> 1.02f - 0.28f * max(0f, (u - 0.58f) / 0.42f)
+        ProsodyMood.WARM_GENTLE -> 0.96f + 0.08f * sin(u * PI.toFloat()) - 0.22f * max(0f, u - 0.62f)
+        ProsodyMood.CURIOUS -> 0.97f + 0.12f * sin(u * 2f * PI.toFloat() * 1.5f)
+        ProsodyMood.STORY_CADENCE -> 1.03f + 0.08f * sin(u * PI.toFloat() * 1.8f) - 0.18f * max(0f, u - 0.68f)
       }
-      dyn = 1.0f + (dyn - 1.0f) * depth
+      dyn = (1.0f + (dyn - 1.0f) * depth) * clampedGain
       if (i < fadeIn) {
         dyn *= sin((i.toFloat() / fadeIn) * PI.toFloat() * 0.5f)
       } else if (i >= n - fadeOut) {
@@ -668,6 +760,8 @@ object AudioPostProcessor {
     basePitch: Float,
     mood: ProsodyMood,
     expressiveness: Float,
+    intonationRange: Float = 1.0f,
+    emphasisSpans: List<EmphasisSpan> = emptyList(),
   ): FloatArray {
     if (input.size < 1024) return input.copyOf()
 
@@ -677,15 +771,24 @@ object AudioPostProcessor {
       basePitch = basePitch,
       mood = mood,
       expressiveness = expressiveness,
+      intonationRange = intonationRange,
+      emphasisSpans = emphasisSpans,
     )
     if (stretched.size < 4 || contentLen < 4) return input.copyOf()
 
-    val targetLen = input.size
+    // Slightly expand phrase target length when emphasized words have 1.2x hold
+    val extraHoldRatio = emphasisSpans.sumOf {
+      ((it.endRatio - it.startRatio) * (it.durationStretch - 1.0f) * 0.65).toDouble()
+    }.toFloat().coerceIn(0f, 0.22f)
+    val targetLen = (input.size * (1f + extraHoldRatio)).roundToInt().coerceAtLeast(input.size)
+
     val cumPos = DoubleArray(targetLen)
     cumPos[0] = 0.0
     for (i in 1 until targetLen) {
       val u = i.toFloat() / targetLen.toFloat()
-      cumPos[i] = cumPos[i - 1] + contourPitchAt(basePitch, u, mood, expressiveness).toDouble()
+      val pitch = contourPitchAt(basePitch, u, mood, expressiveness, intonationRange, emphasisSpans).toDouble()
+      val tempoSlow = emphasisStretchAt(u, emphasisSpans).toDouble()
+      cumPos[i] = cumPos[i - 1] + (pitch / tempoSlow)
     }
     val totalCum = cumPos[targetLen - 1].coerceAtLeast(1.0)
     val safeEnd = (contentLen - 2).coerceIn(1, stretched.size - 2).toDouble()
@@ -720,6 +823,8 @@ object AudioPostProcessor {
     basePitch: Float,
     mood: ProsodyMood,
     expressiveness: Float,
+    intonationRange: Float = 1.0f,
+    emphasisSpans: List<EmphasisSpan> = emptyList(),
   ): Pair<FloatArray, Int> {
     // 40ms window with 75% overlap (hopOut = winSize/4) for noticeably smoother speech
     val winSize = ((sampleRate * 0.040f).toInt()).coerceIn(256, 2048) and 0xFFFC
@@ -727,7 +832,7 @@ object AudioPostProcessor {
 
     val hopOut = winSize / 4
     val searchRadius = (sampleRate * 0.011f).toInt().coerceIn(32, 360)
-    val maxCapacity = (input.size * 1.65f).roundToInt() + winSize * 4
+    val maxCapacity = (input.size * 1.75f).roundToInt() + winSize * 4
     val out = FloatArray(maxCapacity)
     val norm = FloatArray(maxCapacity)
 
@@ -741,14 +846,14 @@ object AudioPostProcessor {
       norm[i] = hann[i]
     }
 
-    var lastPitch = contourPitchAt(basePitch, 0f, mood, expressiveness)
+    var lastPitch = contourPitchAt(basePitch, 0f, mood, expressiveness, intonationRange, emphasisSpans)
     var inPos = hopOut.toDouble() / lastPitch.toDouble()
     var outPos = hopOut
     var furthestOut = firstCopy
 
     while (outPos + winSize < maxCapacity && inPos.toInt() + winSize < input.size) {
       val u = (inPos / input.size.toDouble()).toFloat().coerceIn(0f, 1f)
-      lastPitch = contourPitchAt(basePitch, u, mood, expressiveness)
+      lastPitch = contourPitchAt(basePitch, u, mood, expressiveness, intonationRange, emphasisSpans)
       val hopInIdeal = max(8.0, hopOut.toDouble() / lastPitch.toDouble())
 
       val centerIn = inPos.toInt()

@@ -156,7 +156,7 @@ class ExampleUnitTest {
       "[Narator | emosi=kaget | pitch=0.90]: Tiba-tiba biskuit itu jatuh."
     )
     assertEquals(1, parsedEmotion.size)
-    assertEquals(com.example.tts.VoiceEmotion.EXCITED, parsedEmotion.first().emotion)
+    assertEquals(com.example.tts.VoiceEmotion.KAGET, parsedEmotion.first().emotion)
     assertEquals(
       com.example.tts.ProsodyMood.SHOCK,
       com.example.tts.TtsScriptParser.inferProsodyMood(parsedEmotion.first().text, parsedEmotion.first()),
@@ -223,6 +223,9 @@ class ExampleUnitTest {
         reverbAmount = 0.15f,
         prosodyMood = mood,
         expressiveness = 0.85f,
+        intonationRange = 1.4f,
+        emphasisSpans = listOf(com.example.tts.EmphasisSpan(0.2f, 0.5f, 3.0f, 1.2f)),
+        energyGain = 1.12f,
       )
       assertTrue("Output too short for $mood", out.size >= len)
       var peak = 0f
@@ -234,6 +237,15 @@ class ExampleUnitTest {
       }
       assertTrue("Silent output for $mood", peak > 0.05f)
     }
+
+    // Verify smooth crossfade concatenation
+    val joined = com.example.tts.AudioPostProcessor.concatSegmentsWithCrossfade(
+      segments = listOf(dryVoice to true, dryVoice to true),
+      sampleRate = sr,
+      crossfadeMs = 16,
+    )
+    val expectedFade = (sr * 16) / 1000
+    assertEquals(dryVoice.size * 2 - expectedFade, joined.size)
   }
 
   @Test
@@ -243,7 +255,7 @@ class ExampleUnitTest {
     )
     assertEquals(1, parsed.size)
     assertEquals(com.example.tts.VoiceCharacterPreset.COWOK_ASIK, parsed[0].preset)
-    assertEquals(com.example.tts.VoiceEmotion.CURIOUS, parsed[0].emotion)
+    assertEquals(com.example.tts.VoiceEmotion.CERIA, parsed[0].emotion)
     assertEquals(1.08f, parsed[0].speed, 0.001f)
 
     // Write 16kHz sine WAV, read back, and cubic-resample to 22050Hz
@@ -268,6 +280,45 @@ class ExampleUnitTest {
       }
     } finally {
       tmpFile.delete()
+    }
+  }
+
+  @Test
+  fun phraseChunkerAndRuleEngine_appliesInlineEmotionsEmphasisAndDeterministicSeed() {
+    val dramaticLine = com.example.tts.DialogueLine(
+      speakerName = "Cowok Asik",
+      preset = com.example.tts.VoiceCharacterPreset.COWOK_ASIK,
+      text = "[kaget] APA?! Kok bisa? [bisik] jangan keras-keras nanti si kucing bangun lalu melompat ke atas meja dekat jendela.",
+    )
+    val stepsA = com.example.tts.TtsScriptParser.expandLineToExecutionSteps(dramaticLine)
+      .filterIsInstance<com.example.tts.TtsScriptParser.ExecutionStep.Speech>()
+    val stepsB = com.example.tts.TtsScriptParser.expandLineToExecutionSteps(dramaticLine)
+      .filterIsInstance<com.example.tts.TtsScriptParser.ExecutionStep.Speech>()
+
+    assertTrue("Expected at least 4 chunks", stepsA.size >= 4)
+    assertEquals(com.example.tts.VoiceEmotion.KAGET, stepsA[0].prosodyPlan.emotion)
+    assertEquals(com.example.tts.ProsodyMood.SHOCK, stepsA[0].mood)
+    assertEquals(com.example.tts.ProsodyMood.QUESTION, stepsA[1].mood)
+    assertTrue("Expected emphasis span on ALL-CAPS APA?!", stepsA[0].prosodyPlan.emphasisSpans.isNotEmpty())
+
+    // Subsequent chunks should obey [bisik] and be <= 8 words each
+    assertEquals(com.example.tts.VoiceEmotion.BISIK, stepsA[2].prosodyPlan.emotion)
+    for (st in stepsA) {
+      val wc = st.spokenText.split(Regex("\\s+")).filter { it.isNotBlank() }.size
+      assertTrue("Phrase exceeded 8 words ($wc): ${st.spokenText}", wc <= 8)
+      assertFalse("Inline tag leaked: ${st.spokenText}", st.spokenText.contains("kaget", ignoreCase = true))
+      assertFalse("Inline tag leaked: ${st.spokenText}", st.spokenText.contains("bisik", ignoreCase = true))
+    }
+
+    // Final phrase ends paragraph with statement -> PARAGRAPH_END
+    assertTrue(stepsA.last().prosodyPlan.isParagraphEnd)
+    assertEquals(com.example.tts.ProsodyMood.PARAGRAPH_END, stepsA.last().mood)
+
+    // Seeded determinism check: identical text produces identical speed & basePitchFactor
+    assertEquals(stepsA.size, stepsB.size)
+    stepsA.indices.forEach { i ->
+      assertEquals(stepsA[i].prosodyPlan.basePitchFactor, stepsB[i].prosodyPlan.basePitchFactor, 0.0001f)
+      assertEquals(stepsA[i].prosodyPlan.speedFactor, stepsB[i].prosodyPlan.speedFactor, 0.0001f)
     }
   }
 }

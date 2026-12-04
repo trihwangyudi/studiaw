@@ -1,10 +1,12 @@
 package com.example.tts
 
 import java.util.UUID
+import kotlin.math.pow
+import kotlin.random.Random
 
 /**
- * Modul pemisah perintah skrip (metadata, parameter DSP, jeda, dan tag @sfx)
- * dari teks yang benar-benar diucapkan TTS agar kode angka/simbol tidak pernah ikut dibaca.
+ * Modul pemisah perintah skrip (metadata, parameter DSP, jeda, tag emosi [kaget]/[bisik], dan @sfx)
+ * sekaligus pemecah frasa (3-8 kata) & perencana aturan prosodi deterministik per frasa.
  */
 object TtsScriptParser {
 
@@ -15,6 +17,7 @@ object TtsScriptParser {
       val spokenText: String,
       val mood: ProsodyMood,
       val line: DialogueLine,
+      val prosodyPlan: PhraseProsodyPlan,
       val postClausePauseMs: Int = 0,
     ) : ExecutionStep
   }
@@ -208,59 +211,81 @@ object TtsScriptParser {
         continue
       }
 
-      // Scan inline tokens inside sub.text
+      // Scan inline tokens inside sub.text while splitting speech into 3-8 word phrases
       var tunedLine = sub
       var cursor = 0
       val tokens = REGEX_INLINE_TOKEN.findAll(sub.text).toList()
+      var globalPhraseIdx = 0
 
-      fun emitCleanSpeech(rawChunk: String) {
-        val cleaned = cleanSpokenText(rawChunk)
-        if (cleaned.isBlank()) return
-        val clauses = splitExpressiveClauses(cleaned)
-        clauses.forEachIndexed { cIdx, clause ->
-          val mood = inferProsodyMood(clause, tunedLine)
-          val microPause = if (cIdx < clauses.lastIndex) {
-            when {
-              clause.endsWith("...") -> 260
-              clause.endsWith("!") || clause.endsWith("?") -> 180
-              else -> 110
-            }
-          } else {
-            0
-          }
-          steps.add(
-            ExecutionStep.Speech(
-              spokenText = clause,
-              mood = mood,
-              line = tunedLine,
-              postClausePauseMs = microPause,
-            ),
-          )
-        }
-      }
+      // Find the index of the last token that sits before trailing speech so we know paragraph end
+      val speechSegments = mutableListOf<Pair<String, DialogueLine>>()
+      val pendingSfxOrPause = mutableMapOf<Int, ExecutionStep>()
 
       if (tokens.isEmpty()) {
-        emitCleanSpeech(sub.text)
+        speechSegments.add(sub.text to tunedLine)
       } else {
         for (tok in tokens) {
           if (tok.range.first > cursor) {
-            emitCleanSpeech(sub.text.substring(cursor, tok.range.first))
+            val rawSlice = sub.text.substring(cursor, tok.range.first)
+            if (cleanSpokenText(rawSlice).isNotBlank()) {
+              speechSegments.add(rawSlice to tunedLine)
+            }
           }
           val tokenStr = tok.value.trim()
           val sfxTag = extractStandaloneSfxTag(tokenStr)
           val pauseMs = parsePauseMs(tokenStr)
           when {
-            sfxTag != null -> steps.add(ExecutionStep.Sfx(sfxTag, tunedLine))
-            pauseMs != null -> steps.add(ExecutionStep.Pause(pauseMs))
+            sfxTag != null -> pendingSfxOrPause[speechSegments.size] = ExecutionStep.Sfx(sfxTag, tunedLine)
+            pauseMs != null -> pendingSfxOrPause[speechSegments.size] = ExecutionStep.Pause(pauseMs)
             else -> {
-              // Bracketed inline directive such as [pitch=1.25] or [kaget] — apply & strip!
               tunedLine = applyInlineParamsFromChunk(tokenStr, tunedLine)
             }
           }
           cursor = tok.range.last + 1
         }
         if (cursor < sub.text.length) {
-          emitCleanSpeech(sub.text.substring(cursor))
+          val tailSlice = sub.text.substring(cursor)
+          if (cleanSpokenText(tailSlice).isNotBlank()) {
+            speechSegments.add(tailSlice to tunedLine)
+          }
+        }
+      }
+
+      fun emitPhrasesForChunk(rawChunk: String, chunkLine: DialogueLine, isLastSpeechInSub: Boolean) {
+        // Detect *emphasis* & ALL CAPS BEFORE stripping markdown asterisks
+        val phrasesWithRaw = splitIntoNaturalPhrasesWithRaw(rawChunk)
+        phrasesWithRaw.forEachIndexed { pIdx, (rawPhrase, cleanPhrase) ->
+          if (cleanPhrase.isBlank()) return@forEachIndexed
+          val isVeryLastPhrase = isLastSpeechInSub && (pIdx == phrasesWithRaw.lastIndex) && (subIdx == subLines.lastIndex)
+          val plan = buildPhraseProsodyPlan(
+            rawPhrase = rawPhrase,
+            cleanPhrase = cleanPhrase,
+            line = chunkLine,
+            phraseIndex = globalPhraseIdx++,
+            isParagraphEnd = isVeryLastPhrase &&
+              !cleanPhrase.trim().endsWith("?") &&
+              !cleanPhrase.trim().endsWith("!"),
+            isEndOfLine = pIdx == phrasesWithRaw.lastIndex,
+          )
+          val interPhrasePause = if (pIdx < phrasesWithRaw.lastIndex) plan.pauseAfterMs else 0
+          steps.add(
+            ExecutionStep.Speech(
+              spokenText = cleanPhrase,
+              mood = plan.mood,
+              line = chunkLine,
+              prosodyPlan = plan,
+              postClausePauseMs = interPhrasePause,
+            ),
+          )
+        }
+      }
+
+      for (segIdx in 0..speechSegments.size) {
+        pendingSfxOrPause[segIdx]?.let { steps.add(it) }
+        if (segIdx < speechSegments.size) {
+          val (rawChunk, chunkLine) = speechSegments[segIdx]
+          val isLastSpeech = (segIdx == speechSegments.lastIndex)
+          emitPhrasesForChunk(rawChunk, chunkLine, isLastSpeech)
         }
       }
 
@@ -317,30 +342,121 @@ object TtsScriptParser {
       }
   }
 
-  fun inferProsodyMood(text: String, line: DialogueLine): ProsodyMood {
-    line.emotion.mood?.let { return it }
+  fun inferProsodyMood(
+    text: String,
+    line: DialogueLine,
+    isParagraphEnd: Boolean = false,
+  ): ProsodyMood {
     val trimmed = text.trim()
     val lower = trimmed.lowercase()
+    // Punctuation rules take priority for phrase contour, then emotion tag overrides neutral text
     return when {
-      trimmed.endsWith("?") || lower.startsWith("apakah ") || lower.startsWith("kenapa ") || lower.startsWith("kok ") ->
-        ProsodyMood.QUESTION
-      trimmed.endsWith("!") ||
-        lower.contains("kaget") ||
-        lower.contains("terkejut") ||
-        lower.contains("tiba-tiba") ||
-        lower.contains("melompat") ||
-        lower.contains("harta karun") ->
-        ProsodyMood.SHOCK
-      trimmed.endsWith("...") ||
-        lower.contains("hangat") ||
-        lower.contains("senja") ||
-        lower.contains("pelan") ||
-        line.preset == VoiceCharacterPreset.BATIN_REVERB ->
-        ProsodyMood.WARM_GENTLE
-      line.preset == VoiceCharacterPreset.CERIA_MUDA ||
-        line.preset == VoiceCharacterPreset.ANAK_KECIL ->
-        ProsodyMood.CURIOUS
-      else -> ProsodyMood.STORY_CADENCE
+      trimmed.endsWith("?") ||
+        lower.startsWith("apakah ") ||
+        lower.startsWith("kenapa ") ||
+        lower.startsWith("mengapa ") ||
+        lower.startsWith("kok ") -> ProsodyMood.QUESTION
+      trimmed.endsWith("!") -> ProsodyMood.SHOCK
+      trimmed.endsWith("...") || line.emotion == VoiceEmotion.RAGU -> ProsodyMood.WARM_GENTLE
+      isParagraphEnd -> ProsodyMood.PARAGRAPH_END
+      else -> line.emotion.mood ?: when {
+        trimmed.endsWith(",") -> ProsodyMood.CURIOUS
+        lower.contains("kaget") || lower.contains("terkejut") || lower.contains("melompat") -> ProsodyMood.SHOCK
+        lower.contains("hangat") || lower.contains("pelan") || line.preset == VoiceCharacterPreset.BATIN_REVERB ->
+          ProsodyMood.WARM_GENTLE
+        line.preset == VoiceCharacterPreset.CERIA_MUDA ||
+          line.preset == VoiceCharacterPreset.ANAK_KECIL ||
+          line.preset == VoiceCharacterPreset.COWOK_ASIK -> ProsodyMood.CURIOUS
+        else -> ProsodyMood.STORY_CADENCE
+      }
+    }
+  }
+
+  fun buildPhraseProsodyPlan(
+    rawPhrase: String,
+    cleanPhrase: String,
+    line: DialogueLine,
+    phraseIndex: Int = 0,
+    isParagraphEnd: Boolean = false,
+    isEndOfLine: Boolean = true,
+  ): PhraseProsodyPlan {
+    val emotion = resolvePhraseEmotion(rawPhrase, cleanPhrase, line)
+    val mood = inferProsodyMood(cleanPhrase, line.copy(emotion = emotion), isParagraphEnd = isParagraphEnd)
+    val emphasisSpans = detectEmphasisSpans(rawPhrase)
+
+    // Deterministic per-phrase seed: consistent every run, organic +-0.5 st & +-3% speed variation
+    val seed = (cleanPhrase.hashCode() * 131) + phraseIndex * 37
+    val rng = Random(seed)
+    val jitterSemitones = (rng.nextFloat() * 2f - 1f) * 0.50f
+    val jitterSpeedMul = 1.0f + (rng.nextFloat() * 2f - 1f) * 0.03f
+
+    // Pattern speed & pause directly from user prosody rule table
+    val (patternSpeed, patternPauseMs) = when (mood) {
+      ProsodyMood.PARAGRAPH_END -> 0.85f to 500
+      ProsodyMood.QUESTION -> 1.00f to 300
+      ProsodyMood.SHOCK -> 1.10f to 200
+      ProsodyMood.WARM_GENTLE -> 0.90f to 400
+      ProsodyMood.CURIOUS -> 1.03f to 160
+      ProsodyMood.STORY_CADENCE -> 1.00f to 250
+    }
+
+    val emotionPitchSt = emotion.pitchSemitones + jitterSemitones
+    val emotionPitchMul = 2.0.pow(emotionPitchSt / 12.0).toFloat()
+    val basePitchFactor = (line.pitchFactor * emotionPitchMul).coerceIn(0.62f, 1.48f)
+
+    val userExpNormalized = ((line.noiseScale - 0.25f) / 0.75f).coerceIn(0.35f, 1.25f)
+    val intonationRange = (emotion.pitchRangeMul * (0.72f + userExpNormalized * 0.36f)).coerceIn(0.45f, 1.85f)
+
+    val speedFactor = (line.speed * emotion.speedMul * patternSpeed * jitterSpeedMul).coerceIn(0.62f, 1.60f)
+    val noiseScale = if (emotion == VoiceEmotion.AUTO) {
+      line.noiseScale
+    } else {
+      (line.noiseScale * 0.30f + emotion.noiseScaleTarget * 0.70f).coerceIn(0.25f, 1.0f)
+    }
+    val noiseScaleW = if (emotion == VoiceEmotion.AUTO) {
+      line.noiseScaleW
+    } else {
+      (line.noiseScaleW * 0.30f + emotion.noiseScaleWTarget * 0.70f).coerceIn(0.25f, 1.2f)
+    }
+
+    val finalPause = if (isEndOfLine) {
+      maxOf(patternPauseMs / 2, line.pauseAfterMs)
+    } else {
+      patternPauseMs
+    }
+
+    return PhraseProsodyPlan(
+      mood = mood,
+      emotion = emotion,
+      basePitchFactor = basePitchFactor,
+      intonationRange = intonationRange,
+      speedFactor = speedFactor,
+      noiseScale = noiseScale,
+      noiseScaleW = noiseScaleW,
+      energyGain = emotion.energyGain,
+      pauseAfterMs = finalPause,
+      includeBreathBeforeNext = line.includeBreath && finalPause >= 220,
+      isParagraphEnd = isParagraphEnd,
+      hasInitialWordLift = true,
+      emphasisSpans = emphasisSpans,
+    )
+  }
+
+  private fun resolvePhraseEmotion(rawPhrase: String, cleanPhrase: String, line: DialogueLine): VoiceEmotion {
+    if (line.emotion != VoiceEmotion.AUTO) return line.emotion
+    val lower = cleanPhrase.lowercase()
+    return when {
+      cleanPhrase.trim().endsWith("!") || lower.contains("kaget") || lower.contains("terkejut") ->
+        VoiceEmotion.KAGET
+      cleanPhrase.trim().endsWith("...") ->
+        VoiceEmotion.RAGU
+      rawPhrase.contains("bisik", ignoreCase = true) ->
+        VoiceEmotion.BISIK
+      line.preset == VoiceCharacterPreset.COWOK_ASIK || line.preset == VoiceCharacterPreset.CERIA_MUDA ->
+        VoiceEmotion.CERIA
+      line.preset == VoiceCharacterPreset.BATIN_REVERB ->
+        VoiceEmotion.TENANG
+      else -> VoiceEmotion.AUTO
     }
   }
 
@@ -381,28 +497,40 @@ object TtsScriptParser {
       includeBreath = !lower.contains("sfx"),
     )
 
+    // Allow shorthand emotion right in the first header token like [kaget]: Apa?!
+    result = applyEmotionKeywordIfMatched(lower, result)
+
     for (param in parts.drop(1)) {
       result = applyInlineParamsFromChunk(param, result)
     }
     return result
   }
 
-  private fun applyInlineParamsFromChunk(chunk: String, target: DialogueLine): DialogueLine {
-    var result = target
-    val lower = chunk.lowercase()
-
-    // Support mood/emotion shorthand tags like [kaget] or [tanya]
-    if (lower.contains("kaget") || lower.contains("seru") || lower.contains("shock")) {
-      result = result.copy(
-        pitchFactor = maxOf(result.pitchFactor, 1.14f),
-        noiseScale = maxOf(result.noiseScale, 0.85f),
-      )
-    } else if (lower.contains("pelan") || lower.contains("bisik") || lower.contains("hangat")) {
-      result = result.copy(
-        speed = minOf(result.speed, 0.92f),
-        eqPreset = EqPreset.WARM,
-      )
+  private fun applyEmotionKeywordIfMatched(textLower: String, target: DialogueLine): DialogueLine {
+    val mapped = when {
+      textLower.contains("kaget") || textLower.contains("seru") || textLower.contains("shock") || textLower.contains("excited") ->
+        VoiceEmotion.KAGET
+      textLower.contains("sedih") || textLower.contains("murung") || textLower.contains("sad") ->
+        VoiceEmotion.SEDIH
+      textLower.contains("marah") || textLower.contains("kesal") || textLower.contains("angry") ->
+        VoiceEmotion.MARAH
+      textLower.contains("ragu") || textLower.contains("bimbang") || textLower.contains("tanya") || textLower.contains("question") ->
+        VoiceEmotion.RAGU
+      textLower.contains("bisik") || textLower.contains("pelan") || textLower.contains("whisper") ->
+        VoiceEmotion.BISIK
+      textLower.contains("ceria") || textLower.contains("curious") || textLower.contains("lincah") || textLower.contains("senang") ->
+        VoiceEmotion.CERIA
+      textLower.contains("tenang") || textLower.contains("hangat") || textLower.contains("warm") || textLower.contains("cerita") ->
+        VoiceEmotion.TENANG
+      textLower == "auto" || textLower == "otomatis" ->
+        VoiceEmotion.AUTO
+      else -> null
     }
+    return if (mapped != null) target.copy(emotion = mapped) else target
+  }
+
+  private fun applyInlineParamsFromChunk(chunk: String, target: DialogueLine): DialogueLine {
+    var result = applyEmotionKeywordIfMatched(chunk.lowercase(), target)
 
     for (m in REGEX_KV.findAll(chunk)) {
       val k = m.groupValues[1].lowercase()
@@ -435,21 +563,7 @@ object TtsScriptParser {
           }
         }
         "mood", "ekspresi", "emosi", "emotion" -> {
-          val mv = v.lowercase()
-          val mapped = when {
-            mv.contains("kaget") || mv.contains("seru") || mv.contains("shock") || mv.contains("excited") ->
-              VoiceEmotion.EXCITED
-            mv.contains("tanya") || mv.contains("question") ->
-              VoiceEmotion.QUESTION
-            mv.contains("hangat") || mv.contains("pelan") || mv.contains("warm") || mv.contains("cerita") ->
-              VoiceEmotion.WARM
-            mv.contains("ceria") || mv.contains("curious") || mv.contains("lincah") ->
-              VoiceEmotion.CURIOUS
-            mv == "auto" || mv == "otomatis" ->
-              VoiceEmotion.AUTO
-            else -> null
-          }
-          if (mapped != null) result = result.copy(emotion = mapped)
+          result = applyEmotionKeywordIfMatched(v.lowercase(), result)
         }
       }
     }
@@ -526,15 +640,99 @@ object TtsScriptParser {
       .trim()
   }
 
-  private fun splitExpressiveClauses(text: String): List<String> {
-    // Keep "..." intact by protecting it first, then split on ! ? . ;
+  private val EMPHASIS_KEYWORDS = setOf(
+    "apa", "buseet", "buset", "waduh", "astaga", "gila", "parah", "wah", "wow",
+    "awas", "tolong", "jangan", "harus", "wajib", "pasti", "tiba-tiba", "mendadak",
+    "kaget", "melompat", "gemes", "hebat", "besar", "sangat", "banget",
+  )
+
+  private val CONJUNCTION_BREAKS = setOf(
+    "dan", "tapi", "tetapi", "namun", "lalu", "kemudian", "karena", "sebab",
+    "supaya", "agar", "sambil", "ketika", "saat", "waktu", "padahal", "sedangkan",
+    "biar", "kalau", "terus", "akhirnya", "malah", "justru",
+  )
+
+  fun detectEmphasisSpans(rawPhrase: String): List<EmphasisSpan> {
+    val words = rawPhrase.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+    if (words.isEmpty()) return emptyList()
+    val n = words.size.toFloat()
+    val spans = mutableListOf<EmphasisSpan>()
+    words.forEachIndexed { idx, w ->
+      val hasStarHighlight = w.contains('*') || w.contains('_')
+      val coreLetters = w.replace(Regex("[^A-Za-zÀ-ÖØ-öø-ÿ-]"), "")
+      val isAllCaps = coreLetters.length >= 2 && coreLetters.all { !it.isLetter() || it.isUpperCase() }
+      val isKeyword = coreLetters.lowercase() in EMPHASIS_KEYWORDS
+      if (hasStarHighlight || isAllCaps || isKeyword) {
+        val start = (idx / n).coerceIn(0f, 0.92f)
+        val end = ((idx + 1) / n).coerceIn(start + 0.08f, 1.0f)
+        spans.add(EmphasisSpan(startRatio = start, endRatio = end, extraSemitones = 3.0f, durationStretch = 1.20f))
+      }
+    }
+    return spans
+  }
+
+  /**
+   * Memecah teks mentah menjadi frasa alami 3–8 kata berdasarkan tanda baca (! ? ... . ;)
+   * lalu memotong kalimat panjang di koma (,) atau kata sambung tanpa memotong kata tengah.
+   * Mengembalikan pasangan (rawPhraseDenganPenekanan, cleanPhraseUntukTTS).
+   */
+  fun splitIntoNaturalPhrasesWithRaw(rawText: String): List<Pair<String, String>> {
+    val sanitizedRaw = rawText
+      .replace(Regex("\\[[^\\]]*\\]"), " ")
+      .replace(Regex("@[A-Za-z0-9_:\\-]+"), " ")
+      .replace(Regex("\\s+"), " ")
+      .trim()
+      .trim('|', ':')
+      .trim()
+    if (sanitizedRaw.isBlank()) return emptyList()
+
     val placeholder = "\u0000ELLIPSIS\u0000"
-    val protected = text.replace("...", placeholder)
-    val chunks = Regex("[^!?;.]+(?:[!?;.]+|$)")
+    val protected = sanitizedRaw.replace("...", placeholder)
+    val sentenceChunks = Regex("[^!?;.]+(?:[!?;.]+|$)")
       .findAll(protected)
       .map { it.value.replace(placeholder, "...").trim() }
       .filter { it.any { ch -> ch.isLetterOrDigit() } }
       .toList()
-    return if (chunks.isEmpty()) listOf(text) else chunks
+      .ifEmpty { listOf(sanitizedRaw) }
+
+    val phrases = mutableListOf<String>()
+    for (sentence in sentenceChunks) {
+      val commaParts = sentence.split(Regex("(?<=,)\\s+")).map { it.trim() }.filter { it.isNotBlank() }
+      for (part in commaParts) {
+        val words = part.split(Regex("\\s+")).filter { it.isNotBlank() }
+        if (words.size <= 8) {
+          phrases.add(part)
+        } else {
+          // Break long clause into balanced 3–7 word chunks at conjunctions or target size
+          var startIdx = 0
+          while (startIdx < words.size) {
+            val remaining = words.size - startIdx
+            if (remaining <= 8) {
+              phrases.add(words.subList(startIdx, words.size).joinToString(" "))
+              break
+            }
+            // Look for conjunction break between offset 3..7
+            var splitOffset = -1
+            for (k in 3..minOf(7, remaining - 3)) {
+              val wClean = words[startIdx + k].lowercase().trim(',', '.', '!', '?')
+              if (wClean in CONJUNCTION_BREAKS) {
+                splitOffset = k
+                break
+              }
+            }
+            if (splitOffset < 0) {
+              splitOffset = minOf(5, remaining - 3).coerceAtLeast(3)
+            }
+            phrases.add(words.subList(startIdx, startIdx + splitOffset).joinToString(" "))
+            startIdx += splitOffset
+          }
+        }
+      }
+    }
+
+    return phrases.mapNotNull { rawP ->
+      val clean = cleanSpokenText(rawP)
+      if (clean.any { it.isLetterOrDigit() }) rawP to clean else null
+    }
   }
 }
