@@ -654,14 +654,31 @@ class ExampleUnitTest {
     godotPck.inputStream().use { it.read(header) }
     assertEquals("GDPC", String(header, Charsets.US_ASCII))
 
-    // Verify godot_runner.html is purely Godot 4 WASM + Mp4Muxer
+    // Verify godot_runner.html is purely Godot 4 WASM + Mp4Muxer and catches boot failures
     val runnerText = runnerHtml.readText()
     assertTrue(runnerText.contains("../godot_web/godot.js"))
     assertTrue(runnerText.contains("godot_host.pck"))
     assertTrue(runnerText.contains("preserveDrawingBuffer: true"))
     assertTrue(runnerText.contains("window.GodotNative"))
+    assertTrue(runnerText.contains("unhandledrejection"))
+    assertTrue(runnerText.contains("showFatalBootError"))
     assertFalse("godot_runner.html must not mix three.min.js", runnerText.contains("three.min.js"))
     assertFalse("godot_runner.html must not mix lottie_engine.js", runnerText.contains("lottie_engine.js"))
+
+    // Verify godot.js handles Android WebView XHR loading, WASM fallback, and promise rejections
+    val godotJsText = godotJs.readText()
+    assertTrue(godotJsText.contains("loadViaXhr"))
+    assertTrue(godotJsText.contains("appassets.androidplatform.net"))
+    assertTrue(godotJsText.contains("fallbackInstantiate"))
+    assertTrue(godotJsText.contains(".catch(reject)"))
+
+    // Verify APK noCompress for wasm/pck and EngineHost 404 safety
+    val buildGradleText = java.io.File("build.gradle.kts").readText()
+    assertTrue(buildGradleText.contains("\"wasm\""))
+    assertTrue(buildGradleText.contains("\"pck\""))
+    val engineHostText = java.io.File("src/main/java/com/example/render/EngineHost.kt").readText()
+    assertTrue(engineHostText.contains("Content-Length"))
+    assertTrue(engineHostText.contains("notFoundAssetResponse"))
 
     // Verify default_godot.gd is pure Godot 4 GDScript
     val gdText = defaultGd.readText()

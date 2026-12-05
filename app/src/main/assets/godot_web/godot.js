@@ -143,14 +143,64 @@ const Preloader = /** @constructor */ function () { // eslint-disable-line no-un
 				return Promise.resolve();
 			});
 		}
+		if (!response.body || typeof response.body.getReader !== 'function') {
+			load_status.done = true;
+			return response;
+		}
 		const reader = response.body.getReader();
 		return new Response(new ReadableStream({
 			start: function (controller) {
 				onloadprogress(reader, controller).then(function () {
 					controller.close();
+				}, function (err) {
+					controller.error(err);
 				});
 			},
 		}), { headers: response.headers });
+	}
+
+	function loadViaXhr(file, status, raw) {
+		return new Promise(function (resolve, reject) {
+			const xhr = new XMLHttpRequest();
+			xhr.open('GET', file, true);
+			xhr.responseType = 'arraybuffer';
+			xhr.onprogress = function (evt) {
+				if (evt && typeof evt.loaded === 'number') {
+					status.loaded = evt.loaded;
+				}
+				if (evt && evt.lengthComputable && evt.total > 0) {
+					status.total = evt.total;
+				}
+			};
+			xhr.onload = function () {
+				if (xhr.status >= 200 && xhr.status < 300 && xhr.response) {
+					const buf = xhr.response;
+					status.loaded = buf.byteLength || status.loaded;
+					if (!status.total && buf.byteLength) {
+						status.total = buf.byteLength;
+					}
+					status.done = true;
+					if (raw) {
+						const mime = file.endsWith('.wasm') ? 'application/wasm' : 'application/octet-stream';
+						resolve(new Response(buf, {
+							status: 200,
+							headers: { 'Content-Type': mime },
+						}));
+					} else {
+						resolve(buf);
+					}
+				} else {
+					reject(new Error(`HTTP ${xhr.status || 0} gagal memuat '${file}'`));
+				}
+			};
+			xhr.onerror = function () {
+				reject(new Error(`Gagal memuat aset '${file}' melalui WebView`));
+			};
+			xhr.onabort = function () {
+				reject(new Error(`Pemuatan '${file}' dibatalkan`));
+			};
+			xhr.send();
+		});
 	}
 
 	function loadFetch(file, tracker, fileSize, raw) {
@@ -159,15 +209,27 @@ const Preloader = /** @constructor */ function () { // eslint-disable-line no-un
 			loaded: 0,
 			done: false,
 		};
+		const isAndroidAssetHost = typeof window !== 'undefined'
+			&& window.location
+			&& window.location.hostname === 'appassets.androidplatform.net'
+			&& typeof XMLHttpRequest !== 'undefined';
+		if (isAndroidAssetHost) {
+			return loadViaXhr(file, tracker[file], raw);
+		}
 		return fetch(file).then(function (response) {
 			if (!response.ok) {
-				return Promise.reject(new Error(`Failed loading file '${file}'`));
+				return Promise.reject(new Error(`Failed loading file '${file}' (HTTP ${response.status})`));
 			}
 			const tr = getTrackedResponse(response, tracker[file]);
 			if (raw) {
 				return Promise.resolve(tr);
 			}
 			return tr.arrayBuffer();
+		}).catch(function (err) {
+			if (typeof XMLHttpRequest !== 'undefined') {
+				return loadViaXhr(file, tracker[file], raw);
+			}
+			return Promise.reject(err);
 		});
 	}
 
@@ -530,7 +592,7 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
 	 * @param {string} loadPath
 	 * @param {Response} response
 	 */
-	Config.prototype.getModuleConfig = function (loadPath, response) {
+	Config.prototype.getModuleConfig = function (loadPath, response, onWasmError) {
 		let r = response;
 		const gdext = this.gdextensionLibs;
 		return {
@@ -540,17 +602,38 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
 			'noExitRuntime': false,
 			'dynamicLibraries': [`${loadPath}.side.wasm`].concat(this.gdextensionLibs),
 			'instantiateWasm': function (imports, onSuccess) {
+				let activeResp = r;
+				let fallbackResp = r ? r.clone() : null;
+				r = null;
 				function done(result) {
+					activeResp = null;
+					fallbackResp = null;
 					onSuccess(result['instance'], result['module']);
 				}
-				if (typeof (WebAssembly.instantiateStreaming) !== 'undefined') {
-					WebAssembly.instantiateStreaming(Promise.resolve(r), imports).then(done);
-				} else {
-					r.arrayBuffer().then(function (buffer) {
-						WebAssembly.instantiate(buffer, imports).then(done);
-					});
+				function fail(err) {
+					activeResp = null;
+					fallbackResp = null;
+					if (typeof onWasmError === 'function') {
+						onWasmError(err);
+					}
 				}
-				r = null;
+				function fallbackInstantiate() {
+					if (!fallbackResp) {
+						return Promise.reject(new Error('WASM response unavailable'));
+					}
+					return fallbackResp.arrayBuffer().then(function (buffer) {
+						return WebAssembly.instantiate(buffer, imports);
+					}).then(done);
+				}
+				if (typeof (WebAssembly.instantiateStreaming) !== 'undefined') {
+					WebAssembly.instantiateStreaming(Promise.resolve(activeResp), imports)
+						.then(done, function () {
+							return fallbackInstantiate();
+						})
+						.catch(fail);
+				} else {
+					fallbackInstantiate().catch(fail);
+				}
 				return {};
 			},
 			'locateFile': function (path) {
@@ -718,8 +801,10 @@ const Engine = (function () {
 					// Make sure to test that when refactoring.
 					return new Promise(function (resolve, reject) {
 						promise.then(function (response) {
-							const cloned = new Response(response.clone().body, { 'headers': [['content-type', 'application/wasm']] });
-							Godot(me.config.getModuleConfig(loadPath, cloned)).then(function (module) {
+							const cloned = response.body
+								? new Response(response.clone().body, { 'headers': [['content-type', 'application/wasm']] })
+								: response;
+							Godot(me.config.getModuleConfig(loadPath, cloned, reject)).then(function (module) {
 								const paths = me.config.persistentPaths;
 								module['initFS'](paths).then(function (err) {
 									me.rtenv = module;
@@ -727,9 +812,9 @@ const Engine = (function () {
 										Engine.unload();
 									}
 									resolve();
-								});
-							});
-						});
+								}).catch(reject);
+							}).catch(reject);
+						}).catch(reject);
 					});
 				}
 				preloader.setProgressFunc(this.config.onProgress);
@@ -794,14 +879,18 @@ const Engine = (function () {
 							+ 'Enable "Extensions Support" for your export preset and/or build your custom template with "dlink_enabled=yes".'));
 					}
 					return new Promise(function (resolve, reject) {
-						for (const file of preloader.preloadedFiles) {
-							me.rtenv['copyToFS'](file.path, file.buffer);
+						try {
+							for (const file of preloader.preloadedFiles) {
+								me.rtenv['copyToFS'](file.path, file.buffer);
+							}
+							preloader.preloadedFiles.length = 0; // Clear memory
+							me.rtenv['callMain'](me.config.args);
+							initPromise = null;
+							me.installServiceWorker();
+							resolve();
+						} catch (e) {
+							reject(e);
 						}
-						preloader.preloadedFiles.length = 0; // Clear memory
-						me.rtenv['callMain'](me.config.args);
-						initPromise = null;
-						me.installServiceWorker();
-						resolve();
 					});
 				});
 			},

@@ -140,14 +140,20 @@ class EngineHost private constructor(private val appContext: Context) {
           request: WebResourceRequest?,
         ): WebResourceResponse? {
           val url = request?.url ?: return null
-          if (url.host == ASSET_HOST) {
-            val rawPath = url.path?.trimStart('/') ?: return null
+          if (url.host.equals(ASSET_HOST, ignoreCase = true)) {
+            val rawPath = url.path?.trimStart('/') ?: return notFoundAssetResponse("path kosong")
             val assetPath = if (rawPath.startsWith("assets/")) {
               rawPath.removePrefix("assets/")
             } else {
               rawPath
             }
+            if (assetPath.isBlank()) {
+              return notFoundAssetResponse("path aset kosong")
+            }
             return try {
+              val contentLength = runCatching {
+                appContext.assets.openFd(assetPath).use { it.length }
+              }.getOrDefault(-1L)
               val stream = appContext.assets.open(assetPath)
               val lower = assetPath.lowercase(Locale.ROOT)
               val (mime, encoding) = when {
@@ -160,16 +166,44 @@ class EngineHost private constructor(private val appContext: Context) {
                 lower.endsWith(".wasm") -> "application/wasm" to null
                 else -> "application/octet-stream" to null
               }
-              val headers = mapOf(
-                "Access-Control-Allow-Origin" to "*",
-                "Cache-Control" to "no-cache",
-              )
+              val headers = buildMap {
+                put("Access-Control-Allow-Origin", "*")
+                put("Cross-Origin-Resource-Policy", "same-origin")
+                put("Cache-Control", "no-cache")
+                if (contentLength > 0L) {
+                  put("Content-Length", contentLength.toString())
+                }
+              }
               WebResourceResponse(mime, encoding, 200, "OK", headers, stream)
-            } catch (_: Exception) {
-              null
+            } catch (e: Exception) {
+              if (assetPath.endsWith("godot.wasm") ||
+                assetPath.endsWith("godot_host.pck") ||
+                assetPath.endsWith("godot.js")
+              ) {
+                mainHandler.post {
+                  _sceneHasError.value = true
+                  _sceneStatus.value = "Aset Godot tidak ditemukan di APK: $assetPath"
+                }
+              }
+              notFoundAssetResponse("Asset not found: $assetPath (${e.javaClass.simpleName})")
             }
           }
           return super.shouldInterceptRequest(view, request)
+        }
+
+        private fun notFoundAssetResponse(detail: String): WebResourceResponse {
+          val headers = mapOf(
+            "Access-Control-Allow-Origin" to "*",
+            "Cache-Control" to "no-store",
+          )
+          return WebResourceResponse(
+            "text/plain",
+            "UTF-8",
+            404,
+            "Not Found",
+            headers,
+            detail.byteInputStream(Charsets.UTF_8),
+          )
         }
       }
     }

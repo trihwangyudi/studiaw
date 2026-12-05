@@ -547,6 +547,26 @@
     window.AndroidBridge.finishAllVideoBatches(ext);
   }
 
+  function showFatalBootError(err) {
+    const raw = err && err.message ? err.message : String(err || "Kesalahan tidak diketahui");
+    const msg = "Gagal memulai Godot 4.4.1: " + raw;
+    if (statusEl) statusEl.style.display = "flex";
+    if (statusText) statusText.textContent = msg;
+    notifyStatus(false, msg);
+  }
+
+  window.addEventListener("unhandledrejection", function (ev) {
+    if (!godotInitialized) {
+      showFatalBootError(ev && ev.reason ? ev.reason : "Promise gagal");
+    }
+  });
+
+  window.addEventListener("error", function (ev) {
+    if (!godotInitialized) {
+      showFatalBootError(ev && (ev.error || ev.message));
+    }
+  });
+
   async function bootGodot() {
     try {
       if (typeof Engine === "undefined") {
@@ -572,8 +592,11 @@
           if (progressBar && total > 0) {
             progressBar.max = total;
             progressBar.value = current;
-            const pct = Math.round((current / total) * 100);
+            const pct = Math.min(100, Math.max(0, Math.round((current / total) * 100)));
             if (statusText) statusText.textContent = "Memuat Godot 4.4.1 Resmi (" + pct + "%)…";
+          } else if (current > 0 && statusText) {
+            const mb = (current / (1024 * 1024)).toFixed(1);
+            statusText.textContent = "Memuat Godot 4.4.1 Resmi (" + mb + " MB)…";
           }
         }
       });
@@ -582,11 +605,10 @@
         engine.init("../godot_web/godot"),
         engine.preloadFile("../godot_web/godot_host.pck", "godot_host.pck")
       ]);
+      if (statusText) statusText.textContent = "Menginisialisasi SceneTree Godot 4.4.1…";
       await engine.start({ args: ["--main-pack", "godot_host.pck"] });
     } catch (e) {
-      const msg = "Gagal memulai Godot 4.4.1: " + (e && e.message ? e.message : e);
-      if (statusText) statusText.textContent = msg;
-      notifyStatus(false, msg);
+      showFatalBootError(e);
     }
   }
 
