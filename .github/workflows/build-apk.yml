@@ -61,3 +61,4 @@ jobs:
         with:
           name: studiaw-inc-APK
           path: app/build/outputs/apk/debug/app-debug.apk
+
