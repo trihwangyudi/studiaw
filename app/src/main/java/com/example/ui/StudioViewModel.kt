@@ -21,7 +21,9 @@ import com.example.render.ScriptRepository
 import com.example.render.SsaaOption
 import com.example.render.VideoResolution
 import com.example.tts.AndroidSystemTtsEngine
+import com.example.tts.ClonedVoiceProfile
 import com.example.tts.DialogueLine
+import com.example.tts.InstalledCloneModelState
 import com.example.tts.InstalledVoiceState
 import com.example.tts.ModelDownloadPhase
 import com.example.tts.SFX_CATALOG
@@ -32,12 +34,14 @@ import com.example.tts.TtsModelRepository
 import com.example.tts.TtsScriptParser
 import com.example.tts.TtsSynthesisPhase
 import com.example.tts.VoiceCharacterPreset
+import com.example.tts.VoiceSampleRecorder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.io.File
 import java.util.UUID
 import kotlin.math.ceil
 import kotlin.math.roundToInt
@@ -49,6 +53,13 @@ data class TtsUiState(
   val systemTtsLoading: Boolean = true,
   val voices: List<InstalledVoiceState> = emptyList(),
   val selectedVoiceId: String = TtsModelRepository.DEFAULT_VOICE_ID,
+  val cloneModels: List<InstalledCloneModelState> = emptyList(),
+  val selectedCloneModelId: String = TtsModelRepository.DEFAULT_CLONE_MODEL_ID,
+  val clonedVoices: List<ClonedVoiceProfile> = emptyList(),
+  val selectedClonedVoiceId: String? = null,
+  val recordingStatus: VoiceSampleRecorder.RecordingStatus = VoiceSampleRecorder.RecordingStatus(),
+  val playingClonedVoiceId: String? = null,
+  val cloneImporting: Boolean = false,
   val downloadPhase: ModelDownloadPhase = ModelDownloadPhase.Idle,
   val dialogueLines: List<DialogueLine> = emptyList(),
   val synthesisPhase: TtsSynthesisPhase = TtsSynthesisPhase.Idle,
@@ -60,6 +71,12 @@ data class TtsUiState(
 ) {
   val selectedVoice: InstalledVoiceState?
     get() = voices.firstOrNull { it.spec.id == selectedVoiceId } ?: voices.firstOrNull()
+
+  val selectedCloneModel: InstalledCloneModelState?
+    get() = cloneModels.firstOrNull { it.spec.id == selectedCloneModelId } ?: cloneModels.firstOrNull()
+
+  val selectedClonedVoice: ClonedVoiceProfile?
+    get() = selectedClonedVoiceId?.let { id -> clonedVoices.firstOrNull { it.id == id } }
 
   val selectedSystemVoice: SystemVoiceInfo?
     get() = systemVoices.firstOrNull { it.name == selectedSystemVoiceName } ?: systemVoices.firstOrNull()
@@ -96,6 +113,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   private val ttsRepo = TtsModelRepository(appContext)
   private val ttsEngine = SherpaTtsEngine(appContext)
   private val systemTtsEngine = AndroidSystemTtsEngine(appContext)
+  private val voiceRecorder = VoiceSampleRecorder()
   private val engineHost = EngineHost.get(appContext)
   private val audioPreview = AudioPreviewPlayer(appContext)
 
@@ -127,6 +145,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
       selectedSystemVoiceName = ttsRepo.getSelectedSystemVoiceName(),
       voices = ttsRepo.getAllVoiceStates(),
       selectedVoiceId = ttsRepo.getSelectedVoiceId(),
+      cloneModels = ttsRepo.getAllCloneModelStates(),
+      selectedCloneModelId = ttsRepo.getSelectedCloneModelId(),
+      clonedVoices = ttsRepo.getClonedVoices(),
+      selectedClonedVoiceId = ttsRepo.getSelectedClonedVoiceId(),
       dialogueLines = ttsRepo.loadDialogueDraft(),
     )
   )
@@ -134,6 +156,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
   init {
     refreshSystemVoices()
+    viewModelScope.launch {
+      voiceRecorder.status.collect { rec ->
+        _ttsState.update { it.copy(recordingStatus = rec) }
+      }
+    }
   }
 
   val engineReady: StateFlow<Boolean> = engineHost.engineReady
@@ -653,6 +680,142 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     _ttsState.update { it.copy(downloadPhase = ModelDownloadPhase.Idle) }
   }
 
+  // --- Voice Cloning (Mic Recording, Multi-Format Audio Import & Pocket TTS Model) ---
+
+  fun downloadCloneModel(modelId: String) {
+    if (_ttsState.value.downloadPhase is ModelDownloadPhase.Downloading) return
+    val target = _ttsState.value.cloneModels.firstOrNull { it.spec.id == modelId } ?: return
+    viewModelScope.launch(Dispatchers.IO) {
+      _ttsState.update {
+        it.copy(downloadPhase = ModelDownloadPhase.Downloading(modelId, "Menyiapkan unduhan model kloning…", 0.02f))
+      }
+      try {
+        ttsRepo.downloadCloneModel(target.spec) { progress, label ->
+          _ttsState.update {
+            it.copy(downloadPhase = ModelDownloadPhase.Downloading(modelId, label, progress))
+          }
+        }
+        ttsRepo.saveSelectedCloneModelId(modelId)
+        _ttsState.update {
+          it.copy(
+            cloneModels = ttsRepo.getAllCloneModelStates(),
+            selectedCloneModelId = modelId,
+            downloadPhase = ModelDownloadPhase.Idle,
+          )
+        }
+        showMessage("Model kloning '${target.spec.name}' siap digunakan!")
+      } catch (e: Exception) {
+        _ttsState.update {
+          it.copy(
+            cloneModels = ttsRepo.getAllCloneModelStates(),
+            downloadPhase = ModelDownloadPhase.Error(
+              "Gagal mengunduh model kloning: ${e.message ?: "Periksa koneksi internet Anda."}"
+            ),
+          )
+        }
+      }
+    }
+  }
+
+  fun deleteCloneModel(modelId: String) {
+    ttsEngine.release()
+    ttsRepo.deleteCloneModel(modelId)
+    _ttsState.update { it.copy(cloneModels = ttsRepo.getAllCloneModelStates()) }
+    showMessage("Model kloning suara dihapus.")
+  }
+
+  fun startCloneRecording(onAutoStop: () -> Unit = {}) {
+    stopTtsPreview()
+    voiceRecorder.startRecording(
+      scope = viewModelScope,
+      maxDurationMs = 14_000L,
+      onAutoStopReady = onAutoStop,
+      onError = { err -> showMessage(err) },
+    )
+  }
+
+  fun stopAndSaveCloneRecording(profileName: String) {
+    viewModelScope.launch(Dispatchers.IO) {
+      try {
+        val tempWav = ttsRepo.createTempRecordingWavFile()
+        val decoded = voiceRecorder.stopAndWriteWav(tempWav)
+        val saved = ttsRepo.saveRecordedClonedVoice(tempWav, decoded, profileName)
+        _ttsState.update {
+          it.copy(
+            clonedVoices = ttsRepo.getClonedVoices(),
+            selectedClonedVoiceId = saved.id,
+          )
+        }
+        showMessage("Suara kloning '${saved.name}' (~${saved.estimatedF0Hz.toInt()} Hz) tersimpan & aktif.")
+      } catch (e: Exception) {
+        showMessage("Gagal menyimpan rekaman suara: ${e.message ?: "Pastikan berbicara minimal 1 detik"}")
+      }
+    }
+  }
+
+  fun cancelCloneRecording() {
+    voiceRecorder.cancelRecording()
+  }
+
+  fun importClonedVoiceFromUri(uri: Uri, customName: String? = null) {
+    if (_ttsState.value.cloneImporting) return
+    _ttsState.update { it.copy(cloneImporting = true) }
+    viewModelScope.launch(Dispatchers.IO) {
+      try {
+        val saved = ttsRepo.saveClonedVoiceFromUri(uri, customName)
+        _ttsState.update {
+          it.copy(
+            cloneImporting = false,
+            clonedVoices = ttsRepo.getClonedVoices(),
+            selectedClonedVoiceId = saved.id,
+          )
+        }
+        showMessage("Audio '${saved.name}' (~${saved.estimatedF0Hz.toInt()} Hz) diimpor & aktif untuk dubbing!")
+      } catch (e: Exception) {
+        _ttsState.update { it.copy(cloneImporting = false) }
+        showMessage("Gagal impor audio referensi: ${e.message ?: "Format tidak terbaca"}")
+      }
+    }
+  }
+
+  fun selectClonedVoice(voiceId: String?) {
+    val nextId = if (_ttsState.value.selectedClonedVoiceId == voiceId) null else voiceId
+    ttsRepo.saveSelectedClonedVoiceId(nextId)
+    _ttsState.update { it.copy(selectedClonedVoiceId = nextId) }
+    if (nextId != null) {
+      val name = _ttsState.value.clonedVoices.firstOrNull { it.id == nextId }?.name ?: "Kloning"
+      showMessage("Profil suara kloning '$name' aktif untuk dubbing TTS.")
+    } else {
+      showMessage("Profil kloning dinonaktifkan (kembali ke preset suara biasa).")
+    }
+  }
+
+  fun deleteClonedVoice(voiceId: String) {
+    stopTtsPreview()
+    ttsRepo.deleteClonedVoice(voiceId)
+    _ttsState.update {
+      it.copy(
+        clonedVoices = ttsRepo.getClonedVoices(),
+        selectedClonedVoiceId = ttsRepo.getSelectedClonedVoiceId(),
+      )
+    }
+    showMessage("Profil suara kloning dihapus.")
+  }
+
+  fun togglePlayClonedVoice(profile: ClonedVoiceProfile) {
+    if (_ttsState.value.playingClonedVoiceId == profile.id) {
+      audioPreview.stop()
+      _ttsState.update { it.copy(playingClonedVoiceId = null) }
+    } else {
+      stopPreviewOnly()
+      val uri = Uri.fromFile(File(profile.wavPath))
+      _ttsState.update { it.copy(playingClonedVoiceId = profile.id, isPreviewPlaying = false) }
+      audioPreview.start(uri, looping = false) {
+        _ttsState.update { it.copy(playingClonedVoiceId = null) }
+      }
+    }
+  }
+
   fun addDialogueLine(preset: VoiceCharacterPreset = VoiceCharacterPreset.NARATOR) {
     val updated = _ttsState.value.dialogueLines + DialogueLine(
       id = UUID.randomUUID().toString(),
@@ -761,7 +924,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
       return
     }
     val voice = state.selectedVoice
+    val cloneModel = state.selectedCloneModel
+    val clonedVoice = state.selectedClonedVoice
     val isSherpaOnly = state.engineType == TtsEngineType.SHERPA_OFFLINE
+    val isCloneOnly = state.engineType == TtsEngineType.CLONE_ZERO_SHOT
     val needsSpeechModel = validLines.any { !SherpaTtsEngine.isSfxLine(it) }
     if (needsSpeechModel && isSherpaOnly && (voice == null || !voice.isInstalled)) {
       _ttsState.update {
@@ -769,16 +935,32 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
       }
       return
     }
+    if (needsSpeechModel && isCloneOnly) {
+      if (cloneModel == null || !cloneModel.isInstalled) {
+        _ttsState.update {
+          it.copy(synthesisPhase = TtsSynthesisPhase.Error("Unduh Model Kloning AI (Pocket TTS) terlebih dahulu di bagian Kloning Suara."))
+        }
+        return
+      }
+      if (clonedVoice == null) {
+        _ttsState.update {
+          it.copy(synthesisPhase = TtsSynthesisPhase.Error("Rekam atau impor audio referensi (.wav/.mp3/.m4a) dan aktifkan profil kloning."))
+        }
+        return
+      }
+    }
 
     stopPreviewOnly()
     viewModelScope.launch(Dispatchers.IO) {
       _ttsState.update {
         it.copy(
           isPreviewPlaying = false,
+          playingClonedVoiceId = null,
           synthesisPhase = TtsSynthesisPhase.Generating(
             0.05f,
             when {
               !needsSpeechModel -> "Menyiapkan sintesis suara DSP…"
+              isCloneOnly -> "Menyiapkan kloning zero-shot Pocket TTS…"
               state.engineType == TtsEngineType.HYBRID_AUTO -> "Menyiapkan sintesis Hibrida (frasa & prosodi)…"
               isSherpaOnly -> "Memuat mesin prosodi lokal Sherpa-ONNX…"
               else -> "Menyintesis frasa Google / Sistem HP…"
@@ -793,6 +975,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
           engineType = state.engineType,
           systemEngine = systemTtsEngine,
           systemVoiceName = state.selectedSystemVoiceName,
+          cloneModel = cloneModel,
+          clonedVoice = clonedVoice,
         ) { progress, detail ->
           _ttsState.update {
             it.copy(synthesisPhase = TtsSynthesisPhase.Generating(progress, detail))
@@ -829,7 +1013,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
       _ttsState.update { it.copy(isPreviewPlaying = false) }
     } else {
       stopPreviewOnly()
-      _ttsState.update { it.copy(isPreviewPlaying = true) }
+      _ttsState.update { it.copy(isPreviewPlaying = true, playingClonedVoiceId = null) }
       audioPreview.start(ready.wavUri, looping = false) {
         _ttsState.update { it.copy(isPreviewPlaying = false) }
       }
@@ -837,9 +1021,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun stopTtsPreview() {
-    if (_ttsState.value.isPreviewPlaying) {
+    if (_ttsState.value.isPreviewPlaying || _ttsState.value.playingClonedVoiceId != null) {
       audioPreview.stop()
-      _ttsState.update { it.copy(isPreviewPlaying = false) }
+      _ttsState.update { it.copy(isPreviewPlaying = false, playingClonedVoiceId = null) }
     }
   }
 
@@ -891,6 +1075,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   override fun onCleared() {
+    voiceRecorder.cancelRecording()
     audioPreview.stop()
     ttsEngine.release()
     systemTtsEngine.release()

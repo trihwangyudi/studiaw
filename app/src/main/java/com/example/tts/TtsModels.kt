@@ -161,6 +161,41 @@ enum class TtsEngineType(val label: String) {
   HYBRID_AUTO("Hibrida (Auto)"),
   SYSTEM_NEURAL("Google / Sistem HP"),
   SHERPA_OFFLINE("Sherpa-ONNX Lokal"),
+  CLONE_ZERO_SHOT("Kloning AI (Pocket)"),
+}
+
+data class AcousticVoiceProfile(
+  val estimatedF0Hz: Float = 165f,
+  val warmthScore: Float = 0.50f,
+  val brightnessScore: Float = 0.50f,
+  val rmsLevel: Float = 0.16f,
+)
+
+enum class ClonedVoiceSourceType(val label: String) {
+  RECORDING("Rekaman Mik"),
+  FILE("File Audio"),
+}
+
+data class ClonedVoiceProfile(
+  val id: String = UUID.randomUUID().toString(),
+  val name: String,
+  val sourceType: ClonedVoiceSourceType,
+  val sourceLabel: String,
+  val wavPath: String,
+  val sampleRate: Int = 24000,
+  val durationMs: Long = 0L,
+  val estimatedF0Hz: Float = 165f,
+  val warmthScore: Float = 0.50f,
+  val brightnessScore: Float = 0.50f,
+  val rmsLevel: Float = 0.16f,
+  val createdAtMs: Long = System.currentTimeMillis(),
+) {
+  fun toAcousticProfile(): AcousticVoiceProfile = AcousticVoiceProfile(
+    estimatedF0Hz = estimatedF0Hz,
+    warmthScore = warmthScore,
+    brightnessScore = brightnessScore,
+    rmsLevel = rmsLevel,
+  )
 }
 
 data class SystemVoiceInfo(
@@ -190,6 +225,28 @@ data class InstalledVoiceState(
   val modelPath: String,
   val tokensPath: String,
   val espeakDataPath: String,
+  val sizeBytes: Long = 0L,
+)
+
+data class TtsCloneModelFile(
+  val fileName: String,
+  val url: String,
+  val approxSizeMb: Float,
+)
+
+data class TtsCloneModelSpec(
+  val id: String,
+  val name: String,
+  val architectureLabel: String,
+  val description: String,
+  val approxSizeMb: Int,
+  val files: List<TtsCloneModelFile>,
+)
+
+data class InstalledCloneModelState(
+  val spec: TtsCloneModelSpec,
+  val isInstalled: Boolean,
+  val installDir: String,
   val sizeBytes: Long = 0L,
 )
 

@@ -158,6 +158,22 @@ private fun GhibliStudioApp(viewModel: StudioViewModel) {
     contract = ActivityResultContracts.OpenDocument(),
   ) { uri -> uri?.let { viewModel.setPendingCustomTokensUri(it) } }
 
+  val pickCloneAudioLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocument(),
+  ) { uri -> uri?.let { viewModel.importClonedVoiceFromUri(it) } }
+
+  val recordAudioPermissionLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.RequestPermission(),
+  ) { granted ->
+    if (granted) {
+      viewModel.startCloneRecording(
+        onAutoStop = { viewModel.showMessage("Durasi maksimal 14 detik tercapai — tekan Simpan.") },
+      )
+    } else {
+      viewModel.showMessage("Izin mikrofon diperlukan untuk merekam sampel suara kloning.")
+    }
+  }
+
   val saveVideoAsLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.CreateDocument("video/mp4"),
   ) { destUri ->
@@ -391,6 +407,31 @@ private fun GhibliStudioApp(viewModel: StudioViewModel) {
                 }
               },
               onClearPendingCustomFiles = { viewModel.clearPendingCustomModel() },
+              onStartCloneRecording = {
+                val hasMic = ContextCompat.checkSelfPermission(
+                  context,
+                  Manifest.permission.RECORD_AUDIO,
+                ) == PackageManager.PERMISSION_GRANTED
+                if (hasMic) {
+                  viewModel.startCloneRecording(
+                    onAutoStop = { viewModel.showMessage("Durasi maksimal 14 detik tercapai — tekan Simpan.") },
+                  )
+                } else {
+                  recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                }
+              },
+              onStopAndSaveCloneRecording = { name -> viewModel.stopAndSaveCloneRecording(name) },
+              onCancelCloneRecording = { viewModel.cancelCloneRecording() },
+              onPickCloneAudioFile = {
+                pickCloneAudioLauncher.launch(
+                  arrayOf("audio/*", "application/ogg", "application/x-flac"),
+                )
+              },
+              onSelectClonedVoice = { id -> viewModel.selectClonedVoice(id) },
+              onDeleteClonedVoice = { id -> viewModel.deleteClonedVoice(id) },
+              onTogglePlayClonedVoice = { profile -> viewModel.togglePlayClonedVoice(profile) },
+              onDownloadCloneModel = { id -> viewModel.downloadCloneModel(id) },
+              onDeleteCloneModel = { id -> viewModel.deleteCloneModel(id) },
               onAddLine = { viewModel.addDialogueLine(it) },
               onAddSfxLine = { viewModel.addSfxLine() },
               onRemoveLine = { viewModel.removeDialogueLine(it) },

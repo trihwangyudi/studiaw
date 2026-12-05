@@ -321,4 +321,73 @@ class ExampleUnitTest {
       assertEquals(stepsA[i].prosodyPlan.speedFactor, stepsB[i].prosodyPlan.speedFactor, 0.0001f)
     }
   }
+
+  @Test
+  fun audioFileDecoder_estimatesMaleAndFemaleF0AndTransfersAcousticTimbre() {
+    val sr = 16000
+    // 1.5s harmonic male-like wave at 120 Hz + harmonics
+    val maleWave = FloatArray((sr * 1.5f).toInt()) { i ->
+      val t = i.toDouble() / sr
+      (kotlin.math.sin(2.0 * kotlin.math.PI * 120.0 * t) * 0.45 +
+        kotlin.math.sin(2.0 * kotlin.math.PI * 240.0 * t) * 0.25 +
+        kotlin.math.sin(2.0 * kotlin.math.PI * 360.0 * t) * 0.12).toFloat()
+    }
+    // 1.5s harmonic female-like wave at 225 Hz + harmonics
+    val femaleWave = FloatArray((sr * 1.5f).toInt()) { i ->
+      val t = i.toDouble() / sr
+      (kotlin.math.sin(2.0 * kotlin.math.PI * 225.0 * t) * 0.42 +
+        kotlin.math.sin(2.0 * kotlin.math.PI * 450.0 * t) * 0.22 +
+        kotlin.math.sin(2.0 * kotlin.math.PI * 2800.0 * t) * 0.14).toFloat()
+    }
+
+    val maleFile = java.io.File.createTempFile("clone_male_", ".wav")
+    try {
+      com.example.tts.AudioPostProcessor.writeWavFile(maleWave, sr, maleFile)
+      val decodedMale = com.example.tts.AudioFileDecoder.decodeWavFileToReferenceAudio(maleFile)
+      assertEquals(24000, decodedMale.sampleRate)
+      assertTrue("Male F0 out of expected range: ${decodedMale.profile.estimatedF0Hz}", decodedMale.profile.estimatedF0Hz in 108f..132f)
+      val maleMul = com.example.tts.AudioPostProcessor.computeClonedPitchMultiplier(decodedMale.profile)
+      assertTrue("Expected lower pitch multiplier for male F0, got $maleMul", maleMul < 0.85f)
+
+      val decodedFemale = com.example.tts.AudioFileDecoder.prepareReferenceAudio(femaleWave, sr, 24000)
+      assertTrue("Female F0 out of expected range: ${decodedFemale.profile.estimatedF0Hz}", decodedFemale.profile.estimatedF0Hz in 205f..245f)
+      val femaleMul = com.example.tts.AudioPostProcessor.computeClonedPitchMultiplier(decodedFemale.profile)
+      assertTrue("Expected higher pitch multiplier for female F0, got $femaleMul", femaleMul > 1.05f)
+
+      val eqTransferred = com.example.tts.AudioPostProcessor.applyAcousticVoiceProfile(
+        samples = decodedFemale.samples,
+        sampleRate = 24000,
+        profile = decodedFemale.profile,
+      )
+      assertEquals(decodedFemale.samples.size, eqTransferred.size)
+      var peak = 0f
+      for (s in eqTransferred) {
+        assertFalse(s.isNaN())
+        assertFalse(s.isInfinite())
+        val a = kotlin.math.abs(s)
+        if (a > peak) peak = a
+      }
+      assertTrue("Transferred audio silent", peak > 0.05f)
+    } finally {
+      maleFile.delete()
+    }
+  }
+
+  @Test
+  fun cloneModelCatalog_containsValidPocketTtsZeroShotFileList() {
+    val models = com.example.tts.TtsModelRepository.BUILTIN_CLONE_MODELS
+    assertTrue(models.isNotEmpty())
+    val pocket = models.first { it.id == com.example.tts.TtsModelRepository.DEFAULT_CLONE_MODEL_ID }
+    val requiredNames = setOf(
+      "lm_flow.int8.onnx",
+      "lm_main.int8.onnx",
+      "encoder.onnx",
+      "decoder.int8.onnx",
+      "text_conditioner.onnx",
+      "vocab.json",
+      "token_scores.json",
+    )
+    assertEquals(requiredNames, pocket.files.map { it.fileName }.toSet())
+    assertTrue(pocket.files.all { it.url.startsWith("https://huggingface.co/") })
+  }
 }

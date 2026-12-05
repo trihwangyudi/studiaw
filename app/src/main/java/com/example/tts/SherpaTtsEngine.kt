@@ -5,9 +5,11 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
 import androidx.core.content.FileProvider
+import com.k2fsa.sherpa.onnx.GenerationConfig
 import com.k2fsa.sherpa.onnx.OfflineTts
 import com.k2fsa.sherpa.onnx.OfflineTtsConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
+import com.k2fsa.sherpa.onnx.OfflineTtsPocketModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig
 import java.io.File
 import kotlin.math.abs
@@ -77,6 +79,41 @@ class SherpaTtsEngine(private val context: Context) {
   }
 
   @Synchronized
+  private fun getOrCreatePocketTts(cloneModel: InstalledCloneModelState): OfflineTts {
+    val key = "pocket|${cloneModel.spec.id}|${cloneModel.installDir}"
+    ttsPool[key]?.let { return it }
+
+    val dir = File(cloneModel.installDir)
+    val pocketConfig = OfflineTtsPocketModelConfig(
+      lmFlow = File(dir, "lm_flow.int8.onnx").absolutePath,
+      lmMain = File(dir, "lm_main.int8.onnx").absolutePath,
+      encoder = File(dir, "encoder.onnx").absolutePath,
+      decoder = File(dir, "decoder.int8.onnx").absolutePath,
+      textConditioner = File(dir, "text_conditioner.onnx").absolutePath,
+      vocabJson = File(dir, "vocab.json").absolutePath,
+      tokenScoresJson = File(dir, "token_scores.json").absolutePath,
+      voiceEmbeddingCacheCapacity = 50,
+    )
+
+    val modelConfig = OfflineTtsModelConfig(
+      pocket = pocketConfig,
+      numThreads = 2,
+      debug = false,
+      provider = "cpu",
+    )
+
+    val config = OfflineTtsConfig(
+      model = modelConfig,
+      maxNumSentences = 1,
+      silenceScale = 0.16f,
+    )
+
+    val created = OfflineTts(assetManager = null, config = config)
+    ttsPool[key] = created
+    return created
+  }
+
+  @Synchronized
   fun release() {
     ttsPool.values.forEach { runCatching { it.release() } }
     ttsPool.clear()
@@ -108,6 +145,8 @@ class SherpaTtsEngine(private val context: Context) {
     engineType: TtsEngineType = TtsEngineType.SHERPA_OFFLINE,
     systemEngine: AndroidSystemTtsEngine? = null,
     systemVoiceName: String? = null,
+    cloneModel: InstalledCloneModelState? = null,
+    clonedVoice: ClonedVoiceProfile? = null,
     onProgress: (Float, String) -> Unit,
   ): SynthesisResult {
     val validLines = lines.filter { it.text.isNotBlank() }
@@ -126,7 +165,19 @@ class SherpaTtsEngine(private val context: Context) {
     }
 
     val sherpaReady = voice != null && voice.isInstalled
+    val cloneReady = cloneModel != null && cloneModel.isInstalled && clonedVoice != null
     val resolvedEngine = when (engineType) {
+      TtsEngineType.CLONE_ZERO_SHOT -> {
+        if (needsSpeechModel) {
+          require(cloneModel != null && cloneModel.isInstalled) {
+            "Model Kloning Suara (Pocket TTS) belum diunduh."
+          }
+          require(clonedVoice != null && File(clonedVoice.wavPath).exists()) {
+            "Rekam atau impor sampel suara referensi (.wav/.mp3/.m4a) terlebih dahulu."
+          }
+        }
+        TtsEngineType.CLONE_ZERO_SHOT
+      }
       TtsEngineType.SHERPA_OFFLINE -> {
         if (needsSpeechModel) {
           require(sherpaReady) {
@@ -147,14 +198,22 @@ class SherpaTtsEngine(private val context: Context) {
           !needsSpeechModel -> TtsEngineType.SHERPA_OFFLINE
           online && systemEngine != null -> TtsEngineType.SYSTEM_NEURAL
           sherpaReady -> TtsEngineType.SHERPA_OFFLINE
+          cloneReady -> TtsEngineType.CLONE_ZERO_SHOT
           systemEngine != null -> TtsEngineType.SYSTEM_NEURAL
-          else -> throw IllegalStateException("Tidak ada mesin TTS online maupun model Sherpa offline yang siap.")
+          else -> throw IllegalStateException("Tidak ada mesin TTS online maupun model lokal yang siap.")
         }
       }
     }
 
+    val clonedRefAudio: Pair<FloatArray, Int>? = if (clonedVoice != null && File(clonedVoice.wavPath).exists()) {
+      AudioPostProcessor.readWavFileAsMonoFloat(File(clonedVoice.wavPath))
+    } else {
+      null
+    }
+    val acousticProfile = clonedVoice?.toAcousticProfile()
+
     val segments = mutableListOf<Pair<FloatArray, Boolean>>()
-    var sampleRate = 22050
+    var sampleRate = if (resolvedEngine == TtsEngineType.CLONE_ZERO_SHOT) 24000 else 22050
     var activeBackend = resolvedEngine
 
     expandedPerLine.forEachIndexed { idx, (line, steps) ->
@@ -190,66 +249,31 @@ class SherpaTtsEngine(private val context: Context) {
             if (cleanText.isNotBlank()) {
               val expressiveness = ((plan.noiseScale - 0.25f) / 0.75f).coerceIn(0.40f, 1.0f)
 
-              // Hybrid fallback inside synth() if systemEngine fails while Sherpa offline is available
-              var useSystemForPhrase = (activeBackend == TtsEngineType.SYSTEM_NEURAL && systemEngine != null)
-              val rawSystemSamples: FloatArray? = if (useSystemForPhrase) {
-                runCatching {
-                  val moodPitchNudge = when (step.mood) {
-                    ProsodyMood.SHOCK -> 1.08f
-                    ProsodyMood.QUESTION -> 1.06f
-                    ProsodyMood.CURIOUS -> 1.04f
-                    ProsodyMood.PARAGRAPH_END -> 0.94f
-                    ProsodyMood.WARM_GENTLE -> 0.96f
-                    ProsodyMood.STORY_CADENCE -> 1.00f
-                  }
-                  systemEngine!!.synthesizeToMonoFloat(
-                    text = cleanText,
-                    voiceName = systemVoiceName,
-                    pitch = (plan.basePitchFactor * moodPitchNudge).coerceIn(0.65f, 1.45f),
-                    speechRate = plan.speedFactor.coerceIn(0.60f, 1.55f),
-                    targetSampleRate = sampleRate,
-                  )
-                }.getOrElse { err ->
-                  if (engineType == TtsEngineType.HYBRID_AUTO && sherpaReady) {
-                    useSystemForPhrase = false
-                    activeBackend = TtsEngineType.SHERPA_OFFLINE
-                    null
-                  } else {
-                    throw err
-                  }
-                }
-              } else null
-
-              val processed = if (useSystemForPhrase && rawSystemSamples != null) {
-                AudioPostProcessor.processLine(
-                  rawSamples = rawSystemSamples,
-                  sampleRate = sampleRate,
-                  pitchFactor = 1.0f,
-                  eqPreset = step.line.eqPreset,
-                  reverbAmount = step.line.reverbAmount,
-                  prosodyMood = step.mood,
-                  expressiveness = expressiveness,
-                  usePitchContour = false,
-                  intonationRange = plan.intonationRange,
-                  emphasisSpans = plan.emphasisSpans,
-                  energyGain = plan.energyGain,
-                )
-              } else {
-                val tts = getOrCreateTts(
-                  voice = voice!!,
-                  noiseScale = plan.noiseScale,
-                  noiseScaleW = plan.noiseScaleW,
-                )
-                sampleRate = tts.sampleRate().takeIf { it > 0 } ?: 22050
-                val rawAudio = tts.generate(
-                  text = cleanText,
+              val processed = if (activeBackend == TtsEngineType.CLONE_ZERO_SHOT) {
+                val pocketTts = getOrCreatePocketTts(cloneModel!!)
+                sampleRate = pocketTts.sampleRate().takeIf { it > 0 } ?: 24000
+                val ref = clonedRefAudio!!
+                val genCfg = GenerationConfig(
+                  silenceScale = 0.16f,
+                  speed = plan.speedFactor.coerceIn(0.65f, 1.55f),
                   sid = 0,
-                  speed = plan.speedFactor.coerceIn(0.58f, 1.65f),
+                  referenceAudio = ref.first,
+                  referenceSampleRate = ref.second,
+                  referenceText = "",
+                  numSteps = 5,
+                  extra = emptyMap(),
                 )
+                val rawAudio = pocketTts.generateWithConfig(
+                  text = cleanText,
+                  config = genCfg,
+                )
+                // Keep cloned voice identity while applying emotion pitch curve & preset nuance
+                val presetOffset = (step.line.pitchFactor / step.line.preset.pitchFactor.coerceAtLeast(0.5f)).coerceIn(0.75f, 1.35f)
+                val emotionOffset = Math.pow(2.0, (plan.emotion.pitchSemitones / 12.0)).toFloat()
                 AudioPostProcessor.processLine(
                   rawSamples = trimTrailingSilence(rawAudio.samples, sampleRate),
                   sampleRate = sampleRate,
-                  pitchFactor = plan.basePitchFactor,
+                  pitchFactor = (presetOffset * emotionOffset).coerceIn(0.72f, 1.38f),
                   eqPreset = step.line.eqPreset,
                   reverbAmount = step.line.reverbAmount,
                   prosodyMood = step.mood,
@@ -259,6 +283,89 @@ class SherpaTtsEngine(private val context: Context) {
                   emphasisSpans = plan.emphasisSpans,
                   energyGain = plan.energyGain,
                 )
+              } else {
+                // Hybrid fallback inside synth() if systemEngine fails while Sherpa offline is available
+                var useSystemForPhrase = (activeBackend == TtsEngineType.SYSTEM_NEURAL && systemEngine != null)
+                val pitchCloneMul = if (acousticProfile != null) {
+                  AudioPostProcessor.computeClonedPitchMultiplier(acousticProfile)
+                } else {
+                  1.0f
+                }
+
+                val rawSystemSamples: FloatArray? = if (useSystemForPhrase) {
+                  runCatching {
+                    val moodPitchNudge = when (step.mood) {
+                      ProsodyMood.SHOCK -> 1.08f
+                      ProsodyMood.QUESTION -> 1.06f
+                      ProsodyMood.CURIOUS -> 1.04f
+                      ProsodyMood.PARAGRAPH_END -> 0.94f
+                      ProsodyMood.WARM_GENTLE -> 0.96f
+                      ProsodyMood.STORY_CADENCE -> 1.00f
+                    }
+                    systemEngine!!.synthesizeToMonoFloat(
+                      text = cleanText,
+                      voiceName = systemVoiceName,
+                      pitch = (plan.basePitchFactor * moodPitchNudge * pitchCloneMul).coerceIn(0.65f, 1.45f),
+                      speechRate = plan.speedFactor.coerceIn(0.60f, 1.55f),
+                      targetSampleRate = sampleRate,
+                    )
+                  }.getOrElse { err ->
+                    if (engineType == TtsEngineType.HYBRID_AUTO && sherpaReady) {
+                      useSystemForPhrase = false
+                      activeBackend = TtsEngineType.SHERPA_OFFLINE
+                      null
+                    } else {
+                      throw err
+                    }
+                  }
+                } else null
+
+                val baseProcessed = if (useSystemForPhrase && rawSystemSamples != null) {
+                  AudioPostProcessor.processLine(
+                    rawSamples = rawSystemSamples,
+                    sampleRate = sampleRate,
+                    pitchFactor = 1.0f,
+                    eqPreset = step.line.eqPreset,
+                    reverbAmount = step.line.reverbAmount,
+                    prosodyMood = step.mood,
+                    expressiveness = expressiveness,
+                    usePitchContour = false,
+                    intonationRange = plan.intonationRange,
+                    emphasisSpans = plan.emphasisSpans,
+                    energyGain = plan.energyGain,
+                  )
+                } else {
+                  val tts = getOrCreateTts(
+                    voice = voice!!,
+                    noiseScale = plan.noiseScale,
+                    noiseScaleW = plan.noiseScaleW,
+                  )
+                  sampleRate = tts.sampleRate().takeIf { it > 0 } ?: 22050
+                  val rawAudio = tts.generate(
+                    text = cleanText,
+                    sid = 0,
+                    speed = plan.speedFactor.coerceIn(0.58f, 1.65f),
+                  )
+                  AudioPostProcessor.processLine(
+                    rawSamples = trimTrailingSilence(rawAudio.samples, sampleRate),
+                    sampleRate = sampleRate,
+                    pitchFactor = (plan.basePitchFactor * pitchCloneMul).coerceIn(0.65f, 1.45f),
+                    eqPreset = step.line.eqPreset,
+                    reverbAmount = step.line.reverbAmount,
+                    prosodyMood = step.mood,
+                    expressiveness = expressiveness,
+                    usePitchContour = true,
+                    intonationRange = plan.intonationRange,
+                    emphasisSpans = plan.emphasisSpans,
+                    energyGain = plan.energyGain,
+                  )
+                }
+
+                if (acousticProfile != null) {
+                  AudioPostProcessor.applyAcousticVoiceProfile(baseProcessed, sampleRate, acousticProfile)
+                } else {
+                  baseProcessed
+                }
               }
 
               segments.add(processed to (step.postClausePauseMs == 0))
@@ -308,15 +415,18 @@ class SherpaTtsEngine(private val context: Context) {
     val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
     onProgress(1f, "Suara dialog selesai (${String.format(java.util.Locale.US, "%.1f", durationMs / 1000f)} dtk)")
 
+    val cloneTag = if (clonedVoice != null) " • Klon: ${clonedVoice.name}" else ""
     val engineUsedLabel = when {
       !needsSpeechModel -> "Sintesis DSP"
+      activeBackend == TtsEngineType.CLONE_ZERO_SHOT ->
+        "Kloning AI (Pocket)$cloneTag"
       engineType == TtsEngineType.HYBRID_AUTO && activeBackend == TtsEngineType.SHERPA_OFFLINE ->
-        "Hibrida • Lokal (${voice?.spec?.name ?: "Sherpa"})"
+        "Hibrida • Lokal (${voice?.spec?.name ?: "Sherpa"})$cloneTag"
       engineType == TtsEngineType.HYBRID_AUTO ->
-        "Hibrida • Google/HP"
+        "Hibrida • Google/HP$cloneTag"
       activeBackend == TtsEngineType.SHERPA_OFFLINE ->
-        voice?.spec?.name ?: "Sherpa-ONNX Lokal"
-      else -> "Google / Sistem HP"
+        "${voice?.spec?.name ?: "Sherpa-ONNX Lokal"}$cloneTag"
+      else -> "Google / Sistem HP$cloneTag"
     }
 
     return SynthesisResult(

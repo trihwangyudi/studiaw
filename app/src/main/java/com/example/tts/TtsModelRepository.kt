@@ -16,8 +16,11 @@ class TtsModelRepository(private val context: Context) {
 
   private val prefs = context.getSharedPreferences("studiaw_tts_prefs", Context.MODE_PRIVATE)
   private val modelsRoot = File(context.filesDir, "tts_models").apply { mkdirs() }
+  private val cloneModelsRoot = File(context.filesDir, "tts_clone_models").apply { mkdirs() }
+  private val clonedVoicesDir = File(context.filesDir, "cloned_voices").apply { mkdirs() }
   private val espeakDir = File(modelsRoot, "espeak-ng-data")
   private val customVoicesFile = File(modelsRoot, "custom_voices.json")
+  private val clonedVoicesFile = File(clonedVoicesDir, "cloned_voices.json")
 
   fun getEspeakDataDir(): File = espeakDir
 
@@ -48,6 +51,227 @@ class TtsModelRepository(private val context: Context) {
 
   fun saveSelectedSystemVoiceName(name: String) {
     prefs.edit().putString("selected_system_voice_name", name).apply()
+  }
+
+  fun getSelectedCloneModelId(): String {
+    return prefs.getString("selected_clone_model_id", DEFAULT_CLONE_MODEL_ID) ?: DEFAULT_CLONE_MODEL_ID
+  }
+
+  fun saveSelectedCloneModelId(id: String) {
+    prefs.edit().putString("selected_clone_model_id", id).apply()
+  }
+
+  fun getSelectedClonedVoiceId(): String? {
+    return prefs.getString("selected_cloned_voice_id", null)
+  }
+
+  fun saveSelectedClonedVoiceId(id: String?) {
+    prefs.edit().putString("selected_cloned_voice_id", id).apply()
+  }
+
+  fun createTempRecordingWavFile(): File {
+    return File(clonedVoicesDir, "rec_${System.currentTimeMillis()}.wav")
+  }
+
+  fun getClonedVoices(): List<ClonedVoiceProfile> {
+    if (!clonedVoicesFile.exists()) return emptyList()
+    return try {
+      val arr = JSONArray(clonedVoicesFile.readText())
+      buildList {
+        for (i in 0 until arr.length()) {
+          val o = arr.getJSONObject(i)
+          val wavPath = o.optString("wavPath", "")
+          if (wavPath.isNotBlank() && File(wavPath).exists()) {
+            val srcName = o.optString("sourceType", ClonedVoiceSourceType.FILE.name)
+            val srcType = ClonedVoiceSourceType.entries.firstOrNull { it.name == srcName }
+              ?: ClonedVoiceSourceType.FILE
+            add(
+              ClonedVoiceProfile(
+                id = o.getString("id"),
+                name = o.getString("name"),
+                sourceType = srcType,
+                sourceLabel = o.optString("sourceLabel", "Audio"),
+                wavPath = wavPath,
+                sampleRate = o.optInt("sampleRate", AudioFileDecoder.TARGET_CLONE_SAMPLE_RATE),
+                durationMs = o.optLong("durationMs", 0L),
+                estimatedF0Hz = o.optDouble("estimatedF0Hz", 165.0).toFloat(),
+                warmthScore = o.optDouble("warmthScore", 0.50).toFloat(),
+                brightnessScore = o.optDouble("brightnessScore", 0.50).toFloat(),
+                rmsLevel = o.optDouble("rmsLevel", 0.16).toFloat(),
+                createdAtMs = o.optLong("createdAtMs", System.currentTimeMillis()),
+              )
+            )
+          }
+        }
+      }
+    } catch (_: Exception) {
+      emptyList()
+    }
+  }
+
+  fun saveClonedVoiceFromUri(uri: Uri, requestedName: String?): ClonedVoiceProfile {
+    val fileLabel = queryFileName(uri)?.takeIf { it.isNotBlank() } ?: "audio_referensi"
+    val decoded = AudioFileDecoder.decodeUriToReferenceAudio(context, uri)
+    val id = "clone_${System.currentTimeMillis()}"
+    val destWav = File(clonedVoicesDir, "$id.wav")
+    AudioPostProcessor.writeWavFile(decoded.samples, decoded.sampleRate, destWav)
+
+    val cleanName = requestedName?.trim()?.takeIf { it.isNotBlank() }
+      ?: fileLabel.substringBeforeLast('.').take(28).ifBlank { "Suara Impor" }
+
+    return registerClonedVoiceProfile(
+      id = id,
+      name = cleanName,
+      sourceType = ClonedVoiceSourceType.FILE,
+      sourceLabel = fileLabel,
+      wavFile = destWav,
+      decoded = decoded,
+    )
+  }
+
+  fun saveRecordedClonedVoice(
+    recordedWavFile: File,
+    decoded: AudioFileDecoder.DecodedReferenceAudio,
+    requestedName: String,
+  ): ClonedVoiceProfile {
+    val id = "clone_${System.currentTimeMillis()}"
+    val destWav = File(clonedVoicesDir, "$id.wav")
+    if (recordedWavFile.absolutePath != destWav.absolutePath) {
+      if (!recordedWavFile.renameTo(destWav)) {
+        recordedWavFile.copyTo(destWav, overwrite = true)
+        recordedWavFile.delete()
+      }
+    }
+    val cleanName = requestedName.trim().ifBlank { "Rekaman Suara" }
+    return registerClonedVoiceProfile(
+      id = id,
+      name = cleanName,
+      sourceType = ClonedVoiceSourceType.RECORDING,
+      sourceLabel = "Mikrofon HP",
+      wavFile = destWav,
+      decoded = decoded,
+    )
+  }
+
+  private fun registerClonedVoiceProfile(
+    id: String,
+    name: String,
+    sourceType: ClonedVoiceSourceType,
+    sourceLabel: String,
+    wavFile: File,
+    decoded: AudioFileDecoder.DecodedReferenceAudio,
+  ): ClonedVoiceProfile {
+    val item = ClonedVoiceProfile(
+      id = id,
+      name = name,
+      sourceType = sourceType,
+      sourceLabel = sourceLabel,
+      wavPath = wavFile.absolutePath,
+      sampleRate = decoded.sampleRate,
+      durationMs = decoded.durationMs,
+      estimatedF0Hz = decoded.profile.estimatedF0Hz,
+      warmthScore = decoded.profile.warmthScore,
+      brightnessScore = decoded.profile.brightnessScore,
+      rmsLevel = decoded.profile.rmsLevel,
+    )
+    val updated = listOf(item) + getClonedVoices()
+    persistClonedVoices(updated)
+    saveSelectedClonedVoiceId(item.id)
+    return item
+  }
+
+  fun deleteClonedVoice(voiceId: String) {
+    val current = getClonedVoices()
+    current.firstOrNull { it.id == voiceId }?.let { runCatching { File(it.wavPath).delete() } }
+    val remaining = current.filterNot { it.id == voiceId }
+    persistClonedVoices(remaining)
+    if (getSelectedClonedVoiceId() == voiceId) {
+      saveSelectedClonedVoiceId(remaining.firstOrNull()?.id)
+    }
+  }
+
+  private fun persistClonedVoices(list: List<ClonedVoiceProfile>) {
+    val arr = JSONArray()
+    list.forEach { v ->
+      arr.put(
+        JSONObject().apply {
+          put("id", v.id)
+          put("name", v.name)
+          put("sourceType", v.sourceType.name)
+          put("sourceLabel", v.sourceLabel)
+          put("wavPath", v.wavPath)
+          put("sampleRate", v.sampleRate)
+          put("durationMs", v.durationMs)
+          put("estimatedF0Hz", v.estimatedF0Hz.toDouble())
+          put("warmthScore", v.warmthScore.toDouble())
+          put("brightnessScore", v.brightnessScore.toDouble())
+          put("rmsLevel", v.rmsLevel.toDouble())
+          put("createdAtMs", v.createdAtMs)
+        }
+      )
+    }
+    clonedVoicesFile.writeText(arr.toString())
+  }
+
+  fun getAllCloneModelStates(): List<InstalledCloneModelState> {
+    return BUILTIN_CLONE_MODELS.map { spec ->
+      val dir = File(cloneModelsRoot, spec.id)
+      var totalBytes = 0L
+      val allPresent = spec.files.all { f ->
+        val local = File(dir, f.fileName)
+        val ok = local.exists() && local.length() > 1_000L
+        if (ok) totalBytes += local.length()
+        ok
+      }
+      InstalledCloneModelState(
+        spec = spec,
+        isInstalled = allPresent,
+        installDir = dir.absolutePath,
+        sizeBytes = totalBytes,
+      )
+    }
+  }
+
+  fun downloadCloneModel(
+    spec: TtsCloneModelSpec,
+    onProgress: (Float, String) -> Unit,
+  ) {
+    val dir = File(cloneModelsRoot, spec.id).apply { mkdirs() }
+    val totalMb = spec.files.sumOf { it.approxSizeMb.toDouble() }.toFloat().coerceAtLeast(1f)
+    var completedMb = 0f
+
+    spec.files.forEachIndexed { idx, fileSpec ->
+      val dest = File(dir, fileSpec.fileName)
+      if (dest.exists() && dest.length() > 1_000L) {
+        completedMb += fileSpec.approxSizeMb
+        onProgress((completedMb / totalMb).coerceIn(0f, 0.99f), "${fileSpec.fileName} sudah ada…")
+      } else {
+        val tmp = File(dir, "${fileSpec.fileName}.tmp")
+        try {
+          downloadUrlToFile(fileSpec.url, tmp) { p ->
+            val overall = ((completedMb + fileSpec.approxSizeMb * p) / totalMb).coerceIn(0f, 0.99f)
+            onProgress(
+              overall,
+              "Mengunduh ${spec.name} (${idx + 1}/${spec.files.size}): ${fileSpec.fileName} (${(p * 100).toInt()}%)…",
+            )
+          }
+          if (dest.exists()) dest.delete()
+          if (!tmp.renameTo(dest)) {
+            tmp.copyTo(dest, overwrite = true)
+            tmp.delete()
+          }
+          completedMb += fileSpec.approxSizeMb
+        } catch (t: Throwable) {
+          tmp.delete()
+          throw t
+        }
+      }
+    }
+    onProgress(1f, "${spec.name} siap dipakai kloning suara!")
+  }
+
+  fun deleteCloneModel(modelId: String) {
+    File(cloneModelsRoot, modelId).deleteRecursively()
   }
 
   fun loadDialogueDraft(): List<DialogueLine> {
@@ -396,8 +620,31 @@ class TtsModelRepository(private val context: Context) {
 
   companion object {
     const val DEFAULT_VOICE_ID = "piper_id_news"
+    const val DEFAULT_CLONE_MODEL_ID = "pocket_tts_int8"
     const val ESPEAK_DATA_ZIP_URL =
       "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/espeak-ng-data.zip"
+
+    private const val POCKET_BASE_URL =
+      "https://huggingface.co/csukuangfj2/sherpa-onnx-pocket-tts-int8-2026-01-26/resolve/main"
+
+    val BUILTIN_CLONE_MODELS = listOf(
+      TtsCloneModelSpec(
+        id = DEFAULT_CLONE_MODEL_ID,
+        name = "Pocket TTS Int8 (Zero-Shot Cloning)",
+        architectureLabel = "Kyutai Pocket TTS • ONNX Int8",
+        description = "Model kloning suara zero-shot ringan berbasis audio referensi 3–14 detik (WAV/MP3/M4A/Mikrofon). Sangat natural untuk Inggris & multibahasa.",
+        approxSizeMb = 189,
+        files = listOf(
+          TtsCloneModelFile("vocab.json", "$POCKET_BASE_URL/vocab.json", 0.08f),
+          TtsCloneModelFile("token_scores.json", "$POCKET_BASE_URL/token_scores.json", 0.12f),
+          TtsCloneModelFile("lm_flow.int8.onnx", "$POCKET_BASE_URL/lm_flow.int8.onnx", 9.5f),
+          TtsCloneModelFile("text_conditioner.onnx", "$POCKET_BASE_URL/text_conditioner.onnx", 15.63f),
+          TtsCloneModelFile("decoder.int8.onnx", "$POCKET_BASE_URL/decoder.int8.onnx", 21.64f),
+          TtsCloneModelFile("encoder.onnx", "$POCKET_BASE_URL/encoder.onnx", 69.34f),
+          TtsCloneModelFile("lm_main.int8.onnx", "$POCKET_BASE_URL/lm_main.int8.onnx", 72.80f),
+        ),
+      ),
+    )
 
     val BUILTIN_VOICES = listOf(
       TtsVoiceSpec(

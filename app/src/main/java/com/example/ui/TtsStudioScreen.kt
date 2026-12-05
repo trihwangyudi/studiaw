@@ -68,6 +68,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.tts.ClonedVoiceProfile
 import com.example.tts.DialogueLine
 import com.example.tts.InstalledVoiceState
 import com.example.tts.ModelDownloadPhase
@@ -92,6 +93,15 @@ fun TtsStudioScreen(
   onPickCustomTokens: () -> Unit,
   onConfirmImportCustomModel: (String) -> Unit,
   onClearPendingCustomFiles: () -> Unit,
+  onStartCloneRecording: () -> Unit,
+  onStopAndSaveCloneRecording: (String) -> Unit,
+  onCancelCloneRecording: () -> Unit,
+  onPickCloneAudioFile: () -> Unit,
+  onSelectClonedVoice: (String) -> Unit,
+  onDeleteClonedVoice: (String) -> Unit,
+  onTogglePlayClonedVoice: (ClonedVoiceProfile) -> Unit,
+  onDownloadCloneModel: (String) -> Unit,
+  onDeleteCloneModel: (String) -> Unit,
   onAddLine: (VoiceCharacterPreset) -> Unit,
   onAddSfxLine: () -> Unit,
   onRemoveLine: (String) -> Unit,
@@ -109,7 +119,7 @@ fun TtsStudioScreen(
 ) {
   val isDownloading = ttsState.downloadPhase is ModelDownloadPhase.Downloading
   val isGenerating = ttsState.synthesisPhase is TtsSynthesisPhase.Generating
-  val isBusy = isDownloading || isGenerating
+  val isBusy = isDownloading || isGenerating || ttsState.recordingStatus.isRecording
 
   var showQuickScriptDialog by remember { mutableStateOf(false) }
   var quickScriptText by remember { mutableStateOf("") }
@@ -172,6 +182,20 @@ fun TtsStudioScreen(
             onDismissDownloadError = onDismissDownloadError,
             onOpenCustomImport = { showCustomImportDialog = true },
           )
+          VoiceCloningCard(
+            ttsState = ttsState,
+            isBusy = isBusy,
+            onStartRecording = onStartCloneRecording,
+            onStopAndSaveRecording = onStopAndSaveCloneRecording,
+            onCancelRecording = onCancelCloneRecording,
+            onPickAudioFile = onPickCloneAudioFile,
+            onSelectClonedVoice = onSelectClonedVoice,
+            onDeleteClonedVoice = onDeleteClonedVoice,
+            onTogglePlayClonedVoice = onTogglePlayClonedVoice,
+            onDownloadCloneModel = onDownloadCloneModel,
+            onDeleteCloneModel = onDeleteCloneModel,
+            onSwitchToCloneEngine = { onSelectEngineType(TtsEngineType.CLONE_ZERO_SHOT) },
+          )
           SynthesisOutputCard(
             ttsState = ttsState,
             isBusy = isBusy,
@@ -203,6 +227,20 @@ fun TtsStudioScreen(
             onDeleteVoice = onDeleteVoice,
             onDismissDownloadError = onDismissDownloadError,
             onOpenCustomImport = { showCustomImportDialog = true },
+          )
+          VoiceCloningCard(
+            ttsState = ttsState,
+            isBusy = isBusy,
+            onStartRecording = onStartCloneRecording,
+            onStopAndSaveRecording = onStopAndSaveCloneRecording,
+            onCancelRecording = onCancelCloneRecording,
+            onPickAudioFile = onPickCloneAudioFile,
+            onSelectClonedVoice = onSelectClonedVoice,
+            onDeleteClonedVoice = onDeleteClonedVoice,
+            onTogglePlayClonedVoice = onTogglePlayClonedVoice,
+            onDownloadCloneModel = onDownloadCloneModel,
+            onDeleteCloneModel = onDeleteCloneModel,
+            onSwitchToCloneEngine = { onSelectEngineType(TtsEngineType.CLONE_ZERO_SHOT) },
           )
           DialogueHeaderCard(
             lineCount = ttsState.dialogueLines.size,
@@ -388,19 +426,25 @@ private fun VoiceModelManagerCard(
   var catalogExpanded by rememberSaveable { mutableStateOf(false) }
   var systemVoicesExpanded by rememberSaveable { mutableStateOf(false) }
   val engineType = ttsState.engineType
-  val isSystemSectionVisible = engineType != TtsEngineType.SHERPA_OFFLINE
-  val isSherpaSectionVisible = engineType != TtsEngineType.SYSTEM_NEURAL
+  val isSystemSectionVisible = engineType == TtsEngineType.SYSTEM_NEURAL || engineType == TtsEngineType.HYBRID_AUTO
+  val isSherpaSectionVisible = engineType == TtsEngineType.SHERPA_OFFLINE || engineType == TtsEngineType.HYBRID_AUTO
   val selectedSherpa = ttsState.selectedVoice
   val sherpaReady = selectedSherpa?.isInstalled == true
+  val cloneModelReady = ttsState.selectedCloneModel?.isInstalled == true
+  val cloneProfileReady = ttsState.selectedClonedVoice != null
   val systemReady = !ttsState.systemTtsLoading
 
   val isSelectedReady = when (engineType) {
     TtsEngineType.HYBRID_AUTO -> sherpaReady || systemReady
     TtsEngineType.SYSTEM_NEURAL -> systemReady
     TtsEngineType.SHERPA_OFFLINE -> sherpaReady
+    TtsEngineType.CLONE_ZERO_SHOT -> cloneModelReady && cloneProfileReady
   }
 
   val statusLabel = when {
+    engineType == TtsEngineType.CLONE_ZERO_SHOT && cloneModelReady && cloneProfileReady -> "Kloning Siap"
+    engineType == TtsEngineType.CLONE_ZERO_SHOT && !cloneModelReady -> "Unduh Model"
+    engineType == TtsEngineType.CLONE_ZERO_SHOT -> "Pilih Sampel"
     engineType == TtsEngineType.HYBRID_AUTO && sherpaReady -> "Hibrida Siap"
     engineType == TtsEngineType.HYBRID_AUTO && systemReady -> "Online Siap"
     engineType == TtsEngineType.SYSTEM_NEURAL && ttsState.systemTtsLoading -> "Memuat…"
@@ -412,7 +456,7 @@ private fun VoiceModelManagerCard(
   val activeSubtitle = when (engineType) {
     TtsEngineType.HYBRID_AUTO -> {
       val sys = ttsState.selectedSystemVoice?.label?.substringBefore(" [") ?: "Google/HP"
-      val loc = if (sherpaReady) selectedSherpa?.spec?.name ?: "Sherpa" else "Lokal belum diunduh"
+      val loc = if (sherpaReady) selectedSherpa.spec.name else "Lokal belum diunduh"
       "Online: $sys • Fallback: $loc"
     }
     TtsEngineType.SYSTEM_NEURAL -> ttsState.selectedSystemVoice?.label ?: if (ttsState.systemTtsLoading) {
@@ -421,6 +465,10 @@ private fun VoiceModelManagerCard(
       "Suara Indonesia Default HP"
     }
     TtsEngineType.SHERPA_OFFLINE -> selectedSherpa?.spec?.name ?: "Belum ada suara dipilih"
+    TtsEngineType.CLONE_ZERO_SHOT -> {
+      val cName = ttsState.selectedClonedVoice?.name ?: "Belum ada profil suara kloning"
+      "Pocket TTS Zero-Shot • $cName"
+    }
   }
 
   Card(
@@ -446,6 +494,7 @@ private fun VoiceModelManagerCard(
                 TtsEngineType.HYBRID_AUTO -> "Mesin Hibrida (Online + Prosodi Lokal)"
                 TtsEngineType.SYSTEM_NEURAL -> "Mesin Suara Organik (Google / HP)"
                 TtsEngineType.SHERPA_OFFLINE -> "Mesin Prosodi Lokal (Sherpa-ONNX)"
+                TtsEngineType.CLONE_ZERO_SHOT -> "Kloning Suara AI (Pocket TTS)"
               },
               style = MaterialTheme.typography.titleMedium,
             )
@@ -471,30 +520,39 @@ private fun VoiceModelManagerCard(
         }
       }
 
-      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        val modes = listOf(
+      val modeRows = listOf(
+        listOf(
           Triple(TtsEngineType.HYBRID_AUTO, "Hibrida", "engine_hybrid_auto_button"),
           Triple(TtsEngineType.SYSTEM_NEURAL, "Google/HP", "engine_system_neural_button"),
+        ),
+        listOf(
           Triple(TtsEngineType.SHERPA_OFFLINE, "Sherpa Lokal", "engine_sherpa_offline_button"),
-        )
-        modes.forEach { (modeType, shortTitle, tag) ->
-          if (engineType == modeType) {
-            FilledTonalButton(
-              onClick = { onSelectEngineType(modeType) },
-              enabled = !isBusy,
-              contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-              modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag(tag),
-            ) {
-              Text(shortTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-          } else {
-            OutlinedButton(
-              onClick = { onSelectEngineType(modeType) },
-              enabled = !isBusy,
-              contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-              modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag(tag),
-            ) {
-              Text(shortTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+          Triple(TtsEngineType.CLONE_ZERO_SHOT, "Kloning AI", "engine_clone_zero_shot_button"),
+        ),
+      )
+      Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        modeRows.forEach { rowModes ->
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            rowModes.forEach { (modeType, shortTitle, tag) ->
+              if (engineType == modeType) {
+                FilledTonalButton(
+                  onClick = { onSelectEngineType(modeType) },
+                  enabled = !isBusy,
+                  contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                  modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag(tag),
+                ) {
+                  Text(shortTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+              } else {
+                OutlinedButton(
+                  onClick = { onSelectEngineType(modeType) },
+                  enabled = !isBusy,
+                  contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                  modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag(tag),
+                ) {
+                  Text(shortTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+              }
             }
           }
         }
@@ -505,10 +563,44 @@ private fun VoiceModelManagerCard(
           TtsEngineType.HYBRID_AUTO -> "Otomatis pakai Google/HP saat online, lalu fallback mulus ke mesin prosodi lokal Sherpa-ONNX saat offline dengan 1 skrip yang sama."
           TtsEngineType.SYSTEM_NEURAL -> "Memecah kalimat menjadi frasa 3–8 kata dan dikirim per frasa ke suara Cowok/Cewek Google/HP."
           TtsEngineType.SHERPA_OFFLINE -> "Full lokal offline: pemecah frasa 3–8 kata, kurva semitone otomatis (? ! ... kata penting), multiplier emosi, & sambungan crossfade."
+          TtsEngineType.CLONE_ZERO_SHOT -> "Kloning suara zero-shot offline memakai model Pocket TTS ONNX + sampel rekaman/file audio Anda, lengkap dengan kontrol emosi & prosodi."
         },
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
+
+      when (val dl = ttsState.downloadPhase) {
+        is ModelDownloadPhase.Downloading -> {
+          Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+              Text(dl.label, style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
+              Text("${(dl.progress * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
+            }
+            LinearProgressIndicator(
+              progress = { dl.progress },
+              modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
+            )
+          }
+        }
+        is ModelDownloadPhase.Error -> {
+          Surface(color = MaterialTheme.colorScheme.errorContainer, shape = MaterialTheme.shapes.medium) {
+            Row(
+              modifier = Modifier.fillMaxWidth().padding(10.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+              Text(
+                text = dl.message,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+                modifier = Modifier.weight(1f),
+              )
+              TextButton(onClick = onDismissDownloadError) { Text("Tutup") }
+            }
+          }
+        }
+        ModelDownloadPhase.Idle -> Unit
+      }
 
       if (isSystemSectionVisible) {
         Row(
@@ -593,39 +685,6 @@ private fun VoiceModelManagerCard(
             Spacer(Modifier.width(8.dp))
             Text("Unduh ${selectedSherpa.spec.name} (~${selectedSherpa.spec.approxSizeMb} MB)")
           }
-        }
-
-        when (val dl = ttsState.downloadPhase) {
-          is ModelDownloadPhase.Downloading -> {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-              Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(dl.label, style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
-                Text("${(dl.progress * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
-              }
-              LinearProgressIndicator(
-                progress = { dl.progress },
-                modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
-              )
-            }
-          }
-          is ModelDownloadPhase.Error -> {
-            Surface(color = MaterialTheme.colorScheme.errorContainer, shape = MaterialTheme.shapes.medium) {
-              Row(
-                modifier = Modifier.fillMaxWidth().padding(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-              ) {
-                Text(
-                  text = dl.message,
-                  style = MaterialTheme.typography.bodySmall,
-                  color = MaterialTheme.colorScheme.onErrorContainer,
-                  modifier = Modifier.weight(1f),
-                )
-                TextButton(onClick = onDismissDownloadError) { Text("Tutup") }
-              }
-            }
-          }
-          ModelDownloadPhase.Idle -> Unit
         }
 
         Surface(
@@ -877,10 +936,12 @@ private fun SynthesisOutputCard(
 ) {
   val sherpaReady = ttsState.selectedVoice?.isInstalled == true
   val systemReady = !ttsState.systemTtsLoading
+  val cloneReady = ttsState.selectedCloneModel?.isInstalled == true && ttsState.selectedClonedVoice != null
   val hasReadyModel = when (ttsState.engineType) {
     TtsEngineType.SYSTEM_NEURAL -> systemReady
     TtsEngineType.SHERPA_OFFLINE -> sherpaReady
     TtsEngineType.HYBRID_AUTO -> sherpaReady || systemReady
+    TtsEngineType.CLONE_ZERO_SHOT -> cloneReady
   }
   val nonBlankLines = ttsState.dialogueLines.filter { it.text.isNotBlank() }
   val isSfxOnly = nonBlankLines.isNotEmpty() && nonBlankLines.all { SherpaTtsEngine.isSfxLine(it) }
@@ -906,17 +967,31 @@ private fun SynthesisOutputCard(
       ) {
         Icon(Icons.Default.RecordVoiceOver, contentDescription = null)
         Spacer(Modifier.width(8.dp))
-        Text(if (isSfxOnly) "Buat Suara Sintesis / SFX (.wav)" else "Buat Suara Dialog (.wav)")
+        Text(
+          when {
+            isSfxOnly -> "Buat Suara Sintesis / SFX (.wav)"
+            ttsState.engineType == TtsEngineType.CLONE_ZERO_SHOT -> "Render Dubbing Suara Kloning (.wav)"
+            ttsState.selectedClonedVoice != null -> "Buat Suara (+ Timbre ${ttsState.selectedClonedVoice?.name})"
+            else -> "Buat Suara Dialog (.wav)"
+          }
+        )
       }
 
       if (!hasReadyModel && !isSfxOnly) {
-        val isWaitingSystem = ttsState.engineType != TtsEngineType.SHERPA_OFFLINE && ttsState.systemTtsLoading
-        Text(
-          text = if (isWaitingSystem) {
-            "Sedang memuat mesin suara Google / Sistem HP…"
-          } else {
+        val isWaitingSystem = ttsState.engineType != TtsEngineType.SHERPA_OFFLINE &&
+          ttsState.engineType != TtsEngineType.CLONE_ZERO_SHOT &&
+          ttsState.systemTtsLoading
+        val helpMsg = when {
+          isWaitingSystem -> "Sedang memuat mesin suara Google / Sistem HP…"
+          ttsState.engineType == TtsEngineType.CLONE_ZERO_SHOT && ttsState.selectedCloneModel?.isInstalled != true ->
+            "Unduh Model Pocket TTS (~189 MB) di kartu Studio Kloning Suara untuk menjalankan kloning AI."
+          ttsState.engineType == TtsEngineType.CLONE_ZERO_SHOT ->
+            "Rekam atau impor file audio (.wav/.mp3/.m4a) lalu pilih profil suara kloning."
+          else ->
             "Unduh atau impor model suara lokal di bagian atas untuk baris ucapan, atau pakai Hibrida / Google HP."
-          },
+        }
+        Text(
+          text = helpMsg,
           style = MaterialTheme.typography.bodySmall,
           color = if (isWaitingSystem) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
         )

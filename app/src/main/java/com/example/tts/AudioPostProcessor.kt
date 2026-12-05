@@ -76,6 +76,41 @@ object AudioPostProcessor {
   }
 
   /**
+   * Computes a natural pitch multiplier aligning synthesized voice baseline (~185 Hz neutral)
+   * toward a cloned speaker's analyzed fundamental frequency F0 (clamped cleanly to avoid artifacts).
+   */
+  fun computeClonedPitchMultiplier(
+    profile: AcousticVoiceProfile,
+    sourceNominalF0Hz: Float = 185f,
+  ): Float {
+    val targetF0 = profile.estimatedF0Hz.coerceIn(78f, 320f)
+    return (targetF0 / sourceNominalF0Hz.coerceAtLeast(80f)).coerceIn(0.70f, 1.38f)
+  }
+
+  /**
+   * Transfers the cloned speaker's spectral warmth (low band) and airiness/brightness (high band)
+   * onto synthesized speech so Indonesian / system / local dubbing matches the cloned voice timbre.
+   */
+  fun applyAcousticVoiceProfile(
+    samples: FloatArray,
+    sampleRate: Int,
+    profile: AcousticVoiceProfile,
+  ): FloatArray {
+    if (samples.isEmpty()) return samples
+    val warmthDeltaDb = ((profile.warmthScore - 0.50f) * 11.0).coerceIn(-4.5, 5.5)
+    val brightDeltaDb = ((profile.brightnessScore - 0.50f) * 10.0).coerceIn(-4.5, 5.0)
+    val lowShelf = Biquad.lowShelf(sampleRate, 220.0, warmthDeltaDb)
+    val highShelf = Biquad.highShelf(sampleRate, 3000.0, brightDeltaDb)
+
+    val out = FloatArray(samples.size)
+    for (i in samples.indices) {
+      val s1 = lowShelf.process(samples[i])
+      out[i] = highShelf.process(s1).coerceIn(-0.98f, 0.98f)
+    }
+    return out
+  }
+
+  /**
    * Concatenates audio buffers with optional raised-cosine crossfade between adjacent speech phrases
    * so chunked phrase synthesis joins smoothly without clicks or abrupt cuts.
    */
