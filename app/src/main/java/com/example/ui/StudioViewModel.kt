@@ -78,8 +78,18 @@ data class TtsUiState(
   val selectedClonedVoice: ClonedVoiceProfile?
     get() = selectedClonedVoiceId?.let { id -> clonedVoices.firstOrNull { it.id == id } }
 
+  val hasIndonesianSystemVoice: Boolean
+    get() = systemVoices.any {
+      it.localeTag.startsWith("id", ignoreCase = true) ||
+        it.localeTag.startsWith("in", ignoreCase = true)
+    }
+
   val selectedSystemVoice: SystemVoiceInfo?
-    get() = systemVoices.firstOrNull { it.name == selectedSystemVoiceName } ?: systemVoices.firstOrNull()
+    get() = systemVoices.firstOrNull { it.name == selectedSystemVoiceName }
+      ?: systemVoices.firstOrNull {
+        it.localeTag.startsWith("id", ignoreCase = true) ||
+          it.localeTag.startsWith("in", ignoreCase = true)
+      }
 }
 
 data class StudioUiState(
@@ -530,38 +540,33 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     _ttsState.update { it.copy(selectedSystemVoiceName = voiceName) }
   }
 
+  private fun isIndonesianLocale(localeTag: String): Boolean {
+    return localeTag.startsWith("id", ignoreCase = true) ||
+      localeTag.startsWith("in", ignoreCase = true)
+  }
+
   fun refreshSystemVoices() {
     _ttsState.update { it.copy(systemTtsLoading = true) }
     viewModelScope.launch(Dispatchers.IO) {
       val loaded = runCatching { systemTtsEngine.loadAvailableVoices() }.getOrDefault(emptyList())
       val stored = _ttsState.value.selectedSystemVoiceName
-      val chosen = if (!stored.isNullOrBlank() && loaded.any { it.name == stored }) {
-        stored
+      val storedVoice = stored?.let { name -> loaded.firstOrNull { it.name == name } }
+      val chosen = if (storedVoice != null && isIndonesianLocale(storedVoice.localeTag)) {
+        storedVoice.name
       } else {
-        loaded.firstOrNull {
-          (it.localeTag.startsWith("id", ignoreCase = true) || it.localeTag.startsWith("in", ignoreCase = true)) &&
-            it.isLocal && it.isLikelyMale
-        }?.name
-          ?: loaded.firstOrNull {
-            (it.localeTag.startsWith("id", ignoreCase = true) || it.localeTag.startsWith("in", ignoreCase = true)) &&
-              it.isLikelyMale
-          }?.name
-          ?: loaded.firstOrNull {
-            (it.localeTag.startsWith("id", ignoreCase = true) || it.localeTag.startsWith("in", ignoreCase = true)) &&
-              it.isLocal
-          }?.name
-          ?: loaded.firstOrNull()?.name
+        loaded.firstOrNull { isIndonesianLocale(it.localeTag) && it.isLocal && it.isLikelyMale }?.name
+          ?: loaded.firstOrNull { isIndonesianLocale(it.localeTag) && it.isLikelyMale }?.name
+          ?: loaded.firstOrNull { isIndonesianLocale(it.localeTag) && it.isLocal }?.name
+          ?: loaded.firstOrNull { isIndonesianLocale(it.localeTag) }?.name
       }
-      if (!chosen.isNullOrBlank()) {
-        ttsRepo.saveSelectedSystemVoiceName(chosen)
-      }
+      ttsRepo.saveSelectedSystemVoiceName(chosen)
       _ttsState.update { state ->
         val fallbackToSherpa = loaded.isEmpty() &&
           state.engineType == TtsEngineType.SYSTEM_NEURAL &&
           state.selectedVoice?.isInstalled == true
         state.copy(
           systemVoices = loaded,
-          selectedSystemVoiceName = chosen ?: state.selectedSystemVoiceName,
+          selectedSystemVoiceName = chosen,
           systemTtsLoading = false,
           engineType = if (fallbackToSherpa) TtsEngineType.SHERPA_OFFLINE else state.engineType,
         )

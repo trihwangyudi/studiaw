@@ -158,10 +158,10 @@ data class DialogueLine(
 }
 
 enum class TtsEngineType(val label: String) {
-  HYBRID_AUTO("Hibrida (Auto)"),
-  SYSTEM_NEURAL("Google / Sistem HP"),
-  SHERPA_OFFLINE("Sherpa-ONNX Lokal"),
-  CLONE_ZERO_SHOT("Kloning AI (Pocket)"),
+  HYBRID_AUTO("Hibrida Indo"),
+  SYSTEM_NEURAL("Google Indo (HP)"),
+  SHERPA_OFFLINE("Sherpa Indo (Lokal)"),
+  CLONE_ZERO_SHOT("Pocket AI (Inggris)"),
 }
 
 data class AcousticVoiceProfile(
@@ -169,7 +169,13 @@ data class AcousticVoiceProfile(
   val warmthScore: Float = 0.50f,
   val brightnessScore: Float = 0.50f,
   val rmsLevel: Float = 0.16f,
-)
+  val spectralBandsDb: List<Float> = DEFAULT_SPECTRAL_BANDS_DB,
+) {
+  companion object {
+    val BAND_FREQUENCIES_HZ = floatArrayOf(110f, 230f, 440f, 780f, 1300f, 2150f, 3400f, 5200f)
+    val DEFAULT_SPECTRAL_BANDS_DB = listOf(-4f, 0f, 1.5f, 0f, -1.5f, -4f, -8f, -12f)
+  }
+}
 
 enum class ClonedVoiceSourceType(val label: String) {
   RECORDING("Rekaman Mik"),
@@ -188,6 +194,7 @@ data class ClonedVoiceProfile(
   val warmthScore: Float = 0.50f,
   val brightnessScore: Float = 0.50f,
   val rmsLevel: Float = 0.16f,
+  val spectralBandsDb: List<Float> = AcousticVoiceProfile.DEFAULT_SPECTRAL_BANDS_DB,
   val createdAtMs: Long = System.currentTimeMillis(),
 ) {
   fun toAcousticProfile(): AcousticVoiceProfile = AcousticVoiceProfile(
@@ -195,6 +202,11 @@ data class ClonedVoiceProfile(
     warmthScore = warmthScore,
     brightnessScore = brightnessScore,
     rmsLevel = rmsLevel,
+    spectralBandsDb = if (spectralBandsDb.size == AcousticVoiceProfile.BAND_FREQUENCIES_HZ.size) {
+      spectralBandsDb
+    } else {
+      AcousticVoiceProfile.DEFAULT_SPECTRAL_BANDS_DB
+    },
   )
 }
 

@@ -76,7 +76,7 @@ object AudioPostProcessor {
   }
 
   /**
-   * Computes a natural pitch multiplier aligning synthesized voice baseline (~185 Hz neutral)
+   * Computes a natural pitch multiplier aligning measured synthesized voice F0
    * toward a cloned speaker's analyzed fundamental frequency F0 (clamped cleanly to avoid artifacts).
    */
   fun computeClonedPitchMultiplier(
@@ -84,28 +84,51 @@ object AudioPostProcessor {
     sourceNominalF0Hz: Float = 185f,
   ): Float {
     val targetF0 = profile.estimatedF0Hz.coerceIn(78f, 320f)
-    return (targetF0 / sourceNominalF0Hz.coerceAtLeast(80f)).coerceIn(0.70f, 1.38f)
+    return (targetF0 / sourceNominalF0Hz.coerceAtLeast(80f)).coerceIn(0.68f, 1.42f)
   }
 
   /**
-   * Transfers the cloned speaker's spectral warmth (low band) and airiness/brightness (high band)
-   * onto synthesized speech so Indonesian / system / local dubbing matches the cloned voice timbre.
+   * Transfers the cloned speaker's 8-band vocal-tract spectral envelope (110Hz..5200Hz),
+   * warmth, and brightness onto Indonesian synthesized speech so native Indonesian
+   * pronunciation & accent are preserved while taking on the cloned speaker's timbre.
    */
   fun applyAcousticVoiceProfile(
     samples: FloatArray,
     sampleRate: Int,
     profile: AcousticVoiceProfile,
+    sourceProfile: AcousticVoiceProfile? = null,
   ): FloatArray {
     if (samples.isEmpty()) return samples
-    val warmthDeltaDb = ((profile.warmthScore - 0.50f) * 11.0).coerceIn(-4.5, 5.5)
-    val brightDeltaDb = ((profile.brightnessScore - 0.50f) * 10.0).coerceIn(-4.5, 5.0)
-    val lowShelf = Biquad.lowShelf(sampleRate, 220.0, warmthDeltaDb)
-    val highShelf = Biquad.highShelf(sampleRate, 3000.0, brightDeltaDb)
 
-    val out = FloatArray(samples.size)
-    for (i in samples.indices) {
-      val s1 = lowShelf.process(samples[i])
-      out[i] = highShelf.process(s1).coerceIn(-0.98f, 0.98f)
+    val bandFreqs = AcousticVoiceProfile.BAND_FREQUENCIES_HZ
+    val targetBands = profile.spectralBandsDb
+    val sourceBands = sourceProfile?.spectralBandsDb
+
+    val filters = ArrayList<Biquad>()
+    if (targetBands.size == bandFreqs.size && sourceBands != null && sourceBands.size == bandFreqs.size) {
+      // Exact source-to-target 8-band vocal-tract peaking match
+      for (b in bandFreqs.indices) {
+        val deltaDb = (targetBands[b] - sourceBands[b]).toDouble().coerceIn(-7.0, 7.0)
+        if (abs(deltaDb) >= 0.4) {
+          filters.add(Biquad.peakingEq(sampleRate, bandFreqs[b].toDouble(), q = 1.45, gainDb = deltaDb))
+        }
+      }
+    } else {
+      val warmthDeltaDb = ((profile.warmthScore - 0.50f) * 11.0).coerceIn(-4.5, 5.5)
+      val brightDeltaDb = ((profile.brightnessScore - 0.50f) * 10.0).coerceIn(-4.5, 5.0)
+      filters.add(Biquad.lowShelf(sampleRate, 220.0, warmthDeltaDb))
+      filters.add(Biquad.highShelf(sampleRate, 3000.0, brightDeltaDb))
+    }
+
+    if (filters.isEmpty()) return samples
+    val out = samples.copyOf()
+    for (f in filters) {
+      for (i in out.indices) {
+        out[i] = f.process(out[i])
+      }
+    }
+    for (i in out.indices) {
+      out[i] = tanh(out[i] * 1.04f) * 0.96f
     }
     return out
   }
@@ -1031,6 +1054,22 @@ object AudioPostProcessor {
           b2 = -alpha / a0
           a1 = (-2.0 * cosW) / a0
           a2 = (1.0 - alpha) / a0
+        }
+      }
+
+      fun peakingEq(sr: Int, freq: Double, q: Double = 1.4, gainDb: Double): Biquad {
+        val safeFreq = freq.coerceIn(35.0, sr * 0.44)
+        val a = 10.0.pow(gainDb / 40.0)
+        val w0 = 2.0 * PI * safeFreq / sr
+        val cosW = cos(w0)
+        val alpha = sin(w0) / (2.0 * q.coerceIn(0.4, 8.0))
+        val a0 = 1.0 + alpha / a
+        return Biquad().apply {
+          b0 = (1.0 + alpha * a) / a0
+          b1 = (-2.0 * cosW) / a0
+          b2 = (1.0 - alpha * a) / a0
+          a1 = (-2.0 * cosW) / a0
+          a2 = (1.0 - alpha / a) / a0
         }
       }
     }

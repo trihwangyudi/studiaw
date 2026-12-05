@@ -390,4 +390,65 @@ class ExampleUnitTest {
     assertEquals(requiredNames, pocket.files.map { it.fileName }.toSet())
     assertTrue(pocket.files.all { it.url.startsWith("https://huggingface.co/") })
   }
+
+  @Test
+  fun eightBandSpectralAnalysis_and_sourceToTargetTimbreTransfer_workCleanly() {
+    val sr = 22050
+    val len = sr // 1 second
+    // Bass-heavy voice (dominant 110Hz + 230Hz)
+    val bassVoice = FloatArray(len) { i ->
+      val t = i.toDouble() / sr
+      (kotlin.math.sin(2.0 * kotlin.math.PI * 110.0 * t) * 0.55 +
+        kotlin.math.sin(2.0 * kotlin.math.PI * 230.0 * t) * 0.35 +
+        kotlin.math.sin(2.0 * kotlin.math.PI * 2150.0 * t) * 0.04).toFloat()
+    }
+    // Bright voice (dominant 2150Hz + 3400Hz + 220Hz fundamental)
+    val brightVoice = FloatArray(len) { i ->
+      val t = i.toDouble() / sr
+      (kotlin.math.sin(2.0 * kotlin.math.PI * 220.0 * t) * 0.25 +
+        kotlin.math.sin(2.0 * kotlin.math.PI * 2150.0 * t) * 0.35 +
+        kotlin.math.sin(2.0 * kotlin.math.PI * 3400.0 * t) * 0.25).toFloat()
+    }
+
+    val bassProfile = com.example.tts.AudioFileDecoder.analyzeAcousticProfile(bassVoice, sr)
+    val brightProfile = com.example.tts.AudioFileDecoder.analyzeAcousticProfile(brightVoice, sr)
+
+    assertEquals(8, bassProfile.spectralBandsDb.size)
+    assertEquals(8, brightProfile.spectralBandsDb.size)
+    bassProfile.spectralBandsDb.forEach { b ->
+      assertFalse(b.isNaN())
+      assertFalse(b.isInfinite())
+    }
+    // Band 0 (110Hz) should be higher than Band 6 (3400Hz) on bassVoice, and lower on brightVoice
+    assertTrue(
+      "Expected bass band > treble band on bassVoice: ${bassProfile.spectralBandsDb}",
+      bassProfile.spectralBandsDb[0] > bassProfile.spectralBandsDb[6],
+    )
+    assertTrue(
+      "Expected bright treble band > bass band on brightVoice: ${brightProfile.spectralBandsDb}",
+      brightProfile.spectralBandsDb[6] > brightProfile.spectralBandsDb[0],
+    )
+
+    val alignedPitch = com.example.tts.AudioPostProcessor.computeClonedPitchMultiplier(
+      profile = bassProfile,
+      sourceNominalF0Hz = brightProfile.estimatedF0Hz,
+    )
+    assertTrue("Expected downward pitch multiplier toward bass F0, got $alignedPitch", alignedPitch < 0.85f)
+
+    val matched = com.example.tts.AudioPostProcessor.applyAcousticVoiceProfile(
+      samples = brightVoice,
+      sampleRate = sr,
+      profile = bassProfile,
+      sourceProfile = brightProfile,
+    )
+    assertEquals(brightVoice.size, matched.size)
+    var peak = 0f
+    for (s in matched) {
+      assertFalse(s.isNaN())
+      assertFalse(s.isInfinite())
+      val a = kotlin.math.abs(s)
+      if (a > peak) peak = a
+    }
+    assertTrue("Matched audio silent", peak > 0.05f)
+  }
 }

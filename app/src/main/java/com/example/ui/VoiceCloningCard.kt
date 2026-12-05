@@ -211,12 +211,39 @@ fun VoiceCloningCard(
             }
           }
 
-          // Zero-shot neural cloning model downloader (Pocket TTS)
+          if (activeClone != null) {
+            val isPocketActive = ttsState.engineType == TtsEngineType.CLONE_ZERO_SHOT
+            Surface(
+              color = if (isPocketActive) {
+                MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.75f)
+              } else {
+                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+              },
+              shape = MaterialTheme.shapes.medium,
+            ) {
+              Text(
+                text = if (isPocketActive) {
+                  "Mode aktif: Pocket (EN) — khusus logat Inggris. Untuk Bahasa & Logat Indonesia dengan suara '${activeClone.name}', pilih Hibrida Indo, Google Indo, atau Sherpa Indo."
+                } else {
+                  "Dubbing Indonesia Aktif (${ttsState.engineType.label}): meniru pitch ~${activeClone.estimatedF0Hz.toInt()} Hz & karakter vokal 8-band '${activeClone.name}' dengan pelafalan Indonesia asli."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = if (isPocketActive) {
+                  MaterialTheme.colorScheme.onErrorContainer
+                } else {
+                  MaterialTheme.colorScheme.onSecondaryContainer
+                },
+                modifier = Modifier.padding(10.dp),
+              )
+            }
+          }
+
+          // Zero-shot neural cloning model downloader (Pocket TTS — English Only)
           ttsState.cloneModels.forEach { modelState ->
             val sizeLabel = if (modelState.isInstalled && modelState.sizeBytes > 0L) {
-              String.format(Locale.US, "%.0f MB terpasang", modelState.sizeBytes / (1024f * 1024f))
+              String.format(Locale.US, "%.0f MB terpasang • Khusus Inggris", modelState.sizeBytes / (1024f * 1024f))
             } else {
-              "~${modelState.spec.approxSizeMb} MB • ${modelState.spec.architectureLabel}"
+              "~${modelState.spec.approxSizeMb} MB • ${modelState.spec.architectureLabel} (Khusus Inggris)"
             }
             Surface(
               color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
@@ -243,7 +270,7 @@ fun VoiceCloningCard(
                           enabled = !isBusy,
                           modifier = Modifier.heightIn(min = 48.dp).testTag("activate_clone_engine_button"),
                         ) {
-                          Text("Pakai")
+                          Text("Pakai (EN)")
                         }
                       } else {
                         Icon(
@@ -284,9 +311,9 @@ fun VoiceCloningCard(
 
           Text(
             text = if (pocketReady) {
-              "Tips: Mode 'Kloning AI (Pocket)' meniru warna suara asli dari sampel secara zero-shot (terbaik untuk Inggris/Multibahasa). Untuk Bahasa Indonesia paling fasih, aktifkan profil kloning + pilih 'Hibrida' atau 'Sherpa Lokal' agar pitch F0 & timbre ditransfer otomatis!"
+              "Solusi Logat Indonesia: aktifkan profil kloning Anda lalu pilih Hibrida Indo / Google Indo / Sherpa Indo — logat tetap Indonesia asli sementara pitch (Hz) & timbre 8-band mengikuti suara Anda. Pocket TTS hanya untuk naskah Bahasa Inggris."
             } else {
-              "Info: Model besar seperti Qwen/Omni butuh server/PC (>4–8 GB VRAM). Di HP tersedia Pocket TTS ONNX (~189 MB) untuk kloning zero-shot, ditambah transfer F0 & timbre akustik untuk dubbing Indonesia."
+              "Info: Profil kloning di atas bekerja langsung untuk Bahasa & Logat Indonesia (lewat transfer F0 & timbre 8-band di Hibrida/Google/Sherpa Indo) tanpa perlu unduh model Inggris. Pocket TTS (~189 MB) opsional khusus dubbing Inggris."
             },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -114,11 +114,12 @@ object AudioFileDecoder {
 
   /**
    * Pure-Kotlin speaker timbre & pitch analyzer:
-   * - Median fundamental frequency F0 (Hz) over voiced frames (65 Hz - 360 Hz)
+   * - Median fundamental frequency F0 (Hz) over voiced frames (68 Hz - 350 Hz)
    * - Spectral warmth (low-band energy ratio) & brightness (high-band energy ratio)
+   * - 8-band vocal-tract spectral envelope (110 Hz .. 5200 Hz) in dB relative to mean band level
    */
   fun analyzeAcousticProfile(samples: FloatArray, sampleRate: Int): AcousticVoiceProfile {
-    if (samples.size < sampleRate / 4) {
+    if (samples.size < sampleRate / 5) {
       return AcousticVoiceProfile(estimatedF0Hz = 165f, warmthScore = 0.5f, brightnessScore = 0.5f, rmsLevel = 0.1f)
     }
 
@@ -132,6 +133,17 @@ object AudioFileDecoder {
     val hop = (sampleRate * 0.025f).toInt().coerceAtLeast(128)
     val minLag = (sampleRate / 350.0).toInt().coerceAtLeast(16)
     val maxLag = (sampleRate / 68.0).toInt().coerceAtMost(winSize - 16)
+
+    val bandFreqs = AcousticVoiceProfile.BAND_FREQUENCIES_HZ
+    val bandAccum = DoubleArray(bandFreqs.size)
+    // Precompute Goertzel coefficients and Hann window for leakage-free O(N) spectral measurement
+    val bandCoeffs = DoubleArray(bandFreqs.size) { b ->
+      val f = bandFreqs[b].toDouble().coerceAtMost(sampleRate * 0.45)
+      2.0 * cos(2.0 * PI * f / sampleRate.toDouble())
+    }
+    val goertzelWindow = DoubleArray(winSize) { i ->
+      0.5 * (1.0 - cos(2.0 * PI * i / (winSize - 1).coerceAtLeast(1)))
+    }
 
     val f0Estimates = ArrayList<Float>()
     var lowBandAcc = 0.0
@@ -161,6 +173,21 @@ object AudioFileDecoder {
 
       val frameRms = sqrt(frameEnergy / winSize)
       if (frameRms > rms * 0.45) {
+        // Measure 8-band Goertzel spectral energy on active voiced frames (full sample rate, Hann-windowed)
+        for (b in bandFreqs.indices) {
+          val coeff = bandCoeffs[b]
+          var sPrev = 0.0
+          var sPrev2 = 0.0
+          for (i in 0 until winSize) {
+            val wSample = samples[pos + i].toDouble() * goertzelWindow[i]
+            val s = wSample + coeff * sPrev - sPrev2
+            sPrev2 = sPrev
+            sPrev = s
+          }
+          val power = (sPrev2 * sPrev2 + sPrev * sPrev - coeff * sPrev * sPrev2).coerceAtLeast(1e-12)
+          bandAccum[b] += power
+        }
+
         // Normalized autocorrelation lag curve across pitch range (68 Hz .. 350 Hz)
         var r0 = 1e-9
         val limit = winSize - maxLag
@@ -212,6 +239,12 @@ object AudioFileDecoder {
       165f
     }
 
+    val rawDb = DoubleArray(bandFreqs.size) { b ->
+      10.0 * kotlin.math.log10(bandAccum[b].coerceAtLeast(1e-9))
+    }
+    val meanDb = rawDb.average()
+    val normBandsDb = rawDb.map { (it - meanDb).toFloat().coerceIn(-16f, 16f) }
+
     val totalBand = (lowBandAcc + midBandAcc + highBandAcc).coerceAtLeast(1e-9)
     val warmth = ((lowBandAcc / totalBand) * 2.2).toFloat().coerceIn(0.15f, 0.95f)
     val brightness = ((highBandAcc / totalBand) * 3.0).toFloat().coerceIn(0.15f, 0.95f)
@@ -221,6 +254,7 @@ object AudioFileDecoder {
       warmthScore = warmth,
       brightnessScore = brightness,
       rmsLevel = rms,
+      spectralBandsDb = normBandsDb,
     )
   }
 

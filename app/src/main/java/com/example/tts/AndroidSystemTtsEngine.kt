@@ -106,10 +106,23 @@ class AndroidSystemTtsEngine(private val context: Context) {
       runCatching { engine.voices ?: emptySet() }.getOrDefault(emptySet())
     }
 
-    val filtered = rawVoices.filter { v ->
+    val idVoices = rawVoices.filter { v ->
       val lang = v.locale?.language?.lowercase().orEmpty()
-      lang == "id" || lang == "in" || lang == "en"
-    }.ifEmpty { rawVoices.toList() }
+      lang == "id" || lang == "in"
+    }
+    // Only show English voices as secondary options if user explicitly opens the list;
+    // Indonesian voices always come first, and default falls back to Locale("id", "ID").
+    val filtered = if (idVoices.isNotEmpty()) {
+      idVoices + rawVoices.filter { v ->
+        val lang = v.locale?.language?.lowercase().orEmpty()
+        lang == "en"
+      }.take(6)
+    } else {
+      rawVoices.filter { v ->
+        val lang = v.locale?.language?.lowercase().orEmpty()
+        lang == "id" || lang == "in" || lang == "en"
+      }.ifEmpty { rawVoices.toList() }
+    }
 
     return filtered.map { v ->
       val lang = v.locale?.language?.lowercase().orEmpty()
@@ -169,7 +182,21 @@ class AndroidSystemTtsEngine(private val context: Context) {
       if (chosenVoice != null) {
         engine.voice = chosenVoice
       } else {
-        engine.language = Locale.forLanguageTag("id-ID")
+        // Explicitly try Indonesian voices before settling on Locale("id", "ID")
+        val idVoice = runCatching {
+          engine.voices?.firstOrNull { v ->
+            val l = v.locale?.language?.lowercase().orEmpty()
+            (l == "id" || l == "in") && !v.isNetworkConnectionRequired
+          } ?: engine.voices?.firstOrNull { v ->
+            val l = v.locale?.language?.lowercase().orEmpty()
+            l == "id" || l == "in"
+          }
+        }.getOrNull()
+        if (idVoice != null) {
+          engine.voice = idVoice
+        } else {
+          engine.language = Locale.forLanguageTag("id-ID")
+        }
       }
       engine.setPitch(pitch.coerceIn(0.65f, 1.45f))
       engine.setSpeechRate(speechRate.coerceIn(0.60f, 1.55f))

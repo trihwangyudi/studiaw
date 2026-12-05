@@ -393,6 +393,18 @@ private fun GhibliStudioApp(viewModel: StudioViewModel) {
               onSelectEngineType = { viewModel.selectTtsEngineType(it) },
               onSelectSystemVoice = { viewModel.selectSystemVoice(it) },
               onRefreshSystemVoices = { viewModel.refreshSystemVoices() },
+              onOpenSystemTtsSettings = {
+                val installIntent = Intent(android.speech.tts.TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA)
+                val launchedInstall = runCatching { context.startActivity(installIntent) }.isSuccess
+                if (!launchedInstall) {
+                  val ttsSettings = Intent("com.android.settings.TTS_SETTINGS")
+                  val launchedSettings = runCatching { context.startActivity(ttsSettings) }.isSuccess
+                  if (!launchedSettings) {
+                    runCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS)) }
+                    viewModel.showMessage("Buka Setelan > Bahasa & Masukan > Output Text-to-Speech untuk unduh Bahasa Indonesia.")
+                  }
+                }
+              },
               onSelectVoice = { viewModel.selectTtsVoice(it) },
               onDownloadVoice = { viewModel.downloadTtsVoice(it) },
               onDeleteVoice = { viewModel.deleteTtsVoice(it) },

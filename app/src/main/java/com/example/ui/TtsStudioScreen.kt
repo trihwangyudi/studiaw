@@ -85,6 +85,7 @@ fun TtsStudioScreen(
   onSelectEngineType: (TtsEngineType) -> Unit,
   onSelectSystemVoice: (String) -> Unit,
   onRefreshSystemVoices: () -> Unit,
+  onOpenSystemTtsSettings: () -> Unit,
   onSelectVoice: (String) -> Unit,
   onDownloadVoice: (String) -> Unit,
   onDeleteVoice: (String) -> Unit,
@@ -176,6 +177,7 @@ fun TtsStudioScreen(
             onSelectEngineType = onSelectEngineType,
             onSelectSystemVoice = onSelectSystemVoice,
             onRefreshSystemVoices = onRefreshSystemVoices,
+            onOpenSystemTtsSettings = onOpenSystemTtsSettings,
             onSelectVoice = onSelectVoice,
             onDownloadVoice = onDownloadVoice,
             onDeleteVoice = onDeleteVoice,
@@ -222,6 +224,7 @@ fun TtsStudioScreen(
             onSelectEngineType = onSelectEngineType,
             onSelectSystemVoice = onSelectSystemVoice,
             onRefreshSystemVoices = onRefreshSystemVoices,
+            onOpenSystemTtsSettings = onOpenSystemTtsSettings,
             onSelectVoice = onSelectVoice,
             onDownloadVoice = onDownloadVoice,
             onDeleteVoice = onDeleteVoice,
@@ -417,6 +420,7 @@ private fun VoiceModelManagerCard(
   onSelectEngineType: (TtsEngineType) -> Unit,
   onSelectSystemVoice: (String) -> Unit,
   onRefreshSystemVoices: () -> Unit,
+  onOpenSystemTtsSettings: () -> Unit,
   onSelectVoice: (String) -> Unit,
   onDownloadVoice: (String) -> Unit,
   onDeleteVoice: (String) -> Unit,
@@ -442,32 +446,36 @@ private fun VoiceModelManagerCard(
   }
 
   val statusLabel = when {
-    engineType == TtsEngineType.CLONE_ZERO_SHOT && cloneModelReady && cloneProfileReady -> "Kloning Siap"
+    engineType == TtsEngineType.CLONE_ZERO_SHOT && cloneModelReady && cloneProfileReady -> "Khusus Inggris"
     engineType == TtsEngineType.CLONE_ZERO_SHOT && !cloneModelReady -> "Unduh Model"
     engineType == TtsEngineType.CLONE_ZERO_SHOT -> "Pilih Sampel"
     engineType == TtsEngineType.HYBRID_AUTO && sherpaReady -> "Hibrida Siap"
+    engineType == TtsEngineType.HYBRID_AUTO && ttsState.hasIndonesianSystemVoice -> "Indo HP Siap"
     engineType == TtsEngineType.HYBRID_AUTO && systemReady -> "Online Siap"
     engineType == TtsEngineType.SYSTEM_NEURAL && ttsState.systemTtsLoading -> "Memuat…"
-    engineType == TtsEngineType.SYSTEM_NEURAL -> "Siap (HP)"
-    sherpaReady -> "Siap Lokal"
+    engineType == TtsEngineType.SYSTEM_NEURAL && ttsState.hasIndonesianSystemVoice -> "Indo HP Siap"
+    engineType == TtsEngineType.SYSTEM_NEURAL -> "Perlu id-ID"
+    sherpaReady -> "Indo Lokal Siap"
     else -> "Belum Terpasang"
   }
 
   val activeSubtitle = when (engineType) {
     TtsEngineType.HYBRID_AUTO -> {
-      val sys = ttsState.selectedSystemVoice?.label?.substringBefore(" [") ?: "Google/HP"
-      val loc = if (sherpaReady) selectedSherpa.spec.name else "Lokal belum diunduh"
-      "Online: $sys • Fallback: $loc"
+      val sys = ttsState.selectedSystemVoice?.label?.substringBefore(" [") ?: "Google id-ID (Default)"
+      val loc = if (sherpaReady) selectedSherpa.spec.name else "Sherpa Indo belum diunduh"
+      "Online: $sys • Lokal: $loc"
     }
     TtsEngineType.SYSTEM_NEURAL -> ttsState.selectedSystemVoice?.label ?: if (ttsState.systemTtsLoading) {
-      "Mendeteksi suara Google / HP…"
+      "Mendeteksi suara Google Bahasa Indonesia…"
+    } else if (!ttsState.hasIndonesianSystemVoice) {
+      "Paket suara id-ID belum terdeteksi di HP"
     } else {
       "Suara Indonesia Default HP"
     }
     TtsEngineType.SHERPA_OFFLINE -> selectedSherpa?.spec?.name ?: "Belum ada suara dipilih"
     TtsEngineType.CLONE_ZERO_SHOT -> {
       val cName = ttsState.selectedClonedVoice?.name ?: "Belum ada profil suara kloning"
-      "Pocket TTS Zero-Shot • $cName"
+      "Pocket TTS (Bahasa Inggris) • $cName"
     }
   }
 
@@ -491,10 +499,10 @@ private fun VoiceModelManagerCard(
           Column {
             Text(
               text = when (engineType) {
-                TtsEngineType.HYBRID_AUTO -> "Mesin Hibrida (Online + Prosodi Lokal)"
-                TtsEngineType.SYSTEM_NEURAL -> "Mesin Suara Organik (Google / HP)"
-                TtsEngineType.SHERPA_OFFLINE -> "Mesin Prosodi Lokal (Sherpa-ONNX)"
-                TtsEngineType.CLONE_ZERO_SHOT -> "Kloning Suara AI (Pocket TTS)"
+                TtsEngineType.HYBRID_AUTO -> "Mesin Hibrida Indonesia"
+                TtsEngineType.SYSTEM_NEURAL -> "Mesin Google Bahasa Indonesia (HP)"
+                TtsEngineType.SHERPA_OFFLINE -> "Mesin Lokal Indonesia (Sherpa-ONNX)"
+                TtsEngineType.CLONE_ZERO_SHOT -> "Pocket TTS Zero-Shot (Bahasa Inggris)"
               },
               style = MaterialTheme.typography.titleMedium,
             )
@@ -522,12 +530,12 @@ private fun VoiceModelManagerCard(
 
       val modeRows = listOf(
         listOf(
-          Triple(TtsEngineType.HYBRID_AUTO, "Hibrida", "engine_hybrid_auto_button"),
-          Triple(TtsEngineType.SYSTEM_NEURAL, "Google/HP", "engine_system_neural_button"),
+          Triple(TtsEngineType.HYBRID_AUTO, "Hibrida Indo", "engine_hybrid_auto_button"),
+          Triple(TtsEngineType.SYSTEM_NEURAL, "Google Indo", "engine_system_neural_button"),
         ),
         listOf(
-          Triple(TtsEngineType.SHERPA_OFFLINE, "Sherpa Lokal", "engine_sherpa_offline_button"),
-          Triple(TtsEngineType.CLONE_ZERO_SHOT, "Kloning AI", "engine_clone_zero_shot_button"),
+          Triple(TtsEngineType.SHERPA_OFFLINE, "Sherpa Indo", "engine_sherpa_offline_button"),
+          Triple(TtsEngineType.CLONE_ZERO_SHOT, "Pocket (EN)", "engine_clone_zero_shot_button"),
         ),
       )
       Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -560,14 +568,50 @@ private fun VoiceModelManagerCard(
 
       Text(
         text = when (engineType) {
-          TtsEngineType.HYBRID_AUTO -> "Otomatis pakai Google/HP saat online, lalu fallback mulus ke mesin prosodi lokal Sherpa-ONNX saat offline dengan 1 skrip yang sama."
-          TtsEngineType.SYSTEM_NEURAL -> "Memecah kalimat menjadi frasa 3–8 kata dan dikirim per frasa ke suara Cowok/Cewek Google/HP."
-          TtsEngineType.SHERPA_OFFLINE -> "Full lokal offline: pemecah frasa 3–8 kata, kurva semitone otomatis (? ! ... kata penting), multiplier emosi, & sambungan crossfade."
-          TtsEngineType.CLONE_ZERO_SHOT -> "Kloning suara zero-shot offline memakai model Pocket TTS ONNX + sampel rekaman/file audio Anda, lengkap dengan kontrol emosi & prosodi."
+          TtsEngineType.HYBRID_AUTO -> "Bahasa & logat Indonesia alami (Google id-ID saat online, fallback mulus ke Sherpa Piper id_ID saat offline). Jika profil kloning aktif, pitch F0 & resonansi 8-band Anda otomatis ditransfer."
+          TtsEngineType.SYSTEM_NEURAL -> "Memakai suara Google Speech Services Bahasa Indonesia di HP Anda per frasa (3–8 kata). Mendukung transfer pitch & timbre 8-band dari profil kloning."
+          TtsEngineType.SHERPA_OFFLINE -> "100% offline dengan model Piper Bahasa Indonesia (id_ID), kurva semitone otomatis, kontrol emosi, serta transfer timbre kloning."
+          TtsEngineType.CLONE_ZERO_SHOT -> "Kloning zero-shot neural Pocket TTS (~189 MB). Catatan: kosakata model Pocket saat ini hanya mendukung Bahasa Inggris."
         },
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
+
+      if (engineType == TtsEngineType.CLONE_ZERO_SHOT) {
+        Surface(
+          color = MaterialTheme.colorScheme.errorContainer,
+          shape = MaterialTheme.shapes.medium,
+        ) {
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Row(
+              verticalAlignment = Alignment.Top,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Outlined.ErrorOutline,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onErrorContainer,
+                modifier = Modifier.size(18.dp),
+              )
+              Text(
+                text = "Model Pocket TTS hanya berbahasa Inggris (teks Indonesia akan terbaca berlogat Inggris/bule). Untuk Bahasa & Logat Indonesia dengan timbre suara kloning Anda, gunakan Hibrida Indo, Google Indo, atau Sherpa Indo!",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+              )
+            }
+            FilledTonalButton(
+              onClick = { onSelectEngineType(TtsEngineType.HYBRID_AUTO) },
+              enabled = !isBusy,
+              modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("switch_pocket_to_hybrid_button"),
+            ) {
+              Text("Pindah ke Hibrida Indo (Logat Indonesia)")
+            }
+          }
+        }
+      }
 
       when (val dl = ttsState.downloadPhase) {
         is ModelDownloadPhase.Downloading -> {
@@ -647,14 +691,49 @@ private fun VoiceModelManagerCard(
           }
         }
 
-        if (!ttsState.systemTtsLoading && ttsState.systemVoices.isEmpty() && engineType == TtsEngineType.SYSTEM_NEURAL) {
-          Surface(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f), shape = MaterialTheme.shapes.medium) {
-            Text(
-              text = "Daftar suara detail tidak diekspos perangkat, namun mode default Bahasa Indonesia HP tetap bisa dicoba atau beralih ke Sherpa Lokal.",
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-              modifier = Modifier.padding(10.dp),
-            )
+        if (!ttsState.systemTtsLoading && !ttsState.hasIndonesianSystemVoice) {
+          Surface(color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f), shape = MaterialTheme.shapes.medium) {
+            Column(
+              modifier = Modifier.fillMaxWidth().padding(10.dp),
+              verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Text(
+                text = "Paket suara Bahasa Indonesia (id-ID) Google TTS di HP belum terpasang/terbaca. Jika dibiarkan, suara HP bisa memakai logat Inggris. Pasang data suara Indonesia di setelan HP atau pakai Sherpa Indo offline:",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+              )
+              Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                  onClick = onOpenSystemTtsSettings,
+                  enabled = !isBusy,
+                  modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("open_system_tts_settings_button"),
+                  contentPadding = PaddingValues(horizontal = 8.dp),
+                ) {
+                  Text("Pasang Suara Indo HP", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (!sherpaReady && selectedSherpa != null && !selectedSherpa.spec.isCustom &&
+                  ttsState.downloadPhase !is ModelDownloadPhase.Downloading
+                ) {
+                  FilledTonalButton(
+                    onClick = { onDownloadVoice(selectedSherpa.spec.id) },
+                    enabled = !isBusy,
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("quick_download_sherpa_indo_button"),
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                  ) {
+                    Text("Unduh Sherpa Indo", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                  }
+                } else if (sherpaReady && engineType != TtsEngineType.SHERPA_OFFLINE) {
+                  FilledTonalButton(
+                    onClick = { onSelectEngineType(TtsEngineType.SHERPA_OFFLINE) },
+                    enabled = !isBusy,
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("switch_to_sherpa_indo_button"),
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                  ) {
+                    Text("Pakai Sherpa Indo", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                  }
+                }
+              }
+            }
           }
         }
 
@@ -970,9 +1049,9 @@ private fun SynthesisOutputCard(
         Text(
           when {
             isSfxOnly -> "Buat Suara Sintesis / SFX (.wav)"
-            ttsState.engineType == TtsEngineType.CLONE_ZERO_SHOT -> "Render Dubbing Suara Kloning (.wav)"
-            ttsState.selectedClonedVoice != null -> "Buat Suara (+ Timbre ${ttsState.selectedClonedVoice?.name})"
-            else -> "Buat Suara Dialog (.wav)"
+            ttsState.engineType == TtsEngineType.CLONE_ZERO_SHOT -> "Render Pocket AI (Inggris) (.wav)"
+            ttsState.selectedClonedVoice != null -> "Render Dubbing Indo (+ ${ttsState.selectedClonedVoice?.name})"
+            else -> "Buat Suara Dialog Indo (.wav)"
           }
         )
       }

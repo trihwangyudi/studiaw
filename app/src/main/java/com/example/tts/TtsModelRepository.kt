@@ -49,8 +49,12 @@ class TtsModelRepository(private val context: Context) {
     return prefs.getString("selected_system_voice_name", null)
   }
 
-  fun saveSelectedSystemVoiceName(name: String) {
-    prefs.edit().putString("selected_system_voice_name", name).apply()
+  fun saveSelectedSystemVoiceName(name: String?) {
+    if (name.isNullOrBlank()) {
+      prefs.edit().remove("selected_system_voice_name").apply()
+    } else {
+      prefs.edit().putString("selected_system_voice_name", name).apply()
+    }
   }
 
   fun getSelectedCloneModelId(): String {
@@ -85,6 +89,19 @@ class TtsModelRepository(private val context: Context) {
             val srcName = o.optString("sourceType", ClonedVoiceSourceType.FILE.name)
             val srcType = ClonedVoiceSourceType.entries.firstOrNull { it.name == srcName }
               ?: ClonedVoiceSourceType.FILE
+            val bandsArr = o.optJSONArray("spectralBandsDb")
+            val bands = if (bandsArr != null && bandsArr.length() == AcousticVoiceProfile.BAND_FREQUENCIES_HZ.size) {
+              buildList {
+                for (b in 0 until bandsArr.length()) {
+                  add(bandsArr.optDouble(b, 0.0).toFloat())
+                }
+              }
+            } else {
+              runCatching {
+                val (wavSamples, wavSr) = AudioPostProcessor.readWavFileAsMonoFloat(File(wavPath))
+                AudioFileDecoder.analyzeAcousticProfile(wavSamples, wavSr).spectralBandsDb
+              }.getOrDefault(AcousticVoiceProfile.DEFAULT_SPECTRAL_BANDS_DB)
+            }
             add(
               ClonedVoiceProfile(
                 id = o.getString("id"),
@@ -98,6 +115,7 @@ class TtsModelRepository(private val context: Context) {
                 warmthScore = o.optDouble("warmthScore", 0.50).toFloat(),
                 brightnessScore = o.optDouble("brightnessScore", 0.50).toFloat(),
                 rmsLevel = o.optDouble("rmsLevel", 0.16).toFloat(),
+                spectralBandsDb = bands,
                 createdAtMs = o.optLong("createdAtMs", System.currentTimeMillis()),
               )
             )
@@ -173,6 +191,7 @@ class TtsModelRepository(private val context: Context) {
       warmthScore = decoded.profile.warmthScore,
       brightnessScore = decoded.profile.brightnessScore,
       rmsLevel = decoded.profile.rmsLevel,
+      spectralBandsDb = decoded.profile.spectralBandsDb,
     )
     val updated = listOf(item) + getClonedVoices()
     persistClonedVoices(updated)
@@ -206,6 +225,10 @@ class TtsModelRepository(private val context: Context) {
           put("warmthScore", v.warmthScore.toDouble())
           put("brightnessScore", v.brightnessScore.toDouble())
           put("rmsLevel", v.rmsLevel.toDouble())
+          put(
+            "spectralBandsDb",
+            JSONArray().apply { v.spectralBandsDb.forEach { put(it.toDouble()) } },
+          )
           put("createdAtMs", v.createdAtMs)
         }
       )

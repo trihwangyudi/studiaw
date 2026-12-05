@@ -286,11 +286,6 @@ class SherpaTtsEngine(private val context: Context) {
               } else {
                 // Hybrid fallback inside synth() if systemEngine fails while Sherpa offline is available
                 var useSystemForPhrase = (activeBackend == TtsEngineType.SYSTEM_NEURAL && systemEngine != null)
-                val pitchCloneMul = if (acousticProfile != null) {
-                  AudioPostProcessor.computeClonedPitchMultiplier(acousticProfile)
-                } else {
-                  1.0f
-                }
 
                 val rawSystemSamples: FloatArray? = if (useSystemForPhrase) {
                   runCatching {
@@ -302,10 +297,17 @@ class SherpaTtsEngine(private val context: Context) {
                       ProsodyMood.WARM_GENTLE -> 0.96f
                       ProsodyMood.STORY_CADENCE -> 1.00f
                     }
+                    // When cloning profile is active, synthesize neutral 1.0 pitch first so WSOLA
+                    // accurately matches measured source F0 -> target cloned F0 without double-shifting.
+                    val sysPitch = if (acousticProfile != null) {
+                      1.0f
+                    } else {
+                      (plan.basePitchFactor * moodPitchNudge).coerceIn(0.65f, 1.45f)
+                    }
                     systemEngine!!.synthesizeToMonoFloat(
                       text = cleanText,
                       voiceName = systemVoiceName,
-                      pitch = (plan.basePitchFactor * moodPitchNudge * pitchCloneMul).coerceIn(0.65f, 1.45f),
+                      pitch = sysPitch,
                       speechRate = plan.speedFactor.coerceIn(0.60f, 1.55f),
                       targetSampleRate = sampleRate,
                     )
@@ -320,20 +322,43 @@ class SherpaTtsEngine(private val context: Context) {
                   }
                 } else null
 
-                val baseProcessed = if (useSystemForPhrase && rawSystemSamples != null) {
-                  AudioPostProcessor.processLine(
-                    rawSamples = rawSystemSamples,
-                    sampleRate = sampleRate,
-                    pitchFactor = 1.0f,
-                    eqPreset = step.line.eqPreset,
-                    reverbAmount = step.line.reverbAmount,
-                    prosodyMood = step.mood,
-                    expressiveness = expressiveness,
-                    usePitchContour = false,
-                    intonationRange = plan.intonationRange,
-                    emphasisSpans = plan.emphasisSpans,
-                    energyGain = plan.energyGain,
-                  )
+                if (useSystemForPhrase && rawSystemSamples != null) {
+                  if (acousticProfile != null) {
+                    val srcProfile = AudioFileDecoder.analyzeAcousticProfile(rawSystemSamples, sampleRate)
+                    val clonePitchMul = AudioPostProcessor.computeClonedPitchMultiplier(
+                      profile = acousticProfile,
+                      sourceNominalF0Hz = srcProfile.estimatedF0Hz,
+                    )
+                    val emotionOffset = Math.pow(2.0, (plan.emotion.pitchSemitones / 12.0)).toFloat()
+                    val shifted = AudioPostProcessor.processLine(
+                      rawSamples = rawSystemSamples,
+                      sampleRate = sampleRate,
+                      pitchFactor = (clonePitchMul * emotionOffset).coerceIn(0.68f, 1.42f),
+                      eqPreset = step.line.eqPreset,
+                      reverbAmount = step.line.reverbAmount,
+                      prosodyMood = step.mood,
+                      expressiveness = expressiveness,
+                      usePitchContour = true,
+                      intonationRange = (plan.intonationRange * 0.65f).coerceIn(0.45f, 1.35f),
+                      emphasisSpans = plan.emphasisSpans,
+                      energyGain = plan.energyGain,
+                    )
+                    AudioPostProcessor.applyAcousticVoiceProfile(shifted, sampleRate, acousticProfile, srcProfile)
+                  } else {
+                    AudioPostProcessor.processLine(
+                      rawSamples = rawSystemSamples,
+                      sampleRate = sampleRate,
+                      pitchFactor = 1.0f,
+                      eqPreset = step.line.eqPreset,
+                      reverbAmount = step.line.reverbAmount,
+                      prosodyMood = step.mood,
+                      expressiveness = expressiveness,
+                      usePitchContour = false,
+                      intonationRange = plan.intonationRange,
+                      emphasisSpans = plan.emphasisSpans,
+                      energyGain = plan.energyGain,
+                    )
+                  }
                 } else {
                   val tts = getOrCreateTts(
                     voice = voice!!,
@@ -346,25 +371,43 @@ class SherpaTtsEngine(private val context: Context) {
                     sid = 0,
                     speed = plan.speedFactor.coerceIn(0.58f, 1.65f),
                   )
-                  AudioPostProcessor.processLine(
-                    rawSamples = trimTrailingSilence(rawAudio.samples, sampleRate),
-                    sampleRate = sampleRate,
-                    pitchFactor = (plan.basePitchFactor * pitchCloneMul).coerceIn(0.65f, 1.45f),
-                    eqPreset = step.line.eqPreset,
-                    reverbAmount = step.line.reverbAmount,
-                    prosodyMood = step.mood,
-                    expressiveness = expressiveness,
-                    usePitchContour = true,
-                    intonationRange = plan.intonationRange,
-                    emphasisSpans = plan.emphasisSpans,
-                    energyGain = plan.energyGain,
-                  )
-                }
-
-                if (acousticProfile != null) {
-                  AudioPostProcessor.applyAcousticVoiceProfile(baseProcessed, sampleRate, acousticProfile)
-                } else {
-                  baseProcessed
+                  val rawTrimmed = trimTrailingSilence(rawAudio.samples, sampleRate)
+                  if (acousticProfile != null) {
+                    val srcProfile = AudioFileDecoder.analyzeAcousticProfile(rawTrimmed, sampleRate)
+                    val clonePitchMul = AudioPostProcessor.computeClonedPitchMultiplier(
+                      profile = acousticProfile,
+                      sourceNominalF0Hz = srcProfile.estimatedF0Hz,
+                    )
+                    val emotionOffset = Math.pow(2.0, (plan.emotion.pitchSemitones / 12.0)).toFloat()
+                    val shifted = AudioPostProcessor.processLine(
+                      rawSamples = rawTrimmed,
+                      sampleRate = sampleRate,
+                      pitchFactor = (clonePitchMul * emotionOffset).coerceIn(0.68f, 1.42f),
+                      eqPreset = step.line.eqPreset,
+                      reverbAmount = step.line.reverbAmount,
+                      prosodyMood = step.mood,
+                      expressiveness = expressiveness,
+                      usePitchContour = true,
+                      intonationRange = plan.intonationRange,
+                      emphasisSpans = plan.emphasisSpans,
+                      energyGain = plan.energyGain,
+                    )
+                    AudioPostProcessor.applyAcousticVoiceProfile(shifted, sampleRate, acousticProfile, srcProfile)
+                  } else {
+                    AudioPostProcessor.processLine(
+                      rawSamples = rawTrimmed,
+                      sampleRate = sampleRate,
+                      pitchFactor = plan.basePitchFactor,
+                      eqPreset = step.line.eqPreset,
+                      reverbAmount = step.line.reverbAmount,
+                      prosodyMood = step.mood,
+                      expressiveness = expressiveness,
+                      usePitchContour = true,
+                      intonationRange = plan.intonationRange,
+                      emphasisSpans = plan.emphasisSpans,
+                      energyGain = plan.energyGain,
+                    )
+                  }
                 }
               }
 
