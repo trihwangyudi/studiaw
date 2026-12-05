@@ -54,7 +54,13 @@ jobs:
           fi
 
       - name: Build signed Debug APK
-        run: /tmp/gradle/gradle-9.3.1/bin/gradle assembleDebug --no-daemon
+        run: |
+          GRADLE_BIN="/tmp/gradle/gradle-9.3.1/bin/gradle"
+          "$GRADLE_BIN" assembleDebug --no-daemon --no-configuration-cache --console=plain || (
+            echo "Build gagal, mencoba ulang dengan --refresh-dependencies..."
+            sleep 5
+            "$GRADLE_BIN" assembleDebug --no-daemon --no-configuration-cache --console=plain --refresh-dependencies --stacktrace
+          )
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
