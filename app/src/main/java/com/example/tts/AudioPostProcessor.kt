@@ -36,6 +36,7 @@ object AudioPostProcessor {
     intonationRange: Float = 1.0f,
     emphasisSpans: List<EmphasisSpan> = emptyList(),
     energyGain: Float = 1.0f,
+    flatPitchShiftOnly: Boolean = false,
   ): FloatArray {
     if (rawSamples.isEmpty()) return rawSamples
 
@@ -43,9 +44,23 @@ object AudioPostProcessor {
 
     // 1. Duration-preserving pitch & semitone rule contour via 75%-overlap WSOLA + cubic resample
     val clampedPitch = pitchFactor.coerceIn(0.62f, 1.48f)
-    val expLevel = expressiveness.coerceIn(0f, 1f)
-    val rangeMul = intonationRange.coerceIn(0.45f, 1.85f)
-    if (usePitchContour && (abs(clampedPitch - 1.0f) >= 0.015f || expLevel >= 0.15f || emphasisSpans.isNotEmpty())) {
+    val expLevel = if (flatPitchShiftOnly) 0f else expressiveness.coerceIn(0f, 1f)
+    val rangeMul = if (flatPitchShiftOnly) 0f else intonationRange.coerceIn(0.45f, 1.85f)
+    val activeSpans = if (flatPitchShiftOnly) emptyList() else emphasisSpans
+    if (flatPitchShiftOnly) {
+      if (abs(clampedPitch - 1.0f) >= 0.015f) {
+        data = pitchContourPreserveDuration(
+          input = data,
+          sampleRate = sampleRate,
+          basePitch = clampedPitch,
+          mood = prosodyMood,
+          expressiveness = 0f,
+          intonationRange = 0f,
+          emphasisSpans = emptyList(),
+          uniformPitchOnly = true,
+        )
+      }
+    } else if (usePitchContour && (abs(clampedPitch - 1.0f) >= 0.015f || expLevel >= 0.15f || activeSpans.isNotEmpty())) {
       data = pitchContourPreserveDuration(
         input = data,
         sampleRate = sampleRate,
@@ -53,12 +68,20 @@ object AudioPostProcessor {
         mood = prosodyMood,
         expressiveness = expLevel,
         intonationRange = rangeMul,
-        emphasisSpans = emphasisSpans,
+        emphasisSpans = activeSpans,
+        uniformPitchOnly = false,
       )
     }
 
     // 2. Expressive amplitude dynamics + emotion energyGain + smooth micro fade-in/out
-    applyProsodyEnvelope(data, sampleRate, prosodyMood, expLevel, energyGain)
+    applyProsodyEnvelope(
+      samples = data,
+      sampleRate = sampleRate,
+      mood = prosodyMood,
+      expressiveness = if (flatPitchShiftOnly) 0f else expLevel,
+      energyGain = energyGain,
+      preserveEnvelope = flatPitchShiftOnly,
+    )
 
     // 3. Character EQ + high-frequency VITS buzz smoothing
     data = applyEq(data, sampleRate, eqPreset)
@@ -88,15 +111,126 @@ object AudioPostProcessor {
   }
 
   /**
+   * Automatically calibrates emotional pitch shift, intonation range, speed, and energy
+   * for a specific speaker's vocal register (low bass vs medium vs high/bright) so adding low or
+   * high emotions stays expressive WITHOUT crossing into another character's vocal range.
+   */
+  fun calibrateCharacterEmotion(
+    profile: AcousticVoiceProfile?,
+    emotion: VoiceEmotion,
+    baseSpeed: Float = 1.0f,
+    responsiveness: EmotionResponsiveness = EmotionResponsiveness.AUTO,
+    fallbackPreset: VoiceCharacterPreset = VoiceCharacterPreset.NARATOR,
+  ): CharacterEmotionCalibration {
+    val baselineF0 = profile?.estimatedF0Hz?.coerceIn(78f, 320f)
+      ?: (fallbackPreset.pitchFactor * 165f).coerceIn(85f, 300f)
+    val warmth = profile?.warmthScore ?: when (fallbackPreset) {
+      VoiceCharacterPreset.BERAT_ANTAGONIS, VoiceCharacterPreset.NARATOR, VoiceCharacterPreset.BATIN_REVERB -> 0.70f
+      VoiceCharacterPreset.COWOK_ASIK -> 0.60f
+      else -> 0.42f
+    }
+    val bright = profile?.brightnessScore ?: when (fallbackPreset) {
+      VoiceCharacterPreset.CERIA_MUDA, VoiceCharacterPreset.ANAK_KECIL -> 0.72f
+      else -> 0.45f
+    }
+
+    val (rawMaxDown, rawMaxUp, registerRangeMul, hzFloor, hzCeil) = when {
+      baselineF0 < 135f -> {
+        // Low / deep voice: grounded, controlled ceiling so shouting never turns thin/high
+        val up = (2.1f + bright * 0.6f).coerceIn(1.9f, 2.7f)
+        val down = -(1.4f + warmth * 0.4f).coerceIn(1.2f, 1.8f)
+        Quint(down, up, 0.76f + bright * 0.14f, max(baselineF0 * 0.86f, 76f), min(baselineF0 * 1.19f, 175f))
+      }
+      baselineF0 > 195f -> {
+        // High / bright voice: nimble rises without chipmunking, safe floor so sadness never turns male bass
+        val up = (2.2f + bright * 0.6f).coerceIn(1.9f, 2.8f)
+        val down = -(1.4f + warmth * 0.4f).coerceIn(1.2f, 1.8f)
+        Quint(down, up, 1.02f + bright * 0.14f, max(baselineF0 * 0.86f, 155f), min(baselineF0 * 1.19f, 325f))
+      }
+      else -> {
+        // Mid register: balanced emotional headroom
+        val up = (2.5f + bright * 0.7f).coerceIn(2.3f, 3.2f)
+        val down = -(1.8f + warmth * 0.5f).coerceIn(1.6f, 2.3f)
+        Quint(down, up, 0.90f + bright * 0.14f, max(baselineF0 * 0.83f, 112f), min(baselineF0 * 1.24f, 245f))
+      }
+    }
+
+    val boundGain = when (responsiveness) {
+      EmotionResponsiveness.SUBTLE -> 0.68f
+      EmotionResponsiveness.AUTO -> 1.00f
+      EmotionResponsiveness.EXPRESSIVE -> 1.18f
+    }
+    val hzMaxUpSt = (12.0 * kotlin.math.ln((hzCeil / baselineF0).toDouble().coerceAtLeast(1.02)) / kotlin.math.ln(2.0)).toFloat()
+    val hzMaxDownSt = (12.0 * kotlin.math.ln((hzFloor / baselineF0).toDouble().coerceAtMost(0.98)) / kotlin.math.ln(2.0)).toFloat()
+
+    val maxUpSt = min(rawMaxUp * boundGain, hzMaxUpSt).coerceAtLeast(0.8f)
+    val maxDownSt = max(rawMaxDown * boundGain, hzMaxDownSt).coerceAtMost(-0.6f)
+
+    val respMul = responsiveness.multiplier
+    val scaledShift = if (emotion == VoiceEmotion.AUTO) {
+      0f
+    } else {
+      val raw = emotion.pitchSemitones * respMul * (0.82f + (registerRangeMul - 0.82f) * 0.45f)
+      raw.coerceIn(maxDownSt, maxUpSt)
+    }
+
+    val pitchMul = 2.0.pow(scaledShift / 12.0).toFloat()
+    val calRange = (emotion.pitchRangeMul * registerRangeMul * (0.76f + 0.24f * respMul)).coerceIn(0.45f, 1.38f)
+    val calSpeed = (baseSpeed * (1f + (emotion.speedMul - 1f) * (0.65f + 0.35f * respMul))).coerceIn(0.68f, 1.48f)
+    val calEnergy = (1f + (emotion.energyGain - 1f) * (0.72f + 0.28f * respMul)).coerceIn(0.68f, 1.24f)
+
+    return CharacterEmotionCalibration(
+      baselineF0Hz = baselineF0,
+      effectivePitchSemitones = scaledShift,
+      emotionPitchMultiplier = pitchMul,
+      maxDownSemitones = maxDownSt,
+      maxUpSemitones = maxUpSt,
+      calibratedIntonationRange = calRange,
+      calibratedSpeedFactor = calSpeed,
+      calibratedEnergyGain = calEnergy,
+    )
+  }
+
+  private data class Quint(
+    val downSt: Float,
+    val upSt: Float,
+    val rangeMul: Float,
+    val hzFloor: Float,
+    val hzCeil: Float,
+  )
+
+  private fun sampleBandDbAtFreq(sourceBands: List<Float>, targetFreqHz: Float): Float {
+    val freqs = AcousticVoiceProfile.BAND_FREQUENCIES_HZ
+    val clamped = targetFreqHz.coerceIn(freqs.first(), freqs.last())
+    if (clamped <= freqs.first()) return sourceBands.first()
+    if (clamped >= freqs.last()) return sourceBands.last()
+    val logTarget = kotlin.math.ln(clamped.toDouble())
+    for (i in 0 until freqs.lastIndex) {
+      val f0 = freqs[i]
+      val f1 = freqs[i + 1]
+      if (clamped in f0..f1) {
+        val l0 = kotlin.math.ln(f0.toDouble())
+        val l1 = kotlin.math.ln(f1.toDouble())
+        val frac = ((logTarget - l0) / (l1 - l0).coerceAtLeast(1e-6)).toFloat().coerceIn(0f, 1f)
+        return sourceBands[i] * (1f - frac) + sourceBands[i + 1] * frac
+      }
+    }
+    return sourceBands.last()
+  }
+
+  /**
    * Transfers the cloned speaker's 8-band vocal-tract spectral envelope (110Hz..5200Hz),
    * warmth, and brightness onto Indonesian synthesized speech so native Indonesian
    * pronunciation & accent are preserved while taking on the cloned speaker's timbre.
+   * When [appliedPitchMultiplier] != 1.0, compensates for WSOLA formant drift so the
+   * speaker's throat/mouth timbre stays locked even during high or low emotions.
    */
   fun applyAcousticVoiceProfile(
     samples: FloatArray,
     sampleRate: Int,
     profile: AcousticVoiceProfile,
     sourceProfile: AcousticVoiceProfile? = null,
+    appliedPitchMultiplier: Float = 1.0f,
   ): FloatArray {
     if (samples.isEmpty()) return samples
 
@@ -106,9 +240,15 @@ object AudioPostProcessor {
 
     val filters = ArrayList<Biquad>()
     if (targetBands.size == bandFreqs.size && sourceBands != null && sourceBands.size == bandFreqs.size) {
-      // Exact source-to-target 8-band vocal-tract peaking match
+      val pitchWarp = appliedPitchMultiplier.coerceIn(0.62f, 1.55f)
+      // Formant-compensated 8-band vocal-tract peaking match
       for (b in bandFreqs.indices) {
-        val deltaDb = (targetBands[b] - sourceBands[b]).toDouble().coerceIn(-7.0, 7.0)
+        val effectiveSourceDb = if (abs(pitchWarp - 1.0f) < 0.02f) {
+          sourceBands[b]
+        } else {
+          sampleBandDbAtFreq(sourceBands, bandFreqs[b] / pitchWarp)
+        }
+        val deltaDb = (targetBands[b] - effectiveSourceDb).toDouble().coerceIn(-8.0, 8.0)
         if (abs(deltaDb) >= 0.4) {
           filters.add(Biquad.peakingEq(sampleRate, bandFreqs[b].toDouble(), q = 1.45, gainDb = deltaDb))
         }
@@ -783,25 +923,30 @@ object AudioPostProcessor {
     mood: ProsodyMood,
     expressiveness: Float,
     energyGain: Float = 1.0f,
+    preserveEnvelope: Boolean = false,
   ) {
     if (samples.isEmpty()) return
     val n = samples.size
     val fadeIn = min(n / 4, (sampleRate * 0.008f).toInt()).coerceAtLeast(1)
     val fadeOut = min(n / 4, (sampleRate * 0.014f).toInt()).coerceAtLeast(1)
-    val depth = 0.3f + expressiveness.coerceIn(0f, 1f) * 0.7f
+    val depth = if (preserveEnvelope) 0f else 0.3f + expressiveness.coerceIn(0f, 1f) * 0.7f
     val clampedGain = energyGain.coerceIn(0.55f, 1.35f)
 
     for (i in 0 until n) {
       val u = i.toFloat() / n.toFloat()
-      var dyn = when (mood) {
-        ProsodyMood.SHOCK -> 1.15f - 0.16f * (u * u)
-        ProsodyMood.QUESTION -> 0.94f + 0.20f * (u * u)
-        ProsodyMood.PARAGRAPH_END -> 1.02f - 0.28f * max(0f, (u - 0.58f) / 0.42f)
-        ProsodyMood.WARM_GENTLE -> 0.96f + 0.08f * sin(u * PI.toFloat()) - 0.22f * max(0f, u - 0.62f)
-        ProsodyMood.CURIOUS -> 0.97f + 0.12f * sin(u * 2f * PI.toFloat() * 1.5f)
-        ProsodyMood.STORY_CADENCE -> 1.03f + 0.08f * sin(u * PI.toFloat() * 1.8f) - 0.18f * max(0f, u - 0.68f)
+      var dyn = if (preserveEnvelope) {
+        clampedGain
+      } else {
+        val rawDyn = when (mood) {
+          ProsodyMood.SHOCK -> 1.15f - 0.16f * (u * u)
+          ProsodyMood.QUESTION -> 0.94f + 0.20f * (u * u)
+          ProsodyMood.PARAGRAPH_END -> 1.02f - 0.28f * max(0f, (u - 0.58f) / 0.42f)
+          ProsodyMood.WARM_GENTLE -> 0.96f + 0.08f * sin(u * PI.toFloat()) - 0.22f * max(0f, u - 0.62f)
+          ProsodyMood.CURIOUS -> 0.97f + 0.12f * sin(u * 2f * PI.toFloat() * 1.5f)
+          ProsodyMood.STORY_CADENCE -> 1.03f + 0.08f * sin(u * PI.toFloat() * 1.8f) - 0.18f * max(0f, u - 0.68f)
+        }
+        (1.0f + (rawDyn - 1.0f) * depth) * clampedGain
       }
-      dyn = (1.0f + (dyn - 1.0f) * depth) * clampedGain
       if (i < fadeIn) {
         dyn *= sin((i.toFloat() / fadeIn) * PI.toFloat() * 0.5f)
       } else if (i >= n - fadeOut) {
@@ -820,6 +965,7 @@ object AudioPostProcessor {
     expressiveness: Float,
     intonationRange: Float = 1.0f,
     emphasisSpans: List<EmphasisSpan> = emptyList(),
+    uniformPitchOnly: Boolean = false,
   ): FloatArray {
     if (input.size < 1024) return input.copyOf()
 
@@ -831,21 +977,32 @@ object AudioPostProcessor {
       expressiveness = expressiveness,
       intonationRange = intonationRange,
       emphasisSpans = emphasisSpans,
+      uniformPitchOnly = uniformPitchOnly,
     )
     if (stretched.size < 4 || contentLen < 4) return input.copyOf()
 
-    // Slightly expand phrase target length when emphasized words have 1.2x hold
-    val extraHoldRatio = emphasisSpans.sumOf {
-      ((it.endRatio - it.startRatio) * (it.durationStretch - 1.0f) * 0.65).toDouble()
-    }.toFloat().coerceIn(0f, 0.22f)
-    val targetLen = (input.size * (1f + extraHoldRatio)).roundToInt().coerceAtLeast(input.size)
+    val targetLen = if (uniformPitchOnly) {
+      input.size
+    } else {
+      val extraHoldRatio = emphasisSpans.sumOf {
+        ((it.endRatio - it.startRatio) * (it.durationStretch - 1.0f) * 0.65).toDouble()
+      }.toFloat().coerceIn(0f, 0.22f)
+      (input.size * (1f + extraHoldRatio)).roundToInt().coerceAtLeast(input.size)
+    }
 
     val cumPos = DoubleArray(targetLen)
     cumPos[0] = 0.0
     for (i in 1 until targetLen) {
-      val u = i.toFloat() / targetLen.toFloat()
-      val pitch = contourPitchAt(basePitch, u, mood, expressiveness, intonationRange, emphasisSpans).toDouble()
-      val tempoSlow = emphasisStretchAt(u, emphasisSpans).toDouble()
+      val pitch = if (uniformPitchOnly) {
+        basePitch.toDouble()
+      } else {
+        val u = i.toFloat() / targetLen.toFloat()
+        contourPitchAt(basePitch, u, mood, expressiveness, intonationRange, emphasisSpans).toDouble()
+      }
+      val tempoSlow = if (uniformPitchOnly) 1.0 else {
+        val u = i.toFloat() / targetLen.toFloat()
+        emphasisStretchAt(u, emphasisSpans).toDouble()
+      }
       cumPos[i] = cumPos[i - 1] + (pitch / tempoSlow)
     }
     val totalCum = cumPos[targetLen - 1].coerceAtLeast(1.0)
@@ -883,6 +1040,7 @@ object AudioPostProcessor {
     expressiveness: Float,
     intonationRange: Float = 1.0f,
     emphasisSpans: List<EmphasisSpan> = emptyList(),
+    uniformPitchOnly: Boolean = false,
   ): Pair<FloatArray, Int> {
     // 40ms window with 75% overlap (hopOut = winSize/4) for noticeably smoother speech
     val winSize = ((sampleRate * 0.040f).toInt()).coerceIn(256, 2048) and 0xFFFC
@@ -904,14 +1062,18 @@ object AudioPostProcessor {
       norm[i] = hann[i]
     }
 
-    var lastPitch = contourPitchAt(basePitch, 0f, mood, expressiveness, intonationRange, emphasisSpans)
+    var lastPitch = if (uniformPitchOnly) basePitch else contourPitchAt(basePitch, 0f, mood, expressiveness, intonationRange, emphasisSpans)
     var inPos = hopOut.toDouble() / lastPitch.toDouble()
     var outPos = hopOut
     var furthestOut = firstCopy
 
     while (outPos + winSize < maxCapacity && inPos.toInt() + winSize < input.size) {
-      val u = (inPos / input.size.toDouble()).toFloat().coerceIn(0f, 1f)
-      lastPitch = contourPitchAt(basePitch, u, mood, expressiveness, intonationRange, emphasisSpans)
+      lastPitch = if (uniformPitchOnly) {
+        basePitch
+      } else {
+        val u = (inPos / input.size.toDouble()).toFloat().coerceIn(0f, 1f)
+        contourPitchAt(basePitch, u, mood, expressiveness, intonationRange, emphasisSpans)
+      }
       val hopInIdeal = max(8.0, hopOut.toDouble() / lastPitch.toDouble())
 
       val centerIn = inPos.toInt()

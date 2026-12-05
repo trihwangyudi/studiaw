@@ -440,6 +440,9 @@ private fun GhibliStudioApp(viewModel: StudioViewModel) {
                 )
               },
               onSelectClonedVoice = { id -> viewModel.selectClonedVoice(id) },
+              onToggleLockClonedVoice = { id -> viewModel.toggleClonedVoiceLock(id) },
+              onSetClonedVoiceEmotionMode = { id, mode -> viewModel.setClonedVoiceEmotionResponsiveness(id, mode) },
+              onSelectLineClonedVoice = { lineId, cloneId -> viewModel.selectLineClonedVoice(lineId, cloneId) },
               onDeleteClonedVoice = { id -> viewModel.deleteClonedVoice(id) },
               onTogglePlayClonedVoice = { profile -> viewModel.togglePlayClonedVoice(profile) },
               onDownloadCloneModel = { id -> viewModel.downloadCloneModel(id) },

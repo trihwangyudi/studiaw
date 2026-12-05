@@ -23,6 +23,8 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -33,6 +35,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -55,9 +58,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.tts.AudioPostProcessor
 import com.example.tts.ClonedVoiceProfile
+import com.example.tts.EmotionResponsiveness
 import com.example.tts.ModelDownloadPhase
 import com.example.tts.TtsEngineType
+import com.example.tts.VoiceEmotion
 import java.util.Locale
 
 @Composable
@@ -69,6 +75,8 @@ fun VoiceCloningCard(
   onCancelRecording: () -> Unit,
   onPickAudioFile: () -> Unit,
   onSelectClonedVoice: (String) -> Unit,
+  onToggleLockClonedVoice: (String) -> Unit,
+  onSetClonedVoiceEmotionMode: (String, EmotionResponsiveness) -> Unit = { _, _ -> },
   onDeleteClonedVoice: (String) -> Unit,
   onTogglePlayClonedVoice: (ClonedVoiceProfile) -> Unit,
   onDownloadCloneModel: (String) -> Unit,
@@ -204,8 +212,21 @@ fun VoiceCloningCard(
                   isPlaying = isPlaying,
                   isBusy = isBusy,
                   onTogglePlay = { onTogglePlayClonedVoice(profile) },
+                  onToggleLock = { onToggleLockClonedVoice(profile.id) },
+                  onSetEmotionMode = { mode -> onSetClonedVoiceEmotionMode(profile.id, mode) },
                   onSelect = { onSelectClonedVoice(profile.id) },
                   onDelete = { onDeleteClonedVoice(profile.id) },
+                )
+              }
+              Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.40f),
+                shape = MaterialTheme.shapes.medium,
+              ) {
+                Text(
+                  text = "1 Profil = 1 Suara Khas Terkunci: batas naik-turun emosi (rendah/tinggi) dikalibrasi otomatis per karakter + kompensasi formant 8-band agar emosi tetap terasa hidup tanpa mengubah identitas suara.",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  modifier = Modifier.padding(10.dp),
                 )
               }
             }
@@ -424,10 +445,19 @@ private fun ClonedVoiceProfileItem(
   isPlaying: Boolean,
   isBusy: Boolean,
   onTogglePlay: () -> Unit,
+  onToggleLock: () -> Unit,
+  onSetEmotionMode: (EmotionResponsiveness) -> Unit,
   onSelect: () -> Unit,
   onDelete: () -> Unit,
 ) {
   val durSec = profile.durationMs / 1000f
+  val cal = remember(profile.id, profile.estimatedF0Hz, profile.warmthScore, profile.brightnessScore, profile.emotionResponsiveness) {
+    AudioPostProcessor.calibrateCharacterEmotion(
+      profile = profile.toAcousticProfile(),
+      emotion = VoiceEmotion.KAGET,
+      responsiveness = profile.emotionResponsiveness,
+    )
+  }
   Card(
     colors = CardDefaults.cardColors(
       containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
@@ -436,50 +466,88 @@ private fun ClonedVoiceProfileItem(
     border = if (isSelected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
     shape = MaterialTheme.shapes.medium,
   ) {
-    Row(
-      modifier = Modifier.fillMaxWidth().padding(10.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      IconButton(
-        onClick = onTogglePlay,
-        modifier = Modifier.minimumInteractiveComponentSize().testTag("play_cloned_voice_${profile.id}"),
+    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
       ) {
-        Icon(
-          imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-          contentDescription = if (isPlaying) "Hentikan sampel ${profile.name}" else "Putar sampel ${profile.name}",
-        )
+        IconButton(
+          onClick = onTogglePlay,
+          modifier = Modifier.minimumInteractiveComponentSize().testTag("play_cloned_voice_${profile.id}"),
+        ) {
+          Icon(
+            imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+            contentDescription = if (isPlaying) "Hentikan sampel ${profile.name}" else "Putar sampel ${profile.name}",
+          )
+        }
+        Column(modifier = Modifier.weight(1f)) {
+          Text(profile.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+          Text(
+            text = String.format(
+              Locale.US,
+              "%.1fd • ~%.0f Hz • Emosi %+.1f..%+.1f st",
+              durSec,
+              profile.estimatedF0Hz,
+              cal.maxDownSemitones,
+              cal.maxUpSemitones,
+            ),
+            style = MaterialTheme.typography.labelSmall,
+            color = if (profile.isLocked) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+        IconButton(
+          onClick = onToggleLock,
+          enabled = !isBusy,
+          modifier = Modifier.minimumInteractiveComponentSize().testTag("lock_cloned_voice_${profile.id}"),
+        ) {
+          Icon(
+            imageVector = if (profile.isLocked) Icons.Default.Lock else Icons.Default.LockOpen,
+            contentDescription = if (profile.isLocked) {
+              "Kunci kestabilan suara ${profile.name} aktif (ketuk untuk buka)"
+            } else {
+              "Kunci kestabilan suara ${profile.name} nonaktif (ketuk untuk kunci)"
+            },
+            tint = if (profile.isLocked) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        FilledTonalButton(
+          onClick = onSelect,
+          enabled = !isBusy,
+          modifier = Modifier.heightIn(min = 48.dp).testTag("select_cloned_voice_${profile.id}"),
+          contentPadding = PaddingValues(horizontal = 10.dp),
+        ) {
+          Text(if (isSelected) "Global" else "Pakai")
+        }
+        IconButton(
+          onClick = onDelete,
+          enabled = !isBusy,
+          modifier = Modifier.minimumInteractiveComponentSize().testTag("delete_cloned_voice_${profile.id}"),
+        ) {
+          Icon(Icons.Default.DeleteOutline, contentDescription = "Hapus profil kloning ${profile.name}")
+        }
       }
-      Column(modifier = Modifier.weight(1f)) {
-        Text(profile.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+      Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
         Text(
-          text = String.format(
-            Locale.US,
-            "%s • %.1f dtk • ~%.0f Hz",
-            profile.sourceType.label,
-            durSec,
-            profile.estimatedF0Hz,
-          ),
+          text = "Emosi:",
           style = MaterialTheme.typography.labelSmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
         )
-      }
-      FilledTonalButton(
-        onClick = onSelect,
-        enabled = !isBusy,
-        modifier = Modifier.heightIn(min = 48.dp).testTag("select_cloned_voice_${profile.id}"),
-        contentPadding = PaddingValues(horizontal = 12.dp),
-      ) {
-        Text(if (isSelected) "Aktif" else "Pakai")
-      }
-      IconButton(
-        onClick = onDelete,
-        enabled = !isBusy,
-        modifier = Modifier.minimumInteractiveComponentSize().testTag("delete_cloned_voice_${profile.id}"),
-      ) {
-        Icon(Icons.Default.DeleteOutline, contentDescription = "Hapus profil kloning ${profile.name}")
+        EmotionResponsiveness.entries.forEach { mode ->
+          FilterChip(
+            selected = profile.emotionResponsiveness == mode,
+            onClick = { onSetEmotionMode(mode) },
+            enabled = !isBusy,
+            label = { Text(mode.shortLabel, style = MaterialTheme.typography.labelSmall) },
+            modifier = Modifier.testTag("emotion_resp_${profile.id}_${mode.name}"),
+          )
+        }
       }
     }
   }

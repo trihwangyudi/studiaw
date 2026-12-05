@@ -102,6 +102,12 @@ class TtsModelRepository(private val context: Context) {
                 AudioFileDecoder.analyzeAcousticProfile(wavSamples, wavSr).spectralBandsDb
               }.getOrDefault(AcousticVoiceProfile.DEFAULT_SPECTRAL_BANDS_DB)
             }
+            val lockedEngineRaw = o.optString("lockedEngineType", "")
+            val lockedEngine = TtsEngineType.entries.firstOrNull { it.name == lockedEngineRaw }
+            val lockedSysVoice = o.optString("lockedSystemVoiceName", "").takeIf { it.isNotBlank() }
+            val emoRespRaw = o.optString("emotionResponsiveness", EmotionResponsiveness.AUTO.name)
+            val emoResp = EmotionResponsiveness.entries.firstOrNull { it.name == emoRespRaw }
+              ?: EmotionResponsiveness.AUTO
             add(
               ClonedVoiceProfile(
                 id = o.getString("id"),
@@ -116,6 +122,10 @@ class TtsModelRepository(private val context: Context) {
                 brightnessScore = o.optDouble("brightnessScore", 0.50).toFloat(),
                 rmsLevel = o.optDouble("rmsLevel", 0.16).toFloat(),
                 spectralBandsDb = bands,
+                isLocked = o.optBoolean("isLocked", true),
+                emotionResponsiveness = emoResp,
+                lockedEngineType = lockedEngine,
+                lockedSystemVoiceName = lockedSysVoice,
                 createdAtMs = o.optLong("createdAtMs", System.currentTimeMillis()),
               )
             )
@@ -209,6 +219,45 @@ class TtsModelRepository(private val context: Context) {
     }
   }
 
+  fun toggleClonedVoiceLock(voiceId: String): ClonedVoiceProfile? {
+    val current = getClonedVoices()
+    var updatedItem: ClonedVoiceProfile? = null
+    val updated = current.map { v ->
+      if (v.id == voiceId) {
+        val next = v.copy(isLocked = !v.isLocked)
+        updatedItem = next
+        next
+      } else {
+        v
+      }
+    }
+    if (updatedItem != null) {
+      persistClonedVoices(updated)
+    }
+    return updatedItem
+  }
+
+  fun setClonedVoiceEmotionResponsiveness(
+    voiceId: String,
+    mode: EmotionResponsiveness,
+  ): ClonedVoiceProfile? {
+    val current = getClonedVoices()
+    var updatedItem: ClonedVoiceProfile? = null
+    val updated = current.map { v ->
+      if (v.id == voiceId) {
+        val next = v.copy(emotionResponsiveness = mode)
+        updatedItem = next
+        next
+      } else {
+        v
+      }
+    }
+    if (updatedItem != null) {
+      persistClonedVoices(updated)
+    }
+    return updatedItem
+  }
+
   private fun persistClonedVoices(list: List<ClonedVoiceProfile>) {
     val arr = JSONArray()
     list.forEach { v ->
@@ -229,6 +278,10 @@ class TtsModelRepository(private val context: Context) {
             "spectralBandsDb",
             JSONArray().apply { v.spectralBandsDb.forEach { put(it.toDouble()) } },
           )
+          put("isLocked", v.isLocked)
+          put("emotionResponsiveness", v.emotionResponsiveness.name)
+          v.lockedEngineType?.let { put("lockedEngineType", it.name) }
+          v.lockedSystemVoiceName?.let { put("lockedSystemVoiceName", it) }
           put("createdAtMs", v.createdAtMs)
         }
       )
@@ -321,6 +374,8 @@ class TtsModelRepository(private val context: Context) {
           val eq = EqPreset.entries.firstOrNull { it.name == eqName } ?: preset.eqPreset
           val emoName = o.optString("emotion", VoiceEmotion.AUTO.name)
           val emo = VoiceEmotion.fromSerializedName(emoName)
+          val clonedIdRaw = o.optString("clonedVoiceId", "")
+          val clonedId = clonedIdRaw.takeIf { o.has("clonedVoiceId") && it.isNotEmpty() }
           add(
             DialogueLine(
               id = o.optString("id"),
@@ -336,6 +391,8 @@ class TtsModelRepository(private val context: Context) {
               pauseAfterMs = o.optInt("pauseAfterMs", 350),
               includeBreath = o.optBoolean("includeBreath", true),
               emotion = emo,
+              clonedVoiceId = clonedId,
+              lockVoice = o.optBoolean("lockVoice", true),
             )
           )
         }
@@ -363,6 +420,8 @@ class TtsModelRepository(private val context: Context) {
           put("pauseAfterMs", line.pauseAfterMs)
           put("includeBreath", line.includeBreath)
           put("emotion", line.emotion.name)
+          line.clonedVoiceId?.let { put("clonedVoiceId", it) }
+          put("lockVoice", line.lockVoice)
         }
       )
     }

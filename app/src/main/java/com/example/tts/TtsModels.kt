@@ -142,7 +142,13 @@ data class DialogueLine(
   val pauseAfterMs: Int = 350,
   val includeBreath: Boolean = true,
   val emotion: VoiceEmotion = VoiceEmotion.AUTO,
+  val clonedVoiceId: String? = null,
+  val lockVoice: Boolean = true,
 ) {
+  companion object {
+    const val CLONE_NONE = "__NONE__"
+  }
+
   fun withPreset(newPreset: VoiceCharacterPreset): DialogueLine {
     return copy(
       preset = newPreset,
@@ -182,6 +188,27 @@ enum class ClonedVoiceSourceType(val label: String) {
   FILE("File Audio"),
 }
 
+enum class EmotionResponsiveness(
+  val label: String,
+  val shortLabel: String,
+  val multiplier: Float,
+) {
+  AUTO("Otomatis (Pas Karakter)", "Otomatis", 1.0f),
+  SUBTLE("Halus / Terkendali", "Halus", 0.65f),
+  EXPRESSIVE("Ekspresif / Lincah", "Ekspresif", 1.30f),
+}
+
+data class CharacterEmotionCalibration(
+  val baselineF0Hz: Float,
+  val effectivePitchSemitones: Float,
+  val emotionPitchMultiplier: Float,
+  val maxDownSemitones: Float,
+  val maxUpSemitones: Float,
+  val calibratedIntonationRange: Float,
+  val calibratedSpeedFactor: Float,
+  val calibratedEnergyGain: Float,
+)
+
 data class ClonedVoiceProfile(
   val id: String = UUID.randomUUID().toString(),
   val name: String,
@@ -195,6 +222,10 @@ data class ClonedVoiceProfile(
   val brightnessScore: Float = 0.50f,
   val rmsLevel: Float = 0.16f,
   val spectralBandsDb: List<Float> = AcousticVoiceProfile.DEFAULT_SPECTRAL_BANDS_DB,
+  val isLocked: Boolean = true,
+  val emotionResponsiveness: EmotionResponsiveness = EmotionResponsiveness.AUTO,
+  val lockedEngineType: TtsEngineType? = null,
+  val lockedSystemVoiceName: String? = null,
   val createdAtMs: Long = System.currentTimeMillis(),
 ) {
   fun toAcousticProfile(): AcousticVoiceProfile = AcousticVoiceProfile(

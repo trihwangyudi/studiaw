@@ -70,6 +70,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.tts.ClonedVoiceProfile
 import com.example.tts.DialogueLine
+import com.example.tts.EmotionResponsiveness
 import com.example.tts.InstalledVoiceState
 import com.example.tts.ModelDownloadPhase
 import com.example.tts.SherpaTtsEngine
@@ -99,6 +100,9 @@ fun TtsStudioScreen(
   onCancelCloneRecording: () -> Unit,
   onPickCloneAudioFile: () -> Unit,
   onSelectClonedVoice: (String) -> Unit,
+  onToggleLockClonedVoice: (String) -> Unit,
+  onSetClonedVoiceEmotionMode: (String, EmotionResponsiveness) -> Unit = { _, _ -> },
+  onSelectLineClonedVoice: (String, String?) -> Unit,
   onDeleteClonedVoice: (String) -> Unit,
   onTogglePlayClonedVoice: (ClonedVoiceProfile) -> Unit,
   onDownloadCloneModel: (String) -> Unit,
@@ -155,8 +159,11 @@ fun TtsStudioScreen(
               index = idx,
               totalCount = ttsState.dialogueLines.size,
               line = line,
+              clonedVoices = ttsState.clonedVoices,
+              globalClonedVoice = ttsState.selectedClonedVoice,
               isBusy = isBusy,
               onSelectPreset = { onApplyPreset(line.id, it) },
+              onSelectLineClonedVoice = { cloneId -> onSelectLineClonedVoice(line.id, cloneId) },
               onUpdateLine = { transform -> onUpdateLine(line.id, transform) },
               onMoveUp = { onMoveLine(line.id, -1) },
               onMoveDown = { onMoveLine(line.id, +1) },
@@ -192,6 +199,8 @@ fun TtsStudioScreen(
             onCancelRecording = onCancelCloneRecording,
             onPickAudioFile = onPickCloneAudioFile,
             onSelectClonedVoice = onSelectClonedVoice,
+            onToggleLockClonedVoice = onToggleLockClonedVoice,
+            onSetClonedVoiceEmotionMode = onSetClonedVoiceEmotionMode,
             onDeleteClonedVoice = onDeleteClonedVoice,
             onTogglePlayClonedVoice = onTogglePlayClonedVoice,
             onDownloadCloneModel = onDownloadCloneModel,
@@ -239,6 +248,8 @@ fun TtsStudioScreen(
             onCancelRecording = onCancelCloneRecording,
             onPickAudioFile = onPickCloneAudioFile,
             onSelectClonedVoice = onSelectClonedVoice,
+            onToggleLockClonedVoice = onToggleLockClonedVoice,
+            onSetClonedVoiceEmotionMode = onSetClonedVoiceEmotionMode,
             onDeleteClonedVoice = onDeleteClonedVoice,
             onTogglePlayClonedVoice = onTogglePlayClonedVoice,
             onDownloadCloneModel = onDownloadCloneModel,
@@ -258,8 +269,11 @@ fun TtsStudioScreen(
               index = idx,
               totalCount = ttsState.dialogueLines.size,
               line = line,
+              clonedVoices = ttsState.clonedVoices,
+              globalClonedVoice = ttsState.selectedClonedVoice,
               isBusy = isBusy,
               onSelectPreset = { onApplyPreset(line.id, it) },
+              onSelectLineClonedVoice = { cloneId -> onSelectLineClonedVoice(line.id, cloneId) },
               onUpdateLine = { transform -> onUpdateLine(line.id, transform) },
               onMoveUp = { onMoveLine(line.id, -1) },
               onMoveDown = { onMoveLine(line.id, +1) },
@@ -1015,7 +1029,13 @@ private fun SynthesisOutputCard(
 ) {
   val sherpaReady = ttsState.selectedVoice?.isInstalled == true
   val systemReady = !ttsState.systemTtsLoading
-  val cloneReady = ttsState.selectedCloneModel?.isInstalled == true && ttsState.selectedClonedVoice != null
+  val hasAnyAssignedClone = ttsState.selectedClonedVoice != null || ttsState.dialogueLines.any { line ->
+    !SherpaTtsEngine.isSfxLine(line) &&
+      line.clonedVoiceId != null &&
+      line.clonedVoiceId != DialogueLine.CLONE_NONE &&
+      ttsState.clonedVoices.any { it.id == line.clonedVoiceId }
+  }
+  val cloneReady = ttsState.selectedCloneModel?.isInstalled == true && hasAnyAssignedClone
   val hasReadyModel = when (ttsState.engineType) {
     TtsEngineType.SYSTEM_NEURAL -> systemReady
     TtsEngineType.SHERPA_OFFLINE -> sherpaReady

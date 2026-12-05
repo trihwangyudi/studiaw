@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.outlined.Air
 import androidx.compose.material.icons.outlined.Tune
@@ -47,6 +48,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.tts.ClonedVoiceProfile
 import com.example.tts.DialogueLine
 import com.example.tts.EqPreset
 import com.example.tts.SFX_CATALOG
@@ -66,8 +68,11 @@ fun TtsDialogueCard(
   index: Int,
   totalCount: Int,
   line: DialogueLine,
+  clonedVoices: List<ClonedVoiceProfile> = emptyList(),
+  globalClonedVoice: ClonedVoiceProfile? = null,
   isBusy: Boolean,
   onSelectPreset: (VoiceCharacterPreset) -> Unit,
+  onSelectLineClonedVoice: (String?) -> Unit = {},
   onUpdateLine: ((DialogueLine) -> DialogueLine) -> Unit,
   onMoveUp: () -> Unit,
   onMoveDown: () -> Unit,
@@ -253,10 +258,112 @@ fun TtsDialogueCard(
               }
             }
           } else {
+            val effectiveClone = when (line.clonedVoiceId) {
+              DialogueLine.CLONE_NONE -> null
+              null -> globalClonedVoice
+              else -> clonedVoices.firstOrNull { it.id == line.clonedVoiceId } ?: globalClonedVoice
+            }
+
+            if (clonedVoices.isNotEmpty()) {
+              Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                  text = "Kunci Profil Suara Tokoh (1 Profil = 1 Suara Stabil)",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.secondary,
+                )
+                Row(
+                  modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  FilterChip(
+                    selected = line.clonedVoiceId == null,
+                    onClick = { onSelectLineClonedVoice(null) },
+                    enabled = !isBusy,
+                    label = {
+                      Text(
+                        if (globalClonedVoice != null) "Global (${globalClonedVoice.name})" else "Global (Off)"
+                      )
+                    },
+                    modifier = Modifier.testTag("tts_line_clone_global_$index"),
+                  )
+                  clonedVoices.forEach { profile ->
+                    FilterChip(
+                      selected = line.clonedVoiceId == profile.id,
+                      onClick = { onSelectLineClonedVoice(profile.id) },
+                      enabled = !isBusy,
+                      leadingIcon = if (profile.isLocked) {
+                        { Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(14.dp)) }
+                      } else null,
+                      label = {
+                        Text("${profile.name} (~${profile.estimatedF0Hz.toInt()}Hz)")
+                      },
+                      modifier = Modifier.testTag("tts_line_clone_${index}_${profile.id}"),
+                    )
+                  }
+                  if (globalClonedVoice != null) {
+                    FilterChip(
+                      selected = line.clonedVoiceId == DialogueLine.CLONE_NONE,
+                      onClick = { onSelectLineClonedVoice(DialogueLine.CLONE_NONE) },
+                      enabled = !isBusy,
+                      label = { Text("Tanpa Klon") },
+                      modifier = Modifier.testTag("tts_line_clone_none_$index"),
+                    )
+                  }
+                }
+                if (effectiveClone != null && effectiveClone.isLocked) {
+                  val cal = com.example.tts.AudioPostProcessor.calibrateCharacterEmotion(
+                    profile = effectiveClone.toAcousticProfile(),
+                    emotion = line.emotion,
+                    baseSpeed = line.speed,
+                    responsiveness = effectiveClone.emotionResponsiveness,
+                    fallbackPreset = line.preset,
+                  )
+                  val bannerText = if (line.emotion == VoiceEmotion.AUTO) {
+                    String.format(
+                      Locale.US,
+                      "Terkunci ke '%s' (~%.0f Hz, %s) • Batas emosi otomatis %+.1f s/d %+.1f st sesuai karakter; intonasi (?/!) mengikuti tanpa ubah warna suara.",
+                      effectiveClone.name,
+                      effectiveClone.estimatedF0Hz,
+                      effectiveClone.emotionResponsiveness.shortLabel,
+                      cal.maxDownSemitones,
+                      cal.maxUpSemitones,
+                    )
+                  } else {
+                    String.format(
+                      Locale.US,
+                      "Terkunci ke '%s' (~%.0f Hz) • Emosi '%s' otomatis %+.1f st (batas karakter %+.1f..%+.1f st, tempo %.2fx) — timbre vokal tetap terkunci.",
+                      effectiveClone.name,
+                      effectiveClone.estimatedF0Hz,
+                      line.emotion.label,
+                      cal.effectivePitchSemitones,
+                      cal.maxDownSemitones,
+                      cal.maxUpSemitones,
+                      cal.calibratedSpeedFactor,
+                    )
+                  }
+                  Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                    shape = MaterialTheme.shapes.small,
+                  ) {
+                    Text(
+                      text = bannerText,
+                      style = MaterialTheme.typography.labelSmall,
+                      color = MaterialTheme.colorScheme.onSecondaryContainer,
+                      modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                    )
+                  }
+                }
+              }
+            }
+
             // Character speech preset chips
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
               Text(
-                text = "Karakter & Gaya Suara",
+                text = if (effectiveClone != null && effectiveClone.isLocked) {
+                  "Karakter & Gaya Suara (EQ & pitch dasar dikunci oleh profil kloning)"
+                } else {
+                  "Karakter & Gaya Suara"
+                },
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )

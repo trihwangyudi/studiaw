@@ -789,19 +789,71 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     _ttsState.update { it.copy(selectedClonedVoiceId = nextId) }
     if (nextId != null) {
       val name = _ttsState.value.clonedVoices.firstOrNull { it.id == nextId }?.name ?: "Kloning"
-      showMessage("Profil suara kloning '$name' aktif untuk dubbing TTS.")
+      showMessage("Profil suara global '$name' aktif (terkunci stabil untuk dubbing).")
     } else {
-      showMessage("Profil kloning dinonaktifkan (kembali ke preset suara biasa).")
+      showMessage("Profil global dinonaktifkan (kartu tetap memakai profil terkunci masing-masing jika dipilih).")
     }
+  }
+
+  fun toggleClonedVoiceLock(voiceId: String) {
+    val updated = ttsRepo.toggleClonedVoiceLock(voiceId) ?: return
+    _ttsState.update { it.copy(clonedVoices = ttsRepo.getClonedVoices()) }
+    showMessage(
+      if (updated.isLocked) {
+        "Profil '${updated.name}' dikunci stabil: 1 profil = 1 suara & logat konsisten per kalimat."
+      } else {
+        "Kunci '${updated.name}' dibuka (izinkan variasi intonasi bebas)."
+      },
+    )
+  }
+
+  fun setClonedVoiceEmotionResponsiveness(
+    voiceId: String,
+    mode: com.example.tts.EmotionResponsiveness,
+  ) {
+    val updated = ttsRepo.setClonedVoiceEmotionResponsiveness(voiceId, mode) ?: return
+    _ttsState.update { it.copy(clonedVoices = ttsRepo.getClonedVoices()) }
+    val cal = com.example.tts.AudioPostProcessor.calibrateCharacterEmotion(
+      profile = updated.toAcousticProfile(),
+      emotion = com.example.tts.VoiceEmotion.KAGET,
+      responsiveness = mode,
+    )
+    showMessage(
+      String.format(
+        java.util.Locale.US,
+        "Emosi '${updated.name}': %s (batas %+.1f s/d %+.1f st, timbre tetap terkunci).",
+        mode.label,
+        cal.maxDownSemitones,
+        cal.maxUpSemitones,
+      ),
+    )
+  }
+
+  fun selectLineClonedVoice(lineId: String, clonedVoiceId: String?) {
+    updateDialogueLine(lineId) { it.copy(clonedVoiceId = clonedVoiceId) }
+    val msg = when (clonedVoiceId) {
+      null -> "Baris mengikuti profil global."
+      com.example.tts.DialogueLine.CLONE_NONE -> "Baris memakai suara preset biasa (tanpa kloning)."
+      else -> {
+        val name = _ttsState.value.clonedVoices.firstOrNull { it.id == clonedVoiceId }?.name ?: "Profil"
+        "Baris dikunci ke suara '$name' secara stabil."
+      }
+    }
+    showMessage(msg)
   }
 
   fun deleteClonedVoice(voiceId: String) {
     stopTtsPreview()
     ttsRepo.deleteClonedVoice(voiceId)
+    val updatedLines = _ttsState.value.dialogueLines.map { line ->
+      if (line.clonedVoiceId == voiceId) line.copy(clonedVoiceId = null) else line
+    }
+    ttsRepo.saveDialogueDraft(updatedLines)
     _ttsState.update {
       it.copy(
         clonedVoices = ttsRepo.getClonedVoices(),
         selectedClonedVoiceId = ttsRepo.getSelectedClonedVoiceId(),
+        dialogueLines = updatedLines,
       )
     }
     showMessage("Profil suara kloning dihapus.")
@@ -909,8 +961,19 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
       showMessage("Teks skrip kosong.")
       return
     }
-    saveAndPublishDialogue(parsed)
-    showMessage("${parsed.size} baris suara berhasil dimuat beserta kontrol pitch & efeknya.")
+    val profiles = _ttsState.value.clonedVoices
+    val bound = if (profiles.isEmpty()) {
+      parsed
+    } else {
+      parsed.map { line ->
+        val matched = profiles.firstOrNull { p ->
+          p.name.equals(line.speakerName.trim(), ignoreCase = true)
+        }
+        if (matched != null) line.copy(clonedVoiceId = matched.id, lockVoice = true) else line
+      }
+    }
+    saveAndPublishDialogue(bound)
+    showMessage("${bound.size} baris suara berhasil dimuat beserta penguncian profil & kontrol efek.")
   }
 
   private fun saveAndPublishDialogue(lines: List<DialogueLine>) {
@@ -940,6 +1003,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
       }
       return
     }
+    val hasAnyLineClone = clonedVoice != null || validLines.any { line ->
+      !SherpaTtsEngine.isSfxLine(line) &&
+        line.clonedVoiceId != null &&
+        line.clonedVoiceId != DialogueLine.CLONE_NONE &&
+        state.clonedVoices.any { it.id == line.clonedVoiceId }
+    }
     if (needsSpeechModel && isCloneOnly) {
       if (cloneModel == null || !cloneModel.isInstalled) {
         _ttsState.update {
@@ -947,7 +1016,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
         return
       }
-      if (clonedVoice == null) {
+      if (!hasAnyLineClone) {
         _ttsState.update {
           it.copy(synthesisPhase = TtsSynthesisPhase.Error("Rekam atau impor audio referensi (.wav/.mp3/.m4a) dan aktifkan profil kloning."))
         }
@@ -966,9 +1035,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             when {
               !needsSpeechModel -> "Menyiapkan sintesis suara DSP…"
               isCloneOnly -> "Menyiapkan kloning zero-shot Pocket TTS…"
-              state.engineType == TtsEngineType.HYBRID_AUTO -> "Menyiapkan sintesis Hibrida (frasa & prosodi)…"
-              isSherpaOnly -> "Memuat mesin prosodi lokal Sherpa-ONNX…"
-              else -> "Menyintesis frasa Google / Sistem HP…"
+              state.engineType == TtsEngineType.HYBRID_AUTO -> "Menyiapkan sintesis Hibrida (suara terkunci stabil)…"
+              isSherpaOnly -> "Memuat mesin lokal Sherpa-ONNX…"
+              else -> "Menyintesis kalimat dengan suara Google Indo HP…"
             },
           ),
         )
@@ -982,6 +1051,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
           systemVoiceName = state.selectedSystemVoiceName,
           cloneModel = cloneModel,
           clonedVoice = clonedVoice,
+          allClonedVoices = state.clonedVoices,
         ) { progress, detail ->
           _ttsState.update {
             it.copy(synthesisPhase = TtsSynthesisPhase.Generating(progress, detail))

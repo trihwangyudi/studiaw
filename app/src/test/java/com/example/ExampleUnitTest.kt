@@ -451,4 +451,181 @@ class ExampleUnitTest {
     }
     assertTrue("Matched audio silent", peak > 0.05f)
   }
+
+  @Test
+  fun preserveSentenceUnity_keepsMultiClauseSentenceIntactWithZeroJitter() {
+    val multiClauseLine = com.example.tts.DialogueLine(
+      speakerName = "Tokoh A",
+      preset = com.example.tts.VoiceCharacterPreset.COWOK_ASIK,
+      text = "Pagi ini aku sempat kaget melihat kucing hitam itu melompat ke meja dekat jendela, lalu dia langsung duduk santai.",
+      lockVoice = true,
+      clonedVoiceId = "profile_a",
+    )
+
+    val lockedSteps = com.example.tts.TtsScriptParser.expandLineToExecutionSteps(
+      line = multiClauseLine,
+      preserveSentenceUnity = true,
+    ).filterIsInstance<com.example.tts.TtsScriptParser.ExecutionStep.Speech>()
+
+    // Must remain 1 single cohesive sentence so the speaker's voice never shifts mid-sentence
+    assertEquals(1, lockedSteps.size)
+    val plan = lockedSteps.first().prosodyPlan
+    assertEquals(com.example.tts.VoiceEmotion.AUTO, plan.emotion)
+    assertEquals(0.72f, plan.noiseScale, 0.0001f)
+    assertEquals(0.88f, plan.noiseScaleW, 0.0001f)
+    assertTrue(plan.emphasisSpans.isEmpty())
+    assertFalse(plan.hasInitialWordLift)
+
+    // Explicit [kaget] ... [bisik] ... tags remain supported even when voice is locked
+    val explicitTagLine = multiClauseLine.copy(
+      text = "[kaget] Astaga benarkah itu?! [bisik] Jangan beritahu siapa pun soal ini.",
+    )
+    val tagSteps = com.example.tts.TtsScriptParser.expandLineToExecutionSteps(
+      line = explicitTagLine,
+      preserveSentenceUnity = true,
+    ).filterIsInstance<com.example.tts.TtsScriptParser.ExecutionStep.Speech>()
+    assertEquals(2, tagSteps.size)
+    assertEquals(com.example.tts.VoiceEmotion.KAGET, tagSteps[0].prosodyPlan.emotion)
+    assertEquals(com.example.tts.VoiceEmotion.BISIK, tagSteps[1].prosodyPlan.emotion)
+  }
+
+  @Test
+  fun flatPitchShiftOnly_and_multiProfileLockDefaults_workCleanly() {
+    val sr = 22050
+    val len = sr
+    val dryVoice = FloatArray(len) { i ->
+      val t = i.toDouble() / sr
+      (kotlin.math.sin(2.0 * kotlin.math.PI * 180.0 * t) * 0.45 +
+        kotlin.math.sin(2.0 * kotlin.math.PI * 360.0 * t) * 0.22).toFloat()
+    }
+
+    for (pitch in listOf(0.82f, 1.0f, 1.24f)) {
+      val out = com.example.tts.AudioPostProcessor.processLine(
+        rawSamples = dryVoice,
+        sampleRate = sr,
+        pitchFactor = pitch,
+        eqPreset = com.example.tts.EqPreset.NATURAL,
+        reverbAmount = 0.08f,
+        usePitchContour = false,
+        flatPitchShiftOnly = true,
+      )
+      assertTrue("Output too short for pitch $pitch", out.size >= (len * 0.9f).toInt())
+      var peak = 0f
+      for (s in out) {
+        assertFalse("NaN in flatPitchShiftOnly ($pitch)", s.isNaN())
+        assertFalse("Inf in flatPitchShiftOnly ($pitch)", s.isInfinite())
+        val a = kotlin.math.abs(s)
+        if (a > peak) peak = a
+      }
+      assertTrue("Silent output in flatPitchShiftOnly ($pitch)", peak > 0.05f)
+    }
+
+    val profile1 = com.example.tts.ClonedVoiceProfile(
+      id = "p1",
+      name = "Andi",
+      sourceType = com.example.tts.ClonedVoiceSourceType.RECORDING,
+      sourceLabel = "Mik",
+      wavPath = "/tmp/p1.wav",
+      estimatedF0Hz = 122f,
+    )
+    assertTrue(profile1.isLocked)
+
+    val line1 = com.example.tts.DialogueLine(speakerName = "Andi", text = "Halo", clonedVoiceId = profile1.id)
+    val lineNoClone = com.example.tts.DialogueLine(
+      speakerName = "Narator",
+      text = "Tanpa klon",
+      clonedVoiceId = com.example.tts.DialogueLine.CLONE_NONE,
+    )
+    assertTrue(line1.lockVoice)
+    assertEquals("p1", line1.clonedVoiceId)
+    assertEquals(com.example.tts.DialogueLine.CLONE_NONE, lineNoClone.clonedVoiceId)
+  }
+
+  @Test
+  fun calibrateCharacterEmotion_scalesSafelyAcrossRegistersAndCompensatesFormants() {
+    val deepBassProfile = com.example.tts.AcousticVoiceProfile(
+      estimatedF0Hz = 108f,
+      warmthScore = 0.82f,
+      brightnessScore = 0.30f,
+    )
+    val brightHighProfile = com.example.tts.AcousticVoiceProfile(
+      estimatedF0Hz = 242f,
+      warmthScore = 0.32f,
+      brightnessScore = 0.80f,
+    )
+
+    val bassShockAuto = com.example.tts.AudioPostProcessor.calibrateCharacterEmotion(
+      profile = deepBassProfile,
+      emotion = com.example.tts.VoiceEmotion.KAGET,
+      baseSpeed = 1.0f,
+      responsiveness = com.example.tts.EmotionResponsiveness.AUTO,
+    )
+    val bassShockSubtle = com.example.tts.AudioPostProcessor.calibrateCharacterEmotion(
+      profile = deepBassProfile,
+      emotion = com.example.tts.VoiceEmotion.KAGET,
+      baseSpeed = 1.0f,
+      responsiveness = com.example.tts.EmotionResponsiveness.SUBTLE,
+    )
+    val bassShockExp = com.example.tts.AudioPostProcessor.calibrateCharacterEmotion(
+      profile = deepBassProfile,
+      emotion = com.example.tts.VoiceEmotion.KAGET,
+      baseSpeed = 1.0f,
+      responsiveness = com.example.tts.EmotionResponsiveness.EXPRESSIVE,
+    )
+
+    // Deep bass speaker's shocked upward jump stays grounded (won't jump +4st into thin falsetto)
+    assertTrue("Expected deep bass KAGET <= 2.6 st, got ${bassShockAuto.effectivePitchSemitones}",
+      bassShockAuto.effectivePitchSemitones in 1.5f..2.6f)
+    assertTrue(bassShockSubtle.effectivePitchSemitones < bassShockAuto.effectivePitchSemitones)
+    assertTrue(bassShockAuto.effectivePitchSemitones <= bassShockExp.effectivePitchSemitones)
+
+    val highSadAuto = com.example.tts.AudioPostProcessor.calibrateCharacterEmotion(
+      profile = brightHighProfile,
+      emotion = com.example.tts.VoiceEmotion.SEDIH,
+      baseSpeed = 1.0f,
+      responsiveness = com.example.tts.EmotionResponsiveness.AUTO,
+    )
+    // High bright speaker's low emotion stays inside its feminine/high floor without dropping into male bass
+    assertTrue("Expected high voice SEDIH >= -2.1 st, got ${highSadAuto.effectivePitchSemitones}",
+      highSadAuto.effectivePitchSemitones in -2.1f..-0.8f)
+
+    // Bright voice keeps broader melodic intonation range than deep bass voice
+    val highShockAuto = com.example.tts.AudioPostProcessor.calibrateCharacterEmotion(
+      profile = brightHighProfile,
+      emotion = com.example.tts.VoiceEmotion.KAGET,
+      baseSpeed = 1.0f,
+      responsiveness = com.example.tts.EmotionResponsiveness.AUTO,
+    )
+    assertTrue(highShockAuto.calibratedIntonationRange > bassShockAuto.calibratedIntonationRange)
+
+    // Verify formant-compensated 8-band spectral transfer works cleanly when appliedPitchMultiplier != 1.0
+    val sr = 22050
+    val srcWave = FloatArray(sr) { i ->
+      val t = i.toDouble() / sr
+      (kotlin.math.sin(2.0 * kotlin.math.PI * 165.0 * t) * 0.45 +
+        kotlin.math.sin(2.0 * kotlin.math.PI * 330.0 * t) * 0.22 +
+        kotlin.math.sin(2.0 * kotlin.math.PI * 1300.0 * t) * 0.14).toFloat()
+    }
+    val srcProfile = com.example.tts.AudioFileDecoder.analyzeAcousticProfile(srcWave, sr)
+    for (warp in listOf(0.76f, 1.26f)) {
+      val compensated = com.example.tts.AudioPostProcessor.applyAcousticVoiceProfile(
+        samples = srcWave,
+        sampleRate = sr,
+        profile = deepBassProfile,
+        sourceProfile = srcProfile,
+        appliedPitchMultiplier = warp,
+      )
+      assertEquals(srcWave.size, compensated.size)
+      var peak = 0f
+      for (s in compensated) {
+        assertFalse("NaN for warp=$warp", s.isNaN())
+        assertFalse("Inf for warp=$warp", s.isInfinite())
+        val a = kotlin.math.abs(s)
+        if (a > peak) peak = a
+      }
+      assertTrue("Silent compensated output for warp=$warp", peak > 0.05f)
+    }
+  }
 }
+
+

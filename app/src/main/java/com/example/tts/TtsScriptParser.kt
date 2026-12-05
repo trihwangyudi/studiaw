@@ -175,7 +175,10 @@ object TtsScriptParser {
    * Compiles any DialogueLine (including multi-line or unparsed pastes typed manually into Teks Ucapan)
    * into ordered execution steps. Guarantees that metadata, [tags], and @sfx tokens are NEVER spoken aloud.
    */
-  fun expandLineToExecutionSteps(line: DialogueLine): List<ExecutionStep> {
+  fun expandLineToExecutionSteps(
+    line: DialogueLine,
+    preserveSentenceUnity: Boolean = false,
+  ): List<ExecutionStep> {
     val raw = line.text.trim()
     if (raw.isEmpty()) return emptyList()
 
@@ -188,9 +191,12 @@ object TtsScriptParser {
           if (sub.speakerName == "Narator" && !raw.contains("Narator", ignoreCase = true)) {
             line.copy(text = sub.text)
           } else if (i == parsed.lastIndex && sub.pauseAfterMs == 350 && line.pauseAfterMs != 350) {
-            sub.copy(pauseAfterMs = line.pauseAfterMs)
+            sub.copy(pauseAfterMs = line.pauseAfterMs, clonedVoiceId = line.clonedVoiceId, lockVoice = line.lockVoice)
           } else {
-            sub
+            sub.copy(
+              clonedVoiceId = sub.clonedVoiceId ?: line.clonedVoiceId,
+              lockVoice = line.lockVoice,
+            )
           }
         }
       } else {
@@ -211,13 +217,12 @@ object TtsScriptParser {
         continue
       }
 
-      // Scan inline tokens inside sub.text while splitting speech into 3-8 word phrases
+      // Scan inline tokens inside sub.text while preserving sentence unity or chunking 3-8 words
       var tunedLine = sub
       var cursor = 0
       val tokens = REGEX_INLINE_TOKEN.findAll(sub.text).toList()
       var globalPhraseIdx = 0
 
-      // Find the index of the last token that sits before trailing speech so we know paragraph end
       val speechSegments = mutableListOf<Pair<String, DialogueLine>>()
       val pendingSfxOrPause = mutableMapOf<Int, ExecutionStep>()
 
@@ -252,8 +257,11 @@ object TtsScriptParser {
       }
 
       fun emitPhrasesForChunk(rawChunk: String, chunkLine: DialogueLine, isLastSpeechInSub: Boolean) {
-        // Detect *emphasis* & ALL CAPS BEFORE stripping markdown asterisks
-        val phrasesWithRaw = splitIntoNaturalPhrasesWithRaw(rawChunk)
+        val phrasesWithRaw = if (preserveSentenceUnity) {
+          splitCohesiveSentencesWithRaw(rawChunk)
+        } else {
+          splitIntoNaturalPhrasesWithRaw(rawChunk)
+        }
         phrasesWithRaw.forEachIndexed { pIdx, (rawPhrase, cleanPhrase) ->
           if (cleanPhrase.isBlank()) return@forEachIndexed
           val isVeryLastPhrase = isLastSpeechInSub && (pIdx == phrasesWithRaw.lastIndex) && (subIdx == subLines.lastIndex)
@@ -266,6 +274,7 @@ object TtsScriptParser {
               !cleanPhrase.trim().endsWith("?") &&
               !cleanPhrase.trim().endsWith("!"),
             isEndOfLine = pIdx == phrasesWithRaw.lastIndex,
+            stableVoiceLock = preserveSentenceUnity,
           )
           val interPhrasePause = if (pIdx < phrasesWithRaw.lastIndex) plan.pauseAfterMs else 0
           steps.add(
@@ -379,25 +388,27 @@ object TtsScriptParser {
     phraseIndex: Int = 0,
     isParagraphEnd: Boolean = false,
     isEndOfLine: Boolean = true,
+    stableVoiceLock: Boolean = false,
   ): PhraseProsodyPlan {
-    val emotion = resolvePhraseEmotion(rawPhrase, cleanPhrase, line)
+    val emotion = resolvePhraseEmotion(rawPhrase, cleanPhrase, line, stableVoiceLock = stableVoiceLock)
     val mood = inferProsodyMood(cleanPhrase, line.copy(emotion = emotion), isParagraphEnd = isParagraphEnd)
-    val emphasisSpans = detectEmphasisSpans(rawPhrase)
+    val emphasisSpans = if (stableVoiceLock) emptyList() else detectEmphasisSpans(rawPhrase)
 
-    // Deterministic per-phrase seed: consistent every run, organic +-0.5 st & +-3% speed variation
+    // Deterministic per-phrase seed when not locked; locked voice uses exact 0 jitter for uniform identity
     val seed = (cleanPhrase.hashCode() * 131) + phraseIndex * 37
     val rng = Random(seed)
-    val jitterSemitones = (rng.nextFloat() * 2f - 1f) * 0.50f
-    val jitterSpeedMul = 1.0f + (rng.nextFloat() * 2f - 1f) * 0.03f
+    val jitterSemitones = if (stableVoiceLock) 0f else (rng.nextFloat() * 2f - 1f) * 0.50f
+    val jitterSpeedMul = if (stableVoiceLock) 1.0f else 1.0f + (rng.nextFloat() * 2f - 1f) * 0.03f
 
     // Pattern speed & pause directly from user prosody rule table
-    val (patternSpeed, patternPauseMs) = when (mood) {
-      ProsodyMood.PARAGRAPH_END -> 0.85f to 500
-      ProsodyMood.QUESTION -> 1.00f to 300
-      ProsodyMood.SHOCK -> 1.10f to 200
-      ProsodyMood.WARM_GENTLE -> 0.90f to 400
-      ProsodyMood.CURIOUS -> 1.03f to 160
-      ProsodyMood.STORY_CADENCE -> 1.00f to 250
+    val (patternSpeed, patternPauseMs) = when {
+      stableVoiceLock && emotion == VoiceEmotion.AUTO -> 1.00f to 220
+      mood == ProsodyMood.PARAGRAPH_END -> 0.85f to 500
+      mood == ProsodyMood.QUESTION -> 1.00f to 300
+      mood == ProsodyMood.SHOCK -> 1.10f to 200
+      mood == ProsodyMood.WARM_GENTLE -> 0.90f to 400
+      mood == ProsodyMood.CURIOUS -> 1.03f to 160
+      else -> 1.00f to 250
     }
 
     val emotionPitchSt = emotion.pitchSemitones + jitterSemitones
@@ -408,15 +419,15 @@ object TtsScriptParser {
     val intonationRange = (emotion.pitchRangeMul * (0.72f + userExpNormalized * 0.36f)).coerceIn(0.45f, 1.85f)
 
     val speedFactor = (line.speed * emotion.speedMul * patternSpeed * jitterSpeedMul).coerceIn(0.62f, 1.60f)
-    val noiseScale = if (emotion == VoiceEmotion.AUTO) {
-      line.noiseScale
-    } else {
-      (line.noiseScale * 0.30f + emotion.noiseScaleTarget * 0.70f).coerceIn(0.25f, 1.0f)
+    val noiseScale = when {
+      stableVoiceLock -> 0.72f
+      emotion == VoiceEmotion.AUTO -> line.noiseScale
+      else -> (line.noiseScale * 0.30f + emotion.noiseScaleTarget * 0.70f).coerceIn(0.25f, 1.0f)
     }
-    val noiseScaleW = if (emotion == VoiceEmotion.AUTO) {
-      line.noiseScaleW
-    } else {
-      (line.noiseScaleW * 0.30f + emotion.noiseScaleWTarget * 0.70f).coerceIn(0.25f, 1.2f)
+    val noiseScaleW = when {
+      stableVoiceLock -> 0.88f
+      emotion == VoiceEmotion.AUTO -> line.noiseScaleW
+      else -> (line.noiseScaleW * 0.30f + emotion.noiseScaleWTarget * 0.70f).coerceIn(0.25f, 1.2f)
     }
 
     val finalPause = if (isEndOfLine) {
@@ -437,13 +448,22 @@ object TtsScriptParser {
       pauseAfterMs = finalPause,
       includeBreathBeforeNext = line.includeBreath && finalPause >= 220,
       isParagraphEnd = isParagraphEnd,
-      hasInitialWordLift = true,
+      hasInitialWordLift = !stableVoiceLock,
       emphasisSpans = emphasisSpans,
     )
   }
 
-  private fun resolvePhraseEmotion(rawPhrase: String, cleanPhrase: String, line: DialogueLine): VoiceEmotion {
+  private fun resolvePhraseEmotion(
+    rawPhrase: String,
+    cleanPhrase: String,
+    line: DialogueLine,
+    stableVoiceLock: Boolean = false,
+  ): VoiceEmotion {
     if (line.emotion != VoiceEmotion.AUTO) return line.emotion
+    if (stableVoiceLock) {
+      // In locked-voice mode, NEVER randomly switch vocal emotion mid-sentence unless explicit tag was applied
+      return VoiceEmotion.AUTO
+    }
     val lower = cleanPhrase.lowercase()
     return when {
       cleanPhrase.trim().endsWith("!") || lower.contains("kaget") || lower.contains("terkejut") ->
@@ -733,6 +753,60 @@ object TtsScriptParser {
     return phrases.mapNotNull { rawP ->
       val clean = cleanSpokenText(rawP)
       if (clean.any { it.isLetterOrDigit() }) rawP to clean else null
+    }
+  }
+
+  /**
+   * Keeps full sentences intact (without breaking at commas or 3-8 word limits) so a locked voice
+   * profile preserves 100% consistent register, pitch, and logat across the entire sentence.
+   * Only splits when a single paragraph exceeds ~26 words at natural sentence boundaries.
+   */
+  fun splitCohesiveSentencesWithRaw(rawText: String): List<Pair<String, String>> {
+    val sanitizedRaw = rawText
+      .replace(Regex("\\[[^\\]]*\\]"), " ")
+      .replace(Regex("@[A-Za-z0-9_:\\-]+"), " ")
+      .replace(Regex("\\s+"), " ")
+      .trim()
+      .trim('|', ':')
+      .trim()
+    if (sanitizedRaw.isBlank()) return emptyList()
+
+    val totalWords = sanitizedRaw.split(Regex("\\s+")).count { it.isNotBlank() }
+    if (totalWords <= 26) {
+      val clean = cleanSpokenText(sanitizedRaw)
+      return if (clean.any { it.isLetterOrDigit() }) listOf(sanitizedRaw to clean) else emptyList()
+    }
+
+    val placeholder = "\u0000ELLIPSIS\u0000"
+    val protected = sanitizedRaw.replace("...", placeholder)
+    val sentences = Regex("[^!?;.]+(?:[!?;.]+|$)")
+      .findAll(protected)
+      .map { it.value.replace(placeholder, "...").trim() }
+      .filter { it.any { ch -> ch.isLetterOrDigit() } }
+      .toList()
+      .ifEmpty { listOf(sanitizedRaw) }
+
+    val grouped = mutableListOf<String>()
+    val current = StringBuilder()
+    var currentWords = 0
+    for (s in sentences) {
+      val wc = s.split(Regex("\\s+")).count { it.isNotBlank() }
+      if (currentWords > 0 && currentWords + wc > 26) {
+        grouped.add(current.toString().trim())
+        current.clear()
+        currentWords = 0
+      }
+      if (current.isNotEmpty()) current.append(' ')
+      current.append(s)
+      currentWords += wc
+    }
+    if (current.isNotEmpty()) {
+      grouped.add(current.toString().trim())
+    }
+
+    return grouped.mapNotNull { rawS ->
+      val clean = cleanSpokenText(rawS)
+      if (clean.any { it.isLetterOrDigit() }) rawS to clean else null
     }
   }
 }
