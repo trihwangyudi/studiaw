@@ -242,7 +242,11 @@ private fun GhibliStudioApp(viewModel: StudioViewModel) {
                 shape = RoundedCornerShape(8.dp),
               ) {
                 Text(
-                  text = if (uiState.sourceType == AnimationSourceType.LOTTIE) "Lottie" else "Three.js",
+                  text = when (uiState.sourceType) {
+                    AnimationSourceType.GODOT_2D -> "Godot 2D"
+                    AnimationSourceType.LOTTIE -> "Lottie"
+                    AnimationSourceType.THREEJS -> "Three.js"
+                  },
                   style = MaterialTheme.typography.labelSmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                   modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
@@ -333,10 +337,10 @@ private fun GhibliStudioApp(viewModel: StudioViewModel) {
               onSelectLottieBg = { viewModel.setLottieBg(it) },
               onMatchDurationToLottie = { viewModel.matchDurationToLottie() },
               onExportScript = {
-                val extName = if (uiState.sourceType == AnimationSourceType.LOTTIE) {
-                  "animasi_lottie.json"
-                } else {
-                  "animasi_threejs.js"
+                val extName = when (uiState.sourceType) {
+                  AnimationSourceType.LOTTIE -> "animasi_lottie.json"
+                  AnimationSourceType.GODOT_2D -> "animasi_godot2d.js"
+                  AnimationSourceType.THREEJS -> "animasi_threejs.js"
                 }
                 exportScriptLauncher.launch(extName)
               },

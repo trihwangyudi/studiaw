@@ -243,14 +243,22 @@ class EngineHost private constructor(private val appContext: Context) {
       val wv = ensureWebView()
       wv.onResume()
       wv.resumeTimers()
-      val js = if (sourceType == AnimationSourceType.LOTTIE) {
-        "window.AndroidStudio && window.AndroidStudio.loadAndRunLottie(" +
-          "${JSONObject.quote(code)}, ${JSONObject.quote(lottieBgHex)}, " +
-          "$width, $height, $ssaa, $durationSec, $fps, true);"
-      } else {
-        "window.AndroidStudio && window.AndroidStudio.loadAndRun(" +
-          "${JSONObject.quote(code)}, ${JSONObject.quote(extCode)}, " +
-          "$width, $height, $ssaa, $durationSec, $fps, true);"
+      val js = when (sourceType) {
+        AnimationSourceType.LOTTIE -> {
+          "window.AndroidStudio && window.AndroidStudio.loadAndRunLottie(" +
+            "${JSONObject.quote(code)}, ${JSONObject.quote(lottieBgHex)}, " +
+            "$width, $height, $ssaa, $durationSec, $fps, true);"
+        }
+        AnimationSourceType.GODOT_2D -> {
+          "window.AndroidStudio && window.AndroidStudio.loadAndRunGodot2d(" +
+            "${JSONObject.quote(code)}, ${JSONObject.quote(extCode)}, " +
+            "$width, $height, $ssaa, $durationSec, $fps, true);"
+        }
+        AnimationSourceType.THREEJS -> {
+          "window.AndroidStudio && window.AndroidStudio.loadAndRun(" +
+            "${JSONObject.quote(code)}, ${JSONObject.quote(extCode)}, " +
+            "$width, $height, $ssaa, $durationSec, $fps, true);"
+        }
       }
       wv.evaluateJavascript(js, null)
     }
@@ -327,7 +335,7 @@ class EngineHost private constructor(private val appContext: Context) {
       mainHandler.post {
         _engineReady.value = true
         _sceneHasError.value = false
-        _sceneStatus.value = "GhibliEngine 2.5D siap."
+        _sceneStatus.value = "Studio Ghibli 2D & Three.js siap."
         pendingRunPayload?.let { p ->
           runScene(
             sourceType = p.sourceType,

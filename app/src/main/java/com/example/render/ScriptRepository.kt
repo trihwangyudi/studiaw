@@ -22,6 +22,10 @@ class ScriptRepository(private val context: Context) {
     return context.assets.open("engine/default_lottie.json").bufferedReader().use { it.readText() }
   }
 
+  fun loadDefaultGodot2d(): String {
+    return context.assets.open("engine/default_godot2d.js").bufferedReader().use { it.readText() }
+  }
+
   fun loadCurrentCode(): String {
     return prefs.getString("current_scene_code", null) ?: loadDefaultScene()
   }
@@ -30,13 +34,30 @@ class ScriptRepository(private val context: Context) {
     prefs.edit().putString("current_scene_code", code).apply()
   }
 
+  fun loadCurrentGodot2d(): String {
+    val savedVer = prefs.getInt("default_godot2d_version", 0)
+    if (savedVer < DEFAULT_GODOT2D_VERSION) {
+      val def = loadDefaultGodot2d()
+      prefs.edit()
+        .putString("current_godot2d_code", def)
+        .putString("current_source_type", AnimationSourceType.GODOT_2D.code)
+        .putInt("default_godot2d_version", DEFAULT_GODOT2D_VERSION)
+        .apply()
+      return def
+    }
+    return prefs.getString("current_godot2d_code", null) ?: loadDefaultGodot2d()
+  }
+
+  fun saveCurrentGodot2d(code: String) {
+    prefs.edit().putString("current_godot2d_code", code).apply()
+  }
+
   fun loadCurrentLottie(): String {
     val savedVer = prefs.getInt("default_lottie_version", 0)
     if (savedVer < DEFAULT_LOTTIE_VERSION) {
       val def = loadDefaultLottie()
       prefs.edit()
         .putString("current_lottie_json", def)
-        .putString("current_source_type", AnimationSourceType.LOTTIE.code)
         .putInt("default_lottie_version", DEFAULT_LOTTIE_VERSION)
         .apply()
       return def
@@ -49,8 +70,8 @@ class ScriptRepository(private val context: Context) {
   }
 
   fun loadSourceType(): AnimationSourceType {
-    val raw = prefs.getString("current_source_type", AnimationSourceType.LOTTIE.code)
-    return AnimationSourceType.entries.firstOrNull { it.code == raw } ?: AnimationSourceType.LOTTIE
+    val raw = prefs.getString("current_source_type", AnimationSourceType.GODOT_2D.code)
+    return AnimationSourceType.entries.firstOrNull { it.code == raw } ?: AnimationSourceType.GODOT_2D
   }
 
   fun saveSourceType(type: AnimationSourceType) {
@@ -59,6 +80,7 @@ class ScriptRepository(private val context: Context) {
 
   companion object {
     private const val DEFAULT_LOTTIE_VERSION = 2
+    private const val DEFAULT_GODOT2D_VERSION = 1
   }
 
   fun parseLottieMeta(jsonStr: String): LottieMeta? {

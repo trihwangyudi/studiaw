@@ -626,6 +626,45 @@ class ExampleUnitTest {
       assertTrue("Silent compensated output for warp=$warp", peak > 0.05f)
     }
   }
-}
 
+  @Test
+  fun godot2dEngineAssets_and_rendererWiring_areValid() {
+    val engineFile = java.io.File("src/main/assets/engine/godot2d_engine.js")
+    val defaultSceneFile = java.io.File("src/main/assets/engine/default_godot2d.js")
+    val rendererFile = java.io.File("src/main/assets/engine/renderer.html")
+
+    assertTrue("godot2d_engine.js missing", engineFile.exists())
+    assertTrue("default_godot2d.js missing", defaultSceneFile.exists())
+    assertTrue("renderer.html missing", rendererFile.exists())
+
+    val engineJs = engineFile.readText()
+    assertTrue(engineJs.contains("class SceneTree"))
+    assertTrue(engineJs.contains("class ParallaxBackground"))
+    assertTrue(engineJs.contains("class ParallaxLayer"))
+    assertTrue(engineJs.contains("class Camera2D"))
+    assertTrue(engineJs.contains("class Skeleton2D"))
+    assertTrue(engineJs.contains("class GPUParticles2D"))
+    assertTrue(engineJs.contains("class GhibliPostFX2D"))
+    assertTrue(engineJs.contains("global.Godot2D = Godot2D"))
+
+    val sceneJs = defaultSceneFile.readText()
+    assertTrue(sceneJs.contains("window.Godot2D"))
+    assertTrue(sceneJs.contains("ParallaxLayer"))
+    assertTrue(sceneJs.contains("Skeleton2D"))
+    assertTrue(sceneJs.contains("GPUParticles2D"))
+    assertTrue(sceneJs.contains("return function (t, i)"))
+
+    val html = rendererFile.readText()
+    assertTrue(html.contains("<script src=\"godot2d_engine.js\"></script>"))
+    assertTrue(html.contains("id=\"cvGodot2d\""))
+    assertTrue(html.contains("loadAndRunGodot2d("))
+    assertTrue(html.contains("sourceType === \"GODOT_2D\""))
+
+    val types = com.example.render.AnimationSourceType.entries
+    assertEquals(3, types.size)
+    assertTrue(types.contains(com.example.render.AnimationSourceType.GODOT_2D))
+    assertTrue(types.contains(com.example.render.AnimationSourceType.THREEJS))
+    assertTrue(types.contains(com.example.render.AnimationSourceType.LOTTIE))
+  }
+}
 

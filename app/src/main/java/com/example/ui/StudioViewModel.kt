@@ -93,7 +93,8 @@ data class TtsUiState(
 }
 
 data class StudioUiState(
-  val sourceType: AnimationSourceType = AnimationSourceType.THREEJS,
+  val sourceType: AnimationSourceType = AnimationSourceType.GODOT_2D,
+  val godot2dCode: String = "",
   val code: String = "",
   val lottieJson: String = "",
   val lottieBgOption: LottieBgOption = LottieBgOption.WHITE,
@@ -114,7 +115,11 @@ data class StudioUiState(
     get() = (durationSecText.toIntOrNull() ?: 24).coerceIn(1, 7200)
 
   val activeContent: String
-    get() = if (sourceType == AnimationSourceType.LOTTIE) lottieJson else code
+    get() = when (sourceType) {
+      AnimationSourceType.GODOT_2D -> godot2dCode
+      AnimationSourceType.LOTTIE -> lottieJson
+      AnimationSourceType.THREEJS -> code
+    }
 }
 
 class StudioViewModel(application: Application) : AndroidViewModel(application) {
@@ -127,6 +132,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   private val engineHost = EngineHost.get(appContext)
   private val audioPreview = AudioPreviewPlayer(appContext)
 
+  private val initialGodot2d = repo.loadCurrentGodot2d()
   private val initialLottie = repo.loadCurrentLottie()
   private val initialLottieMeta = repo.parseLottieMeta(initialLottie)
   private val initialSourceType = repo.loadSourceType()
@@ -138,6 +144,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   private val _uiState = MutableStateFlow(
     StudioUiState(
       sourceType = initialSourceType,
+      godot2dCode = initialGodot2d,
       code = repo.loadCurrentCode(),
       lottieJson = initialLottie,
       lottieBgOption = LottieBgOption.DARK,
@@ -233,13 +240,20 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun updateCode(newText: String) {
-    if (_uiState.value.sourceType == AnimationSourceType.LOTTIE) {
-      val meta = repo.parseLottieMeta(newText)
-      _uiState.update { it.copy(lottieJson = newText, lottieMeta = meta) }
-      repo.saveCurrentLottie(newText)
-    } else {
-      _uiState.update { it.copy(code = newText) }
-      repo.saveCurrentCode(newText)
+    when (_uiState.value.sourceType) {
+      AnimationSourceType.LOTTIE -> {
+        val meta = repo.parseLottieMeta(newText)
+        _uiState.update { it.copy(lottieJson = newText, lottieMeta = meta) }
+        repo.saveCurrentLottie(newText)
+      }
+      AnimationSourceType.GODOT_2D -> {
+        _uiState.update { it.copy(godot2dCode = newText) }
+        repo.saveCurrentGodot2d(newText)
+      }
+      AnimationSourceType.THREEJS -> {
+        _uiState.update { it.copy(code = newText) }
+        repo.saveCurrentCode(newText)
+      }
     }
   }
 
@@ -290,10 +304,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   fun runScene() {
     stopPreviewOnly()
     val s = _uiState.value
-    if (s.sourceType == AnimationSourceType.LOTTIE) {
-      repo.saveCurrentLottie(s.lottieJson)
-    } else {
-      repo.saveCurrentCode(s.code)
+    when (s.sourceType) {
+      AnimationSourceType.LOTTIE -> repo.saveCurrentLottie(s.lottieJson)
+      AnimationSourceType.GODOT_2D -> repo.saveCurrentGodot2d(s.godot2dCode)
+      AnimationSourceType.THREEJS -> repo.saveCurrentCode(s.code)
     }
     engineHost.runScene(
       sourceType = s.sourceType,
@@ -331,32 +345,55 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun resetToDefaultScene() {
-    if (_uiState.value.sourceType == AnimationSourceType.LOTTIE) {
-      val defLottie = repo.loadDefaultLottie()
-      val defMeta = repo.parseLottieMeta(defLottie)
-      updateCode(defLottie)
-      if (defMeta != null) {
-        val sec = ceil(defMeta.cycleSec).toInt().coerceIn(1, 7200)
-        _uiState.update { it.copy(durationSecText = sec.toString()) }
+    when (_uiState.value.sourceType) {
+      AnimationSourceType.LOTTIE -> {
+        val defLottie = repo.loadDefaultLottie()
+        val defMeta = repo.parseLottieMeta(defLottie)
+        updateCode(defLottie)
+        if (defMeta != null) {
+          val sec = ceil(defMeta.cycleSec).toInt().coerceIn(1, 7200)
+          _uiState.update { it.copy(durationSecText = sec.toString()) }
+        }
+        runScene()
+        showMessage("Contoh Lottie bawaan dimuat.")
       }
-      runScene()
-      showMessage("Contoh Lottie bawaan dimuat.")
-    } else {
-      val defCode = repo.loadDefaultScene()
-      updateCode(defCode)
-      runScene()
-      showMessage("Adegan default Three.js dimuat.")
+      AnimationSourceType.GODOT_2D -> {
+        val defGodot = repo.loadDefaultGodot2d()
+        updateCode(defGodot)
+        _uiState.update { it.copy(durationSecText = "24") }
+        runScene()
+        showMessage("Adegan default Godot 2D (Ghibli) dimuat.")
+      }
+      AnimationSourceType.THREEJS -> {
+        val defCode = repo.loadDefaultScene()
+        updateCode(defCode)
+        runScene()
+        showMessage("Adegan default Three.js dimuat.")
+      }
     }
   }
 
   fun importScriptFromUri(uri: Uri) {
     try {
       val text = repo.readTextFromUri(uri)
-      _uiState.update { it.copy(sourceType = AnimationSourceType.THREEJS, code = text) }
-      repo.saveSourceType(AnimationSourceType.THREEJS)
-      repo.saveCurrentCode(text)
-      runScene()
-      showMessage("Skrip Three.js (.js) berhasil diimpor dan dijalankan.")
+      val looksLikeGodot2d = text.contains("Godot2D") ||
+        text.contains("G2D") ||
+        text.contains("SceneTree") ||
+        (_uiState.value.sourceType == AnimationSourceType.GODOT_2D &&
+          !text.contains("GhibliEngine") && !text.contains("THREE."))
+      if (looksLikeGodot2d) {
+        _uiState.update { it.copy(sourceType = AnimationSourceType.GODOT_2D, godot2dCode = text) }
+        repo.saveSourceType(AnimationSourceType.GODOT_2D)
+        repo.saveCurrentGodot2d(text)
+        runScene()
+        showMessage("Skrip Godot 2D (.js) berhasil diimpor dan dijalankan.")
+      } else {
+        _uiState.update { it.copy(sourceType = AnimationSourceType.THREEJS, code = text) }
+        repo.saveSourceType(AnimationSourceType.THREEJS)
+        repo.saveCurrentCode(text)
+        runScene()
+        showMessage("Skrip Three.js (.js) berhasil diimpor dan dijalankan.")
+      }
     } catch (e: Exception) {
       showMessage("Gagal mengimpor skrip: ${e.message}")
     }
@@ -386,7 +423,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   fun exportScriptToUri(uri: Uri) {
     try {
       repo.writeTextToUri(uri, _uiState.value.activeContent)
-      val label = if (_uiState.value.sourceType == AnimationSourceType.LOTTIE) "Lottie .json" else "Skrip .js"
+      val label = when (_uiState.value.sourceType) {
+        AnimationSourceType.LOTTIE -> "Lottie .json"
+        AnimationSourceType.GODOT_2D -> "Skrip Godot 2D .js"
+        AnimationSourceType.THREEJS -> "Skrip Three.js .js"
+      }
       showMessage("$label berhasil diekspor.")
     } catch (e: Exception) {
       showMessage("Gagal mengekspor file: ${e.message}")
@@ -412,21 +453,29 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun loadFromLocalLibrary(item: SavedScript) {
-    if (item.sourceType == AnimationSourceType.LOTTIE) {
-      val meta = repo.parseLottieMeta(item.code)
-      _uiState.update {
-        it.copy(
-          sourceType = AnimationSourceType.LOTTIE,
-          lottieJson = item.code,
-          lottieMeta = meta,
-        )
+    when (item.sourceType) {
+      AnimationSourceType.LOTTIE -> {
+        val meta = repo.parseLottieMeta(item.code)
+        _uiState.update {
+          it.copy(
+            sourceType = AnimationSourceType.LOTTIE,
+            lottieJson = item.code,
+            lottieMeta = meta,
+          )
+        }
+        repo.saveSourceType(AnimationSourceType.LOTTIE)
+        repo.saveCurrentLottie(item.code)
       }
-      repo.saveSourceType(AnimationSourceType.LOTTIE)
-      repo.saveCurrentLottie(item.code)
-    } else {
-      _uiState.update { it.copy(sourceType = AnimationSourceType.THREEJS, code = item.code) }
-      repo.saveSourceType(AnimationSourceType.THREEJS)
-      repo.saveCurrentCode(item.code)
+      AnimationSourceType.GODOT_2D -> {
+        _uiState.update { it.copy(sourceType = AnimationSourceType.GODOT_2D, godot2dCode = item.code) }
+        repo.saveSourceType(AnimationSourceType.GODOT_2D)
+        repo.saveCurrentGodot2d(item.code)
+      }
+      AnimationSourceType.THREEJS -> {
+        _uiState.update { it.copy(sourceType = AnimationSourceType.THREEJS, code = item.code) }
+        repo.saveSourceType(AnimationSourceType.THREEJS)
+        repo.saveCurrentCode(item.code)
+      }
     }
     runScene()
     showMessage("Adegan '${item.title}' dimuat.")
@@ -482,10 +531,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   fun startBackgroundRender() {
     stopPreviewOnly()
     val s = _uiState.value
-    if (s.sourceType == AnimationSourceType.LOTTIE) {
-      repo.saveCurrentLottie(s.lottieJson)
-    } else {
-      repo.saveCurrentCode(s.code)
+    when (s.sourceType) {
+      AnimationSourceType.LOTTIE -> repo.saveCurrentLottie(s.lottieJson)
+      AnimationSourceType.GODOT_2D -> repo.saveCurrentGodot2d(s.godot2dCode)
+      AnimationSourceType.THREEJS -> repo.saveCurrentCode(s.code)
     }
     RenderForegroundService.startRender(
       context = appContext,

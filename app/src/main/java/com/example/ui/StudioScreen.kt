@@ -603,7 +603,11 @@ private fun UnifiedRenderSection(
 
       FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(8.dp)) {
-          val srcName = if (uiState.sourceType == AnimationSourceType.LOTTIE) "Lottie" else "Three.js"
+          val srcName = when (uiState.sourceType) {
+            AnimationSourceType.GODOT_2D -> "Godot 2D"
+            AnimationSourceType.LOTTIE -> "Lottie"
+            AnimationSourceType.THREEJS -> "Three.js"
+          }
           Text(
             text = "$srcName: ${uiState.resolution.shortLabel} • ${uiState.fpsOption.fps} FPS • ${uiState.durationSec} dtk",
             style = MaterialTheme.typography.labelSmall,

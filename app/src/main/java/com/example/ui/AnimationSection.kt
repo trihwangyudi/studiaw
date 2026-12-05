@@ -114,17 +114,21 @@ fun AnimationSectionCard(
       Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Icon(Icons.Outlined.Animation, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
         Column {
-          Text("Bagian Animasi (Three.js & Lottie)", style = MaterialTheme.typography.titleMedium)
+          Text("Mesin Animasi (Godot 2D, Three.js & Lottie)", style = MaterialTheme.typography.titleMedium)
           Text(
-            "Impor skrip Three.js (.js) atau animasi Lottie (.json)",
+            "Bandingkan langsung Godot 2D Ghibli (cat air + Skeleton2D), Three.js 2.5D, atau Lottie (.json)",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
         }
       }
 
-      // Active source switcher (Three.js vs Lottie JSON)
-      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      // Active source switcher (Godot 2D Ghibli vs Three.js vs Lottie JSON)
+      FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
         AnimationSourceType.entries.forEach { src ->
           FilterChip(
             selected = uiState.sourceType == src,
@@ -254,9 +258,33 @@ fun AnimationSectionCard(
         }
       }
 
+      if (uiState.sourceType == AnimationSourceType.GODOT_2D) {
+        Surface(
+          color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f),
+          shape = MaterialTheme.shapes.medium,
+        ) {
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
+            Text(
+              text = "Godot 2D (Ghibli 2D Engine Aktif)",
+              style = MaterialTheme.typography.titleSmall,
+              color = MaterialTheme.colorScheme.onPrimaryContainer,
+            )
+            Text(
+              text = "Node ParallaxBackground • Camera2D • Skeleton2D (rambut, syal, ekor) • GPUParticles2D • Tekstur Kertas Cat Air & Halation Bloom 35mm.",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+        }
+      }
+
       // Expandable Code / JSON Editor Header
       val activeText = uiState.activeContent
       val isLottie = uiState.sourceType == AnimationSourceType.LOTTIE
+      val isGodot2d = uiState.sourceType == AnimationSourceType.GODOT_2D
       Surface(
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
         shape = MaterialTheme.shapes.medium,
@@ -278,7 +306,11 @@ fun AnimationSectionCard(
             Icon(Icons.Default.Code, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
             Column {
               Text(
-                if (isLottie) "Data Lottie JSON" else "Kode Skrip Adegan",
+                when {
+                  isLottie -> "Data Lottie JSON"
+                  isGodot2d -> "Kode Skrip Godot 2D"
+                  else -> "Kode Skrip Adegan"
+                },
                 style = MaterialTheme.typography.titleSmall,
               )
               Text(
@@ -309,7 +341,13 @@ fun AnimationSectionCard(
             minLines = 10,
             maxLines = 20,
             label = {
-              Text(if (isLottie) "Data Animasi Lottie (.json)" else "Kode JavaScript Three.js (t, i)")
+              Text(
+                when (uiState.sourceType) {
+                  AnimationSourceType.LOTTIE -> "Data Animasi Lottie (.json)"
+                  AnimationSourceType.GODOT_2D -> "Kode JavaScript Godot 2D (t, i)"
+                  AnimationSourceType.THREEJS -> "Kode JavaScript Three.js (t, i)"
+                }
+              )
             },
             modifier = Modifier.fillMaxWidth().testTag("code_editor_input"),
           )
