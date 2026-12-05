@@ -57,7 +57,7 @@ class RenderForegroundService : Service() {
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     // Always satisfy startForeground contract immediately to prevent ForegroundServiceDidNotStartInTimeException
     val initialNotif = buildProgressNotification(
-      title = "Menyiapkan Render Three.js…",
+      title = "Menyiapkan Render Video…",
       detail = "Layar boleh dimatikan, proses berjalan di latar belakang",
       progress = 0,
       indeterminate = true,
@@ -363,10 +363,14 @@ class RenderForegroundService : Service() {
       modeCode: String,
       batchSizeFrames: Int,
       audioConfig: AudioBundleConfig?,
+      godotKind: GodotContentKind = GodotContentKind.GDSCRIPT,
+      godotPackName: String = "",
     ) {
       val host = EngineHost.get(context)
       host.pendingRenderJob = PendingRenderJob(
         sourceType = sourceType,
+        godotKind = godotKind,
+        godotPackName = godotPackName,
         code = code,
         extCode = extCode,
         lottieBgHex = lottieBgHex,

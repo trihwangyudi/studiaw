@@ -124,9 +124,9 @@ fun ExtensionScreen(
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           Icon(Icons.Default.Extension, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary)
           Column {
-            Text("Ekstensi / Patch Engine (.js)", style = MaterialTheme.typography.titleMedium)
+            Text("Ekstensi / Patch Engine Three.js (.js)", style = MaterialTheme.typography.titleMedium)
             Text(
-              "Muat helper atau shader tambahan di atas GhibliEngine / Godot2D tanpa perlu compile ulang APK.",
+              "Muat helper atau shader tambahan di atas GhibliEngine Three.js tanpa perlu compile ulang APK (Godot 4 memakai GDScript .gd & .gdshader).",
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -162,7 +162,7 @@ fun ExtensionScreen(
           minLines = 7,
           maxLines = 14,
           placeholder = {
-            Text("// Contoh: GhibliEngine.customHelper = ... atau Godot2D.customFX = ...;")
+            Text("// Contoh: GhibliEngine.customHelper = ...;")
           },
           modifier = Modifier.fillMaxWidth().testTag("extension_editor_input"),
         )

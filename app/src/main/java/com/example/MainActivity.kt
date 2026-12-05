@@ -247,7 +247,7 @@ private fun GhibliStudioApp(viewModel: StudioViewModel) {
               ) {
                 Text(
                   text = when (uiState.sourceType) {
-                    AnimationSourceType.GODOT_2D -> "Godot 2D"
+                    AnimationSourceType.GODOT_2D -> "Godot 4"
                     AnimationSourceType.LOTTIE -> "Lottie"
                     AnimationSourceType.THREEJS -> "Three.js"
                   },
@@ -344,7 +344,11 @@ private fun GhibliStudioApp(viewModel: StudioViewModel) {
               onExportScript = {
                 val extName = when (uiState.sourceType) {
                   AnimationSourceType.LOTTIE -> "animasi_lottie.json"
-                  AnimationSourceType.GODOT_2D -> "animasi_godot2d.js"
+                  AnimationSourceType.GODOT_2D -> if (uiState.godotContentKind == com.example.render.GodotContentKind.TSCN) {
+                    "scene_godot.tscn"
+                  } else {
+                    "skrip_godot.gd"
+                  }
                   AnimationSourceType.THREEJS -> "animasi_threejs.js"
                 }
                 exportScriptLauncher.launch(extName)

@@ -1,0 +1,9 @@
+ea4bc82a6ad023ab7ee23ee620429895
+::res://::1796487173
+export_presets.cfg::TextFile/TextFile::-1::1796486960::0::1::::<><><>0<>0<><>::
+main.gd::GDScript::114857573282532462::1796487284::0::1::::<>Node2D<><>0<>0<><>::
+main.tscn::PackedScene/PackedScene::-1::1796486979::0::1::::<><><>0<>0<><>::res://main.gd<>res://shaders/ghibli_atmosphere.gdshader
+::res://scenes/::1796487173
+default_godot.gd::GDScript/GDScript::4501550532100982026::1796487153::0::1::::<>Node2D<><>0<>0<><>::
+::res://shaders/::1796487173
+ghibli_atmosphere.gdshader::Shader/Shader::6500330217948675490::1796486976::0::1::::<><><>0<>0<><>::

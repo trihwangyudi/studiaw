@@ -1,0 +1,30 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://main.gd" id="1_main"]
+[ext_resource type="Shader" path="res://shaders/ghibli_atmosphere.gdshader" id="2_shader"]
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_fx"]
+shader = ExtResource("2_shader")
+shader_parameter/time_sec = 0.0
+shader_parameter/rays_intensity = 0.20
+shader_parameter/warmth_amount = 0.14
+shader_parameter/grain_amount = 0.045
+shader_parameter/vignette_amount = 0.24
+shader_parameter/sun_origin = Vector2(0.84, -0.08)
+
+[node name="Main" type="Node2D"]
+script = ExtResource("1_main")
+
+[node name="SceneRoot" type="Node" parent="."]
+
+[node name="FxLayer" type="CanvasLayer" parent="."]
+layer = 100
+
+[node name="FxRect" type="ColorRect" parent="FxLayer"]
+material = SubResource("ShaderMaterial_fx")
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2

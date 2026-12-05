@@ -26,21 +26,17 @@
 <script src="lib/three.min.js"></script>
 <script src="lib/mp4-muxer.js"></script>
 <script src="lib/lottie_engine.js"></script>
-<script src="godot2d_engine.js"></script>
 <script src="ghibli_engine.js"></script>
 </head>
 <body>
 <canvas id="cv"></canvas>
 <canvas id="cvLottie" style="display:none;"></canvas>
-<canvas id="cvGodot2d" style="display:none;"></canvas>
 <script>
 (function () {
   const cv = document.getElementById("cv");
   const cvLottie = document.getElementById("cvLottie");
-  const cvGodot2d = document.getElementById("cvGodot2d");
   let activeCanvas = cv;
   let lottieCtx = cvLottie.getContext("2d");
-  let godot2dCtx = cvGodot2d.getContext("2d");
   let ssaaCanvas = null;
   let ssaaCtx = null;
   let renderer = null;
@@ -111,14 +107,6 @@
     applyCanvasStyle(cvLottie, w, h);
   }
 
-  function resizeGodot2dCanvas(w, h) {
-    curW = w;
-    curH = h;
-    cvGodot2d.width = w;
-    cvGodot2d.height = h;
-    applyCanvasStyle(cvGodot2d, w, h);
-  }
-
   function uint8ToBase64(bytes) {
     let bin = "";
     const CHUNK = 0x8000;
@@ -147,8 +135,8 @@
     applyExtension(extCode) {
       if (!extCode || !extCode.trim()) return true;
       try {
-        const fn = new Function("THREE", "GhibliEngine", "AnimeEngine", "Godot2D", "G2D", extCode);
-        fn(THREE, window.GhibliEngine, window.AnimeEngine, window.Godot2D, window.G2D);
+        const fn = new Function("THREE", "GhibliEngine", "AnimeEngine", extCode);
+        fn(THREE, window.GhibliEngine, window.AnimeEngine);
         return true;
       } catch (e) {
         notifyStatus(false, "Galat ekstensi JS: " + e.message);
@@ -166,7 +154,6 @@
       activeCanvas = cv;
       cv.style.display = "block";
       cvLottie.style.display = "none";
-      cvGodot2d.style.display = "none";
 
       curDur = Math.max(1, dur || 24);
       curFps = Math.max(1, fps || 24);
@@ -187,8 +174,8 @@
       try {
         window.GhibliEngine.cleanup();
         if (extCode && extCode.trim()) {
-          const extFn = new Function("THREE", "GhibliEngine", "AnimeEngine", "Godot2D", "G2D", extCode);
-          extFn(THREE, window.GhibliEngine, window.AnimeEngine, window.Godot2D, window.G2D);
+          const extFn = new Function("THREE", "GhibliEngine", "AnimeEngine", extCode);
+          extFn(THREE, window.GhibliEngine, window.AnimeEngine);
         }
         resizeCanvas(runW, runH);
         const fn = new Function(
@@ -226,7 +213,6 @@
       activeCanvas = cvLottie;
       cvLottie.style.display = "block";
       cv.style.display = "none";
-      cvGodot2d.style.display = "none";
 
       curDur = Math.max(1, dur || 24);
       curFps = Math.max(1, fps || 24);
@@ -288,97 +274,6 @@
       }
     },
 
-    loadAndRunGodot2d(code, extCode, w, h, ssaa, dur, fps, isPreview) {
-      playing = false;
-      if (rafId) {
-        cancelAnimationFrame(rafId);
-        rafId = 0;
-      }
-      activeCanvas = cvGodot2d;
-      cvGodot2d.style.display = "block";
-      cv.style.display = "none";
-      cvLottie.style.display = "none";
-
-      curDur = Math.max(1, dur || 24);
-      curFps = Math.max(1, fps || 24);
-
-      let runW = w || 1920;
-      let runH = h || 1080;
-      let runSsaa = ssaa || 1.0;
-      if (isPreview) {
-        const maxSide = 960;
-        const scale = Math.min(1, maxSide / Math.max(runW, runH));
-        runW = Math.max(2, Math.round((runW * scale) / 2) * 2);
-        runH = Math.max(2, Math.round((runH * scale) / 2) * 2);
-        runSsaa = 1.0;
-      }
-      curSsaa = runSsaa;
-
-      try {
-        window.GhibliEngine && window.GhibliEngine.cleanup();
-        if (!window.Godot2D) {
-          throw new Error("godot2d_engine.js gagal dimuat.");
-        }
-        if (extCode && extCode.trim()) {
-          const extFn = new Function("THREE", "GhibliEngine", "AnimeEngine", "Godot2D", "G2D", extCode);
-          extFn(window.THREE, window.GhibliEngine, window.AnimeEngine, window.Godot2D, window.G2D);
-        }
-
-        resizeGodot2dCanvas(runW, runH);
-
-        const useSupersample = !isPreview && runSsaa > 1.05;
-        let targetCtx = godot2dCtx;
-        let targetCanvas = cvGodot2d;
-        let drawW = runW;
-        let drawH = runH;
-
-        if (useSupersample) {
-          drawW = Math.round(runW * runSsaa);
-          drawH = Math.round(runH * runSsaa);
-          if (!ssaaCanvas) ssaaCanvas = document.createElement("canvas");
-          ssaaCanvas.width = drawW;
-          ssaaCanvas.height = drawH;
-          ssaaCtx = ssaaCanvas.getContext("2d");
-          targetCtx = ssaaCtx;
-          targetCanvas = ssaaCanvas;
-        }
-
-        const fn = new Function(
-          "ctx", "canvas", "W", "H", "Godot2D", "G2D", "SSAA", "DURATION",
-          code
-        );
-        const rawFrameFn = fn(
-          targetCtx, targetCanvas, drawW, drawH,
-          window.Godot2D, window.G2D, curSsaa, curDur
-        );
-        if (typeof rawFrameFn !== "function") {
-          throw new Error("Kode Godot 2D harus mengembalikan fungsi (t, i).");
-        }
-
-        frameFn = (t, i) => {
-          rawFrameFn(t, i);
-          if (useSupersample && ssaaCtx) {
-            godot2dCtx.imageSmoothingEnabled = true;
-            godot2dCtx.imageSmoothingQuality = "high";
-            godot2dCtx.clearRect(0, 0, runW, runH);
-            godot2dCtx.drawImage(ssaaCanvas, 0, 0, runW, runH);
-          }
-        };
-
-        const initialT = isPreview && curDur > 2 ? Math.min(1.6, curDur * 0.08) : 0;
-        previewTimeOffset = initialT;
-        frameFn(initialT, Math.round(initialT * curFps));
-        reportPreviewTime(initialT);
-        const labelRes = (w || runW) + "x" + (h || runH);
-        notifyStatus(true, "Godot 2D Ghibli Siap (" + labelRes + " @ " + curFps + " FPS)");
-        return true;
-      } catch (e) {
-        frameFn = null;
-        notifyStatus(false, "Galat Godot 2D: " + e.message);
-        return false;
-      }
-    },
-
     setPlaying(shouldPlay, dur, fps) {
       if (rendering) return;
       curDur = Math.max(1, dur || curDur);
@@ -423,8 +318,6 @@
         let ok = false;
         if (sourceType === "LOTTIE") {
           ok = this.loadAndRunLottie(codeOrJson, lottieBg, w, h, ssaa, dur, fps, false);
-        } else if (sourceType === "GODOT_2D") {
-          ok = this.loadAndRunGodot2d(codeOrJson, extCode, w, h, ssaa, dur, fps, false);
         } else {
           ok = this.loadAndRun(codeOrJson, extCode, w, h, ssaa, dur, fps, false);
         }

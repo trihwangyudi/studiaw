@@ -26,6 +26,8 @@ import java.util.Locale
 
 data class PendingRenderJob(
   val sourceType: AnimationSourceType = AnimationSourceType.THREEJS,
+  val godotKind: GodotContentKind = GodotContentKind.GDSCRIPT,
+  val godotPackName: String = "",
   val code: String,
   val extCode: String,
   val lottieBgHex: String = "#FFFFFF",
@@ -41,9 +43,15 @@ data class PendingRenderJob(
 
 class EngineHost private constructor(private val appContext: Context) {
 
+  private enum class HostPage {
+    THREE_LOTTIE,
+    GODOT_WEB,
+  }
+
   private val mainHandler = Handler(Looper.getMainLooper())
   private val contextWrapper = MutableContextWrapper(appContext)
   private var webView: WebView? = null
+  private var activeHostPage: HostPage? = null
 
   private var activityContainer: FrameLayout? = null
   private var offscreenContainer: FrameLayout? = null
@@ -52,7 +60,7 @@ class EngineHost private constructor(private val appContext: Context) {
   private val _engineReady = MutableStateFlow(false)
   val engineReady: StateFlow<Boolean> = _engineReady.asStateFlow()
 
-  private val _sceneStatus = MutableStateFlow("Memuat GhibliEngine 2.5D…")
+  private val _sceneStatus = MutableStateFlow("Menyiapkan mesin animasi…")
   val sceneStatus: StateFlow<String> = _sceneStatus.asStateFlow()
 
   private val _sceneHasError = MutableStateFlow(false)
@@ -65,6 +73,7 @@ class EngineHost private constructor(private val appContext: Context) {
   val previewTimeSec: StateFlow<Float> = _previewTimeSec.asStateFlow()
 
   private var pendingRunPayload: RunPayload? = null
+  private var queuedRenderJob: PendingRenderJob? = null
 
   @Volatile
   var pendingRenderJob: PendingRenderJob? = null
@@ -86,6 +95,8 @@ class EngineHost private constructor(private val appContext: Context) {
 
   private data class RunPayload(
     val sourceType: AnimationSourceType,
+    val godotKind: GodotContentKind,
+    val godotPackName: String,
     val code: String,
     val extCode: String,
     val lottieBgHex: String,
@@ -114,7 +125,7 @@ class EngineHost private constructor(private val appContext: Context) {
       webChromeClient = object : WebChromeClient() {
         override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
           if (consoleMessage?.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
-            val msg = consoleMessage.message() ?: "Kesalahan eksekusi JS"
+            val msg = consoleMessage.message() ?: "Kesalahan eksekusi"
             if (msg.contains("Uncaught", ignoreCase = true)) {
               _sceneHasError.value = true
               _sceneStatus.value = msg
@@ -138,13 +149,22 @@ class EngineHost private constructor(private val appContext: Context) {
             }
             return try {
               val stream = appContext.assets.open(assetPath)
-              val mime = when {
-                assetPath.endsWith(".html") -> "text/html"
-                assetPath.endsWith(".js") -> "application/javascript"
-                assetPath.endsWith(".css") -> "text/css"
-                else -> "application/octet-stream"
+              val lower = assetPath.lowercase(Locale.ROOT)
+              val (mime, encoding) = when {
+                lower.endsWith(".html") -> "text/html" to "UTF-8"
+                lower.endsWith(".js") || lower.endsWith(".mjs") -> "application/javascript" to "UTF-8"
+                lower.endsWith(".css") -> "text/css" to "UTF-8"
+                lower.endsWith(".json") -> "application/json" to "UTF-8"
+                lower.endsWith(".gd") || lower.endsWith(".tscn") || lower.endsWith(".escn") || lower.endsWith(".gdshader") ->
+                  "text/plain" to "UTF-8"
+                lower.endsWith(".wasm") -> "application/wasm" to null
+                else -> "application/octet-stream" to null
               }
-              WebResourceResponse(mime, "UTF-8", stream)
+              val headers = mapOf(
+                "Access-Control-Allow-Origin" to "*",
+                "Cache-Control" to "no-cache",
+              )
+              WebResourceResponse(mime, encoding, 200, "OK", headers, stream)
             } catch (_: Exception) {
               null
             }
@@ -152,10 +172,26 @@ class EngineHost private constructor(private val appContext: Context) {
           return super.shouldInterceptRequest(view, request)
         }
       }
-      loadUrl("https://$ASSET_HOST/assets/engine/renderer.html")
     }
     webView = wv
     return wv
+  }
+
+  private fun hostPageFor(sourceType: AnimationSourceType): HostPage {
+    return if (sourceType == AnimationSourceType.GODOT_2D) HostPage.GODOT_WEB else HostPage.THREE_LOTTIE
+  }
+
+  private fun switchHostPageIfNeeded(wv: WebView, targetPage: HostPage): Boolean {
+    if (activeHostPage == targetPage) return false
+    activeHostPage = targetPage
+    _engineReady.value = false
+    _sceneHasError.value = false
+    _sceneStatus.value = when (targetPage) {
+      HostPage.GODOT_WEB -> "Memuat Godot Engine 4.4.1 Resmi (WebAssembly)…"
+      HostPage.THREE_LOTTIE -> "Memuat Three.js & Lottie…"
+    }
+    wv.loadUrl(if (targetPage == HostPage.GODOT_WEB) GODOT_URL else THREE_LOTTIE_URL)
+    return true
   }
 
   fun attachActivityContainer(container: FrameLayout, activityContext: Context) {
@@ -235,14 +271,31 @@ class EngineHost private constructor(private val appContext: Context) {
     ssaa: Float,
     durationSec: Int,
     fps: Int,
+    godotKind: GodotContentKind = GodotContentKind.GDSCRIPT,
+    godotPackName: String = "",
   ) {
-    val payload = RunPayload(sourceType, code, extCode, lottieBgHex, width, height, ssaa, durationSec, fps)
+    val payload = RunPayload(
+      sourceType = sourceType,
+      godotKind = godotKind,
+      godotPackName = godotPackName,
+      code = code,
+      extCode = extCode,
+      lottieBgHex = lottieBgHex,
+      width = width,
+      height = height,
+      ssaa = ssaa,
+      durationSec = durationSec,
+      fps = fps,
+    )
     pendingRunPayload = payload
-    if (!_engineReady.value) return
     mainHandler.post {
       val wv = ensureWebView()
       wv.onResume()
       wv.resumeTimers()
+      val targetPage = hostPageFor(sourceType)
+      if (switchHostPageIfNeeded(wv, targetPage) || !_engineReady.value) {
+        return@post
+      }
       val js = when (sourceType) {
         AnimationSourceType.LOTTIE -> {
           "window.AndroidStudio && window.AndroidStudio.loadAndRunLottie(" +
@@ -250,9 +303,21 @@ class EngineHost private constructor(private val appContext: Context) {
             "$width, $height, $ssaa, $durationSec, $fps, true);"
         }
         AnimationSourceType.GODOT_2D -> {
-          "window.AndroidStudio && window.AndroidStudio.loadAndRunGodot2d(" +
-            "${JSONObject.quote(code)}, ${JSONObject.quote(extCode)}, " +
-            "$width, $height, $ssaa, $durationSec, $fps, true);"
+          when (godotKind) {
+            GodotContentKind.PCK -> {
+              "window.AndroidStudio && window.AndroidStudio.loadAndRunGodotPck(" +
+                "${JSONObject.quote(code)}, ${JSONObject.quote(godotPackName)}, " +
+                "$width, $height, $durationSec, $fps, true);"
+            }
+            GodotContentKind.TSCN -> {
+              "window.AndroidStudio && window.AndroidStudio.loadAndRunGodotTscn(" +
+                "${JSONObject.quote(code)}, $width, $height, $durationSec, $fps, true);"
+            }
+            GodotContentKind.GDSCRIPT -> {
+              "window.AndroidStudio && window.AndroidStudio.loadAndRunGodotGd(" +
+                "${JSONObject.quote(code)}, $width, $height, $durationSec, $fps, true);"
+            }
+          }
         }
         AnimationSourceType.THREEJS -> {
           "window.AndroidStudio && window.AndroidStudio.loadAndRun(" +
@@ -294,9 +359,28 @@ class EngineHost private constructor(private val appContext: Context) {
         val wv = ensureWebView()
         wv.onResume()
         wv.resumeTimers()
+        val targetPage = hostPageFor(job.sourceType)
+        if (switchHostPageIfNeeded(wv, targetPage) || !_engineReady.value) {
+          queuedRenderJob = job
+          return@post
+        }
+        queuedRenderJob = null
+        val sourceCode = when (job.sourceType) {
+          AnimationSourceType.GODOT_2D -> when (job.godotKind) {
+            GodotContentKind.PCK -> "GODOT_PCK"
+            GodotContentKind.TSCN -> "GODOT_TSCN"
+            GodotContentKind.GDSCRIPT -> "GODOT_GD"
+          }
+          else -> job.sourceType.code
+        }
+        val fourthArg = if (job.sourceType == AnimationSourceType.GODOT_2D) {
+          job.godotPackName
+        } else {
+          job.lottieBgHex
+        }
         val js = "window.AndroidStudio && window.AndroidStudio.startRender(" +
-          "${JSONObject.quote(job.sourceType.code)}, ${JSONObject.quote(job.code)}, " +
-          "${JSONObject.quote(job.extCode)}, ${JSONObject.quote(job.lottieBgHex)}, " +
+          "${JSONObject.quote(sourceCode)}, ${JSONObject.quote(job.code)}, " +
+          "${JSONObject.quote(job.extCode)}, ${JSONObject.quote(fourthArg)}, " +
           "${job.width}, ${job.height}, ${job.ssaa}, ${job.durationSec}, ${job.fps}, " +
           "${JSONObject.quote(job.modeCode)}, ${job.batchSizeFrames});"
         wv.evaluateJavascript(js, null)
@@ -309,6 +393,7 @@ class EngineHost private constructor(private val appContext: Context) {
 
   fun cancelRenderInWebView() {
     mainHandler.post {
+      queuedRenderJob = null
       ensureWebView().evaluateJavascript(
         "window.AndroidStudio && window.AndroidStudio.cancelRender();",
         null,
@@ -335,7 +420,17 @@ class EngineHost private constructor(private val appContext: Context) {
       mainHandler.post {
         _engineReady.value = true
         _sceneHasError.value = false
-        _sceneStatus.value = "Studio Ghibli 2D & Three.js siap."
+        _sceneStatus.value = if (activeHostPage == HostPage.GODOT_WEB) {
+          "Godot Engine 4.4.1 Resmi siap."
+        } else {
+          "Three.js & Lottie siap."
+        }
+        val renderJob = queuedRenderJob
+        if (renderJob != null) {
+          queuedRenderJob = null
+          startRenderInWebView(renderJob)
+          return@post
+        }
         pendingRunPayload?.let { p ->
           runScene(
             sourceType = p.sourceType,
@@ -347,6 +442,8 @@ class EngineHost private constructor(private val appContext: Context) {
             ssaa = p.ssaa,
             durationSec = p.durationSec,
             fps = p.fps,
+            godotKind = p.godotKind,
+            godotPackName = p.godotPackName,
           )
         }
       }
@@ -467,6 +564,8 @@ class EngineHost private constructor(private val appContext: Context) {
 
   companion object {
     private const val ASSET_HOST = "appassets.androidplatform.net"
+    private const val THREE_LOTTIE_URL = "https://$ASSET_HOST/assets/engine/renderer.html"
+    private const val GODOT_URL = "https://$ASSET_HOST/assets/engine/godot_runner.html"
 
     @Volatile
     private var instance: EngineHost? = null

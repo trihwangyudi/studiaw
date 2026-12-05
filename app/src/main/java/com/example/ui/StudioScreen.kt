@@ -607,7 +607,7 @@ private fun UnifiedRenderSection(
       FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(8.dp)) {
           val srcName = when (uiState.sourceType) {
-            AnimationSourceType.GODOT_2D -> "Godot 2D"
+            AnimationSourceType.GODOT_2D -> "Godot 4"
             AnimationSourceType.LOTTIE -> "Lottie"
             AnimationSourceType.THREEJS -> "Three.js"
           }

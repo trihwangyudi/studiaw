@@ -23,7 +23,7 @@ class ScriptRepository(private val context: Context) {
   }
 
   fun loadDefaultGodot2d(): String {
-    return context.assets.open("engine/default_godot2d.js").bufferedReader().use { it.readText() }
+    return context.assets.open("engine/default_godot.gd").bufferedReader().use { it.readText() }
   }
 
   fun loadCurrentCode(): String {
@@ -35,21 +35,21 @@ class ScriptRepository(private val context: Context) {
   }
 
   fun loadCurrentGodot2d(): String {
-    val savedVer = prefs.getInt("default_godot2d_version", 0)
-    if (savedVer < DEFAULT_GODOT2D_VERSION) {
+    val savedVer = prefs.getInt("default_godot_gd_version", 0)
+    if (savedVer < DEFAULT_GODOT_GD_VERSION) {
       val def = loadDefaultGodot2d()
       prefs.edit()
-        .putString("current_godot2d_code", def)
+        .putString("current_godot_gd_code", def)
         .putString("current_source_type", AnimationSourceType.GODOT_2D.code)
-        .putInt("default_godot2d_version", DEFAULT_GODOT2D_VERSION)
+        .putInt("default_godot_gd_version", DEFAULT_GODOT_GD_VERSION)
         .apply()
       return def
     }
-    return prefs.getString("current_godot2d_code", null) ?: loadDefaultGodot2d()
+    return prefs.getString("current_godot_gd_code", null) ?: loadDefaultGodot2d()
   }
 
   fun saveCurrentGodot2d(code: String) {
-    prefs.edit().putString("current_godot2d_code", code).apply()
+    prefs.edit().putString("current_godot_gd_code", code).apply()
   }
 
   fun loadCurrentLottie(): String {
@@ -80,7 +80,7 @@ class ScriptRepository(private val context: Context) {
 
   companion object {
     private const val DEFAULT_LOTTIE_VERSION = 2
-    private const val DEFAULT_GODOT2D_VERSION = 1
+    private const val DEFAULT_GODOT_GD_VERSION = 1
   }
 
   fun parseLottieMeta(jsonStr: String): LottieMeta? {

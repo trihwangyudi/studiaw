@@ -11,6 +11,9 @@ import com.example.render.AudioPreviewPlayer
 import com.example.render.BatchSizeOption
 import com.example.render.EngineHost
 import com.example.render.FpsOption
+import com.example.render.GodotContentKind
+import com.example.render.GodotImportResult
+import com.example.render.GodotSceneImporter
 import com.example.render.LottieBgOption
 import com.example.render.LottieMeta
 import com.example.render.RenderForegroundService
@@ -95,6 +98,9 @@ data class TtsUiState(
 data class StudioUiState(
   val sourceType: AnimationSourceType = AnimationSourceType.GODOT_2D,
   val godot2dCode: String = "",
+  val godotContentKind: GodotContentKind = GodotContentKind.GDSCRIPT,
+  val godotPackBase64: String = "",
+  val godotPackName: String = "",
   val code: String = "",
   val lottieJson: String = "",
   val lottieBgOption: LottieBgOption = LottieBgOption.WHITE,
@@ -120,6 +126,9 @@ data class StudioUiState(
       AnimationSourceType.LOTTIE -> lottieJson
       AnimationSourceType.THREEJS -> code
     }
+
+  val activeGodotPayload: String
+    get() = if (godotContentKind == GodotContentKind.PCK) godotPackBase64 else godot2dCode
 }
 
 class StudioViewModel(application: Application) : AndroidViewModel(application) {
@@ -145,6 +154,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     StudioUiState(
       sourceType = initialSourceType,
       godot2dCode = initialGodot2d,
+      godotContentKind = if (initialGodot2d.trimStart().startsWith("[gd_scene")) {
+        GodotContentKind.TSCN
+      } else {
+        GodotContentKind.GDSCRIPT
+      },
       code = repo.loadCurrentCode(),
       lottieJson = initialLottie,
       lottieBgOption = LottieBgOption.DARK,
@@ -191,7 +205,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     val s = _uiState.value
     engineHost.runScene(
       sourceType = s.sourceType,
-      code = s.activeContent,
+      code = if (s.sourceType == AnimationSourceType.GODOT_2D) s.activeGodotPayload else s.activeContent,
       extCode = s.customExtensionCode,
       lottieBgHex = s.lottieBgOption.hex,
       width = s.resolution.width,
@@ -199,6 +213,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
       ssaa = s.ssaaOption.value,
       durationSec = s.durationSec,
       fps = s.fpsOption.fps,
+      godotKind = s.godotContentKind,
+      godotPackName = s.godotPackName,
     )
   }
 
@@ -247,7 +263,19 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         repo.saveCurrentLottie(newText)
       }
       AnimationSourceType.GODOT_2D -> {
-        _uiState.update { it.copy(godot2dCode = newText) }
+        val kind = if (newText.trimStart().startsWith("[gd_scene")) {
+          GodotContentKind.TSCN
+        } else {
+          GodotContentKind.GDSCRIPT
+        }
+        _uiState.update {
+          it.copy(
+            godot2dCode = newText,
+            godotContentKind = kind,
+            godotPackBase64 = "",
+            godotPackName = "",
+          )
+        }
         repo.saveCurrentGodot2d(newText)
       }
       AnimationSourceType.THREEJS -> {
@@ -311,7 +339,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
     engineHost.runScene(
       sourceType = s.sourceType,
-      code = s.activeContent,
+      code = if (s.sourceType == AnimationSourceType.GODOT_2D) s.activeGodotPayload else s.activeContent,
       extCode = s.customExtensionCode,
       lottieBgHex = s.lottieBgOption.hex,
       width = s.resolution.width,
@@ -319,6 +347,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
       ssaa = s.ssaaOption.value,
       durationSec = s.durationSec,
       fps = s.fpsOption.fps,
+      godotKind = s.godotContentKind,
+      godotPackName = s.godotPackName,
     )
   }
 
@@ -359,10 +389,18 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
       }
       AnimationSourceType.GODOT_2D -> {
         val defGodot = repo.loadDefaultGodot2d()
-        updateCode(defGodot)
-        _uiState.update { it.copy(durationSecText = "24") }
+        _uiState.update {
+          it.copy(
+            godot2dCode = defGodot,
+            godotContentKind = GodotContentKind.GDSCRIPT,
+            godotPackBase64 = "",
+            godotPackName = "",
+            durationSecText = "24",
+          )
+        }
+        repo.saveCurrentGodot2d(defGodot)
         runScene()
-        showMessage("Adegan default Godot 2D (Ghibli) dimuat.")
+        showMessage("Adegan default Godot 4.4.1 Resmi (Ghibli Valley) dimuat.")
       }
       AnimationSourceType.THREEJS -> {
         val defCode = repo.loadDefaultScene()
@@ -376,20 +414,51 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   fun importGodotFromUri(uri: Uri) {
     try {
       val (bytes, fileName) = repo.readBytesAndNameFromUri(uri)
-      when (val result = com.example.render.GodotSceneImporter.importText(bytes, fileName)) {
-        is com.example.render.GodotImportResult.ReadyJs -> {
+      when (val result = GodotSceneImporter.importBytes(bytes, fileName)) {
+        is GodotImportResult.ReadyGdScript -> {
           _uiState.update {
             it.copy(
               sourceType = AnimationSourceType.GODOT_2D,
-              godot2dCode = result.jsCode,
+              godot2dCode = result.gdCode,
+              godotContentKind = GodotContentKind.GDSCRIPT,
+              godotPackBase64 = "",
+              godotPackName = "",
             )
           }
           repo.saveSourceType(AnimationSourceType.GODOT_2D)
-          repo.saveCurrentGodot2d(result.jsCode)
+          repo.saveCurrentGodot2d(result.gdCode)
           runScene()
           showMessage(result.summaryMessage)
         }
-        is com.example.render.GodotImportResult.Unsupported -> {
+        is GodotImportResult.ReadyTscn -> {
+          _uiState.update {
+            it.copy(
+              sourceType = AnimationSourceType.GODOT_2D,
+              godot2dCode = result.tscnText,
+              godotContentKind = GodotContentKind.TSCN,
+              godotPackBase64 = "",
+              godotPackName = "",
+            )
+          }
+          repo.saveSourceType(AnimationSourceType.GODOT_2D)
+          repo.saveCurrentGodot2d(result.tscnText)
+          runScene()
+          showMessage(result.summaryMessage)
+        }
+        is GodotImportResult.ReadyPckBase64 -> {
+          _uiState.update {
+            it.copy(
+              sourceType = AnimationSourceType.GODOT_2D,
+              godotContentKind = GodotContentKind.PCK,
+              godotPackBase64 = result.base64,
+              godotPackName = result.fileName,
+            )
+          }
+          repo.saveSourceType(AnimationSourceType.GODOT_2D)
+          runScene()
+          showMessage(result.summaryMessage)
+        }
+        is GodotImportResult.Unsupported -> {
           showMessage(result.reason)
         }
       }
@@ -401,17 +470,25 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   fun importScriptFromUri(uri: Uri) {
     try {
       val text = repo.readTextFromUri(uri)
-      val looksLikeGodot2d = text.contains("Godot2D") ||
-        text.contains("G2D") ||
-        text.contains("SceneTree") ||
-        (_uiState.value.sourceType == AnimationSourceType.GODOT_2D &&
-          !text.contains("GhibliEngine") && !text.contains("THREE."))
-      if (looksLikeGodot2d) {
-        _uiState.update { it.copy(sourceType = AnimationSourceType.GODOT_2D, godot2dCode = text) }
+      val trimmed = text.trimStart()
+      if (trimmed.startsWith("[gd_scene") ||
+        Regex("""^\s*(extends\s+\w+|class_name\s+\w+|func\s+_ready|func\s+_apply_time)\b""", RegexOption.MULTILINE)
+          .containsMatchIn(trimmed)
+      ) {
+        val kind = if (trimmed.startsWith("[gd_scene")) GodotContentKind.TSCN else GodotContentKind.GDSCRIPT
+        _uiState.update {
+          it.copy(
+            sourceType = AnimationSourceType.GODOT_2D,
+            godot2dCode = text,
+            godotContentKind = kind,
+            godotPackBase64 = "",
+            godotPackName = "",
+          )
+        }
         repo.saveSourceType(AnimationSourceType.GODOT_2D)
         repo.saveCurrentGodot2d(text)
         runScene()
-        showMessage("Skrip Godot 2D (.js) berhasil diimpor dan dijalankan.")
+        showMessage("Skrip Godot (.gd/.tscn) berhasil diimpor dan dijalankan.")
       } else {
         _uiState.update { it.copy(sourceType = AnimationSourceType.THREEJS, code = text) }
         repo.saveSourceType(AnimationSourceType.THREEJS)
@@ -450,7 +527,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
       repo.writeTextToUri(uri, _uiState.value.activeContent)
       val label = when (_uiState.value.sourceType) {
         AnimationSourceType.LOTTIE -> "Lottie .json"
-        AnimationSourceType.GODOT_2D -> "Skrip Godot 2D .js"
+        AnimationSourceType.GODOT_2D -> if (_uiState.value.godotContentKind == GodotContentKind.TSCN) {
+          "Scene Godot .tscn"
+        } else {
+          "Skrip GDScript .gd"
+        }
         AnimationSourceType.THREEJS -> "Skrip Three.js .js"
       }
       showMessage("$label berhasil diekspor.")
@@ -492,7 +573,20 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         repo.saveCurrentLottie(item.code)
       }
       AnimationSourceType.GODOT_2D -> {
-        _uiState.update { it.copy(sourceType = AnimationSourceType.GODOT_2D, godot2dCode = item.code) }
+        val kind = if (item.code.trimStart().startsWith("[gd_scene")) {
+          GodotContentKind.TSCN
+        } else {
+          GodotContentKind.GDSCRIPT
+        }
+        _uiState.update {
+          it.copy(
+            sourceType = AnimationSourceType.GODOT_2D,
+            godot2dCode = item.code,
+            godotContentKind = kind,
+            godotPackBase64 = "",
+            godotPackName = "",
+          )
+        }
         repo.saveSourceType(AnimationSourceType.GODOT_2D)
         repo.saveCurrentGodot2d(item.code)
       }
@@ -564,7 +658,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     RenderForegroundService.startRender(
       context = appContext,
       sourceType = s.sourceType,
-      code = s.activeContent,
+      code = if (s.sourceType == AnimationSourceType.GODOT_2D) s.activeGodotPayload else s.activeContent,
       extCode = s.customExtensionCode,
       lottieBgHex = s.lottieBgOption.hex,
       width = s.resolution.width,
@@ -575,6 +669,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
       modeCode = s.renderMode.code,
       batchSizeFrames = s.batchSizeOption.frames,
       audioConfig = if (s.audioConfig.uri != null) s.audioConfig else null,
+      godotKind = s.godotContentKind,
+      godotPackName = s.godotPackName,
     )
   }
 

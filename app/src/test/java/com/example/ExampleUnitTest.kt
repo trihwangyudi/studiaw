@@ -628,37 +628,54 @@ class ExampleUnitTest {
   }
 
   @Test
-  fun godot2dEngineAssets_and_rendererWiring_areValid() {
-    val engineFile = java.io.File("src/main/assets/engine/godot2d_engine.js")
-    val defaultSceneFile = java.io.File("src/main/assets/engine/default_godot2d.js")
+  fun officialGodot4RuntimeAssets_and_isolatedHostPages_areValid() {
+    val godotJs = java.io.File("src/main/assets/godot_web/godot.js")
+    val godotWasm = java.io.File("src/main/assets/godot_web/godot.wasm")
+    val godotPck = java.io.File("src/main/assets/godot_web/godot_host.pck")
+    val worklet = java.io.File("src/main/assets/godot_web/godot.audio.worklet.js")
+    val runnerHtml = java.io.File("src/main/assets/engine/godot_runner.html")
+    val defaultGd = java.io.File("src/main/assets/engine/default_godot.gd")
     val rendererFile = java.io.File("src/main/assets/engine/renderer.html")
+    val oldEngineJs = java.io.File("src/main/assets/engine/godot2d_engine.js")
+    val oldSceneJs = java.io.File("src/main/assets/engine/default_godot2d.js")
 
-    assertTrue("godot2d_engine.js missing", engineFile.exists())
-    assertTrue("default_godot2d.js missing", defaultSceneFile.exists())
+    assertTrue("godot.js missing", godotJs.exists())
+    assertTrue("godot.wasm missing", godotWasm.exists() && godotWasm.length() > 10_000_000L)
+    assertTrue("godot_host.pck missing", godotPck.exists() && godotPck.length() > 1024L)
+    assertTrue("godot.audio.worklet.js missing", worklet.exists())
+    assertTrue("godot_runner.html missing", runnerHtml.exists())
+    assertTrue("default_godot.gd missing", defaultGd.exists())
     assertTrue("renderer.html missing", rendererFile.exists())
+    assertFalse("legacy godot2d_engine.js should be removed", oldEngineJs.exists())
+    assertFalse("legacy default_godot2d.js should be removed", oldSceneJs.exists())
 
-    val engineJs = engineFile.readText()
-    assertTrue(engineJs.contains("class SceneTree"))
-    assertTrue(engineJs.contains("class ParallaxBackground"))
-    assertTrue(engineJs.contains("class ParallaxLayer"))
-    assertTrue(engineJs.contains("class Camera2D"))
-    assertTrue(engineJs.contains("class Skeleton2D"))
-    assertTrue(engineJs.contains("class GPUParticles2D"))
-    assertTrue(engineJs.contains("class GhibliPostFX2D"))
-    assertTrue(engineJs.contains("global.Godot2D = Godot2D"))
+    // Verify godot_host.pck has valid GDPC header
+    val header = ByteArray(4)
+    godotPck.inputStream().use { it.read(header) }
+    assertEquals("GDPC", String(header, Charsets.US_ASCII))
 
-    val sceneJs = defaultSceneFile.readText()
-    assertTrue(sceneJs.contains("window.Godot2D"))
-    assertTrue(sceneJs.contains("ParallaxLayer"))
-    assertTrue(sceneJs.contains("Skeleton2D"))
-    assertTrue(sceneJs.contains("GPUParticles2D"))
-    assertTrue(sceneJs.contains("return function (t, i)"))
+    // Verify godot_runner.html is purely Godot 4 WASM + Mp4Muxer
+    val runnerText = runnerHtml.readText()
+    assertTrue(runnerText.contains("../godot_web/godot.js"))
+    assertTrue(runnerText.contains("godot_host.pck"))
+    assertTrue(runnerText.contains("preserveDrawingBuffer: true"))
+    assertTrue(runnerText.contains("window.GodotNative"))
+    assertFalse("godot_runner.html must not mix three.min.js", runnerText.contains("three.min.js"))
+    assertFalse("godot_runner.html must not mix lottie_engine.js", runnerText.contains("lottie_engine.js"))
 
+    // Verify default_godot.gd is pure Godot 4 GDScript
+    val gdText = defaultGd.readText()
+    assertTrue(gdText.contains("extends Node2D"))
+    assertTrue(gdText.contains("ParallaxBackground"))
+    assertTrue(gdText.contains("Camera2D"))
+    assertTrue(gdText.contains("func _apply_time(new_t: float)"))
+
+    // Verify renderer.html cleanly hosts Three.js & Lottie only
     val html = rendererFile.readText()
-    assertTrue(html.contains("<script src=\"godot2d_engine.js\"></script>"))
-    assertTrue(html.contains("id=\"cvGodot2d\""))
-    assertTrue(html.contains("loadAndRunGodot2d("))
-    assertTrue(html.contains("sourceType === \"GODOT_2D\""))
+    assertFalse(html.contains("godot2d_engine.js"))
+    assertFalse(html.contains("cvGodot2d"))
+    assertFalse(html.contains("loadAndRunGodot2d"))
+    assertFalse(html.contains("sourceType === \"GODOT_2D\""))
 
     val types = com.example.render.AnimationSourceType.entries
     assertEquals(3, types.size)
@@ -668,57 +685,42 @@ class ExampleUnitTest {
   }
 
   @Test
-  fun godotSceneImporter_parsesTscnJsAndRejectsGdOrBinary() {
+  fun godotSceneImporter_acceptsGdTscnPckAndRejectsBinaryScnOrJs() {
+    val gdRes = com.example.render.GodotSceneImporter.importBytes(
+      "extends Node2D\nfunc _apply_time(t: float) -> void:\n\tqueue_redraw()".toByteArray(),
+      "ghibli_scene.gd",
+    )
+    assertTrue(gdRes is com.example.render.GodotImportResult.ReadyGdScript)
+    assertTrue((gdRes as com.example.render.GodotImportResult.ReadyGdScript).gdCode.contains("extends Node2D"))
+
     val tscn = """
       [gd_scene load_steps=2 format=3]
-
       [node name="Main" type="Node2D"]
-
       [node name="SkyCam" type="Camera2D" parent="."]
       position = Vector2(24, -10)
-      zoom = Vector2(1.15, 1.15)
-
-      [node name="Meadow" type="ColorRect" parent="."]
-      offset_left = 0.0
-      offset_top = 400.0
-      offset_right = 1280.0
-      offset_bottom = 720.0
-      color = Color(0.45, 0.72, 0.34, 1.0)
-
-      [node name="Roof" type="Polygon2D" parent="."]
-      position = Vector2(500, 300)
-      polygon = PackedVector2Array(-60, 20, 0, -40, 60, 20)
-      color = Color(0.8, 0.32, 0.22, 1)
-
-      [node name="Petals" type="GPUParticles2D" parent="."]
-      amount = 30
     """.trimIndent()
+    val tscnRes = com.example.render.GodotSceneImporter.importBytes(tscn.toByteArray(), "bukit.tscn")
+    assertTrue(tscnRes is com.example.render.GodotImportResult.ReadyTscn)
+    assertTrue((tscnRes as com.example.render.GodotImportResult.ReadyTscn).tscnText.contains("[gd_scene"))
 
-    val tscnRes = com.example.render.GodotSceneImporter.importText(tscn.toByteArray(), "bukit.tscn")
-    assertTrue(tscnRes is com.example.render.GodotImportResult.ReadyJs)
-    val jsOut = (tscnRes as com.example.render.GodotImportResult.ReadyJs).jsCode
-    assertTrue(jsOut.contains("new SceneTree(W, H"))
-    assertTrue(jsOut.contains("new GPUParticles2D"))
-    assertTrue(jsOut.contains("pts.forEach"))
-    assertTrue(jsOut.contains("tree.camera.zoom = 1.15"))
+    val pckHeader = "GDPC\u0002\u0000\u0000\u0000\u0004\u0000\u0000\u0000".toByteArray(Charsets.ISO_8859_1)
+    val pckRes = com.example.render.GodotSceneImporter.importBytes(pckHeader, "game.pck")
+    assertTrue(pckRes is com.example.render.GodotImportResult.ReadyPckBase64)
+    val pckOk = pckRes as com.example.render.GodotImportResult.ReadyPckBase64
+    assertEquals("game.pck", pckOk.fileName)
+    assertTrue(pckOk.base64.startsWith("R0RQQ"))
 
-    val jsRes = com.example.render.GodotSceneImporter.importText(
-      "return function(t,i){};".toByteArray(),
-      "custom_godot.js",
+    val scnRes = com.example.render.GodotSceneImporter.importBytes(
+      "RSRC\u0000\u0000\u0000\u0000".toByteArray(Charsets.ISO_8859_1),
+      "binary.scn",
     )
-    assertTrue(jsRes is com.example.render.GodotImportResult.ReadyJs)
+    assertTrue(scnRes is com.example.render.GodotImportResult.Unsupported)
 
-    val gdRes = com.example.render.GodotSceneImporter.importText(
-      "extends Node2D\nfunc _process(delta):\n\tpass".toByteArray(),
-      "player.gd",
+    val jsRes = com.example.render.GodotSceneImporter.importBytes(
+      "const s = new THREE.Scene(); return (t, i) => {};".toByteArray(),
+      "custom_three.js",
     )
-    assertTrue(gdRes is com.example.render.GodotImportResult.Unsupported)
-
-    val pckRes = com.example.render.GodotSceneImporter.importText(
-      "GDPC\u0002\u0000\u0000\u0000".toByteArray(Charsets.ISO_8859_1),
-      "game.pck",
-    )
-    assertTrue(pckRes is com.example.render.GodotImportResult.Unsupported)
+    assertTrue(jsRes is com.example.render.GodotImportResult.Unsupported)
   }
 }
 

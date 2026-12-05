@@ -32,9 +32,15 @@ enum class RenderMode(val code: String, val label: String) {
 }
 
 enum class AnimationSourceType(val code: String, val label: String) {
-  GODOT_2D("GODOT_2D", "Godot 2D (Ghibli)"),
+  GODOT_2D("GODOT_2D", "Godot 4 (Resmi)"),
   THREEJS("THREEJS", "Three.js (.js)"),
   LOTTIE("LOTTIE", "Lottie (.json)"),
+}
+
+enum class GodotContentKind {
+  GDSCRIPT,
+  TSCN,
+  PCK,
 }
 
 enum class LottieBgOption(val hex: String, val label: String) {

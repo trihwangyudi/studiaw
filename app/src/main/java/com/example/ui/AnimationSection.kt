@@ -64,7 +64,9 @@ import androidx.compose.ui.unit.sp
 import com.example.render.AnimationSourceType
 import com.example.render.BatchSizeOption
 import com.example.render.FpsOption
+import com.example.render.GodotContentKind
 import com.example.render.LottieBgOption
+import com.example.render.LottieMeta
 import com.example.render.RenderMode
 import com.example.render.SavedScript
 import com.example.render.SsaaOption
@@ -115,16 +117,16 @@ fun AnimationSectionCard(
       Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Icon(Icons.Outlined.Animation, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
         Column {
-          Text("Mesin Animasi (Godot 2D, Three.js & Lottie)", style = MaterialTheme.typography.titleMedium)
+          Text("Mesin Animasi (Godot 4 Resmi, Three.js & Lottie)", style = MaterialTheme.typography.titleMedium)
           Text(
-            "Bandingkan langsung Godot 2D Ghibli (cat air + Skeleton2D), Three.js 2.5D, atau Lottie (.json)",
+            "Runtime resmi Godot 4.4.1 (WebGL2 WASM • .gd/.tscn/.pck), Three.js 2.5D, atau Lottie (.json)",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
         }
       }
 
-      // Active source switcher (Godot 2D Ghibli vs Three.js vs Lottie JSON)
+      // Active source switcher (Godot 4 Resmi vs Three.js vs Lottie JSON)
       FlowRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -141,7 +143,7 @@ fun AnimationSectionCard(
         }
       }
 
-      // Primary import buttons for all 3 animation engines: Godot 2D (.js / .tscn), Three.js (.js), Lottie (.json)
+      // Primary import buttons for all 3 animation engines
       FlowRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -154,7 +156,7 @@ fun AnimationSectionCard(
         ) {
           Icon(Icons.Default.FileOpen, contentDescription = null, modifier = Modifier.size(18.dp))
           Spacer(Modifier.width(6.dp))
-          Text("Impor Godot (.js/.tscn)", maxLines = 1, overflow = TextOverflow.Ellipsis)
+          Text("Impor Godot (.gd/.tscn/.pck)", maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         FilledTonalButton(
           onClick = onImportScript,
@@ -188,7 +190,13 @@ fun AnimationSectionCard(
         ) {
           Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(18.dp))
           Spacer(Modifier.width(6.dp))
-          Text(if (uiState.sourceType == AnimationSourceType.LOTTIE) "Ekspor .json" else "Ekspor .js")
+          Text(
+            when (uiState.sourceType) {
+              AnimationSourceType.LOTTIE -> "Ekspor .json"
+              AnimationSourceType.GODOT_2D -> if (uiState.godotContentKind == GodotContentKind.TSCN) "Ekspor .tscn" else "Ekspor .gd"
+              AnimationSourceType.THREEJS -> "Ekspor .js"
+            },
+          )
         }
         OutlinedButton(
           onClick = { showLibraryDialog = true },
@@ -282,12 +290,16 @@ fun AnimationSectionCard(
             verticalArrangement = Arrangement.spacedBy(4.dp),
           ) {
             Text(
-              text = "Godot 2D (Ghibli 2D Engine Aktif)",
+              text = if (uiState.godotContentKind == GodotContentKind.PCK) {
+                "Godot 4.4.1 Pack Aktif: ${uiState.godotPackName}"
+              } else {
+                "Godot Engine 4.4.1 Resmi Aktif (WebGL2 WASM)"
+              },
               style = MaterialTheme.typography.titleSmall,
               color = MaterialTheme.colorScheme.onPrimaryContainer,
             )
             Text(
-              text = "Node ParallaxBackground • Camera2D • Skeleton2D (rambut, syal, ekor) • GPUParticles2D • Mendukung impor skrip Godot 2D (.js) & file scene teks (.tscn).",
+              text = "Terpisah dari Three.js/Lottie • Menjalankan SceneTree asli Godot 4, GDScript (.gd), .tscn, .pck, & shader canvas_item.",
               style = MaterialTheme.typography.labelSmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -322,8 +334,8 @@ fun AnimationSectionCard(
               Text(
                 when {
                   isLottie -> "Data Lottie JSON"
-                  isGodot2d -> "Kode Skrip Godot 2D"
-                  else -> "Kode Skrip Adegan"
+                  isGodot2d -> if (uiState.godotContentKind == GodotContentKind.TSCN) "Scene Godot (.tscn)" else "Kode GDScript (.gd)"
+                  else -> "Kode Skrip Three.js"
                 },
                 style = MaterialTheme.typography.titleSmall,
               )
@@ -358,7 +370,7 @@ fun AnimationSectionCard(
               Text(
                 when (uiState.sourceType) {
                   AnimationSourceType.LOTTIE -> "Data Animasi Lottie (.json)"
-                  AnimationSourceType.GODOT_2D -> "Kode JavaScript Godot 2D (t, i)"
+                  AnimationSourceType.GODOT_2D -> "Kode GDScript (.gd) atau Scene (.tscn)"
                   AnimationSourceType.THREEJS -> "Kode JavaScript Three.js (t, i)"
                 }
               )
