@@ -188,6 +188,20 @@ class ScriptRepository(private val context: Context) {
       ?: throw IllegalStateException("Tidak dapat membaca file yang dipilih.")
   }
 
+  fun readBytesAndNameFromUri(uri: Uri): Pair<ByteArray, String?> {
+    var displayName: String? = null
+    context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+      ?.use { cursor ->
+        if (cursor.moveToFirst()) {
+          val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+          if (idx >= 0) displayName = cursor.getString(idx)
+        }
+      }
+    val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+      ?: throw IllegalStateException("Tidak dapat membaca file yang dipilih.")
+    return bytes to displayName
+  }
+
   fun writeTextToUri(uri: Uri, text: String) {
     context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(text) }
       ?: throw IllegalStateException("Tidak dapat menulis ke file tujuan.")

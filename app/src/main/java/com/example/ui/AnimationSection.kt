@@ -80,6 +80,7 @@ fun AnimationSectionCard(
   isRendering: Boolean,
   onCodeChange: (String) -> Unit,
   onRunScene: () -> Unit,
+  onImportGodot: () -> Unit,
   onImportScript: () -> Unit,
   onImportLottie: () -> Unit,
   onSelectSourceType: (AnimationSourceType) -> Unit,
@@ -140,21 +141,34 @@ fun AnimationSectionCard(
         }
       }
 
-      // Side-by-side primary import buttons: Three.js (.js) + Lottie (.json)
-      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      // Primary import buttons for all 3 animation engines: Godot 2D (.js / .tscn), Three.js (.js), Lottie (.json)
+      FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
         FilledTonalButton(
-          onClick = onImportScript,
+          onClick = onImportGodot,
           enabled = !isRendering,
-          modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("import_script_button"),
+          modifier = Modifier.heightIn(min = 48.dp).testTag("import_godot_button"),
         ) {
           Icon(Icons.Default.FileOpen, contentDescription = null, modifier = Modifier.size(18.dp))
           Spacer(Modifier.width(6.dp))
-          Text("Impor .js", maxLines = 1, overflow = TextOverflow.Ellipsis)
+          Text("Impor Godot (.js/.tscn)", maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        FilledTonalButton(
+          onClick = onImportScript,
+          enabled = !isRendering,
+          modifier = Modifier.heightIn(min = 48.dp).testTag("import_script_button"),
+        ) {
+          Icon(Icons.Default.FileOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(Modifier.width(6.dp))
+          Text("Impor Three.js", maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         FilledTonalButton(
           onClick = onImportLottie,
           enabled = !isRendering,
-          modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("import_lottie_button"),
+          modifier = Modifier.heightIn(min = 48.dp).testTag("import_lottie_button"),
         ) {
           Icon(Icons.Default.FileOpen, contentDescription = null, modifier = Modifier.size(18.dp))
           Spacer(Modifier.width(6.dp))
@@ -273,7 +287,7 @@ fun AnimationSectionCard(
               color = MaterialTheme.colorScheme.onPrimaryContainer,
             )
             Text(
-              text = "Node ParallaxBackground • Camera2D • Skeleton2D (rambut, syal, ekor) • GPUParticles2D • Tekstur Kertas Cat Air & Halation Bloom 35mm.",
+              text = "Node ParallaxBackground • Camera2D • Skeleton2D (rambut, syal, ekor) • GPUParticles2D • Mendukung impor skrip Godot 2D (.js) & file scene teks (.tscn).",
               style = MaterialTheme.typography.labelSmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -571,7 +585,7 @@ fun AnimationSectionCard(
                 ) {
                   Column(modifier = Modifier.weight(1f)) {
                     Text(item.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("${item.code.lines().size} baris", style = MaterialTheme.typography.labelSmall)
+                    Text("${item.sourceType.label} • ${item.code.lines().size} baris", style = MaterialTheme.typography.labelSmall)
                   }
                   TextButton(onClick = {
                     onLoadFromLibrary(item)

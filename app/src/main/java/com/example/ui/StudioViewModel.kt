@@ -373,6 +373,31 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
   }
 
+  fun importGodotFromUri(uri: Uri) {
+    try {
+      val (bytes, fileName) = repo.readBytesAndNameFromUri(uri)
+      when (val result = com.example.render.GodotSceneImporter.importText(bytes, fileName)) {
+        is com.example.render.GodotImportResult.ReadyJs -> {
+          _uiState.update {
+            it.copy(
+              sourceType = AnimationSourceType.GODOT_2D,
+              godot2dCode = result.jsCode,
+            )
+          }
+          repo.saveSourceType(AnimationSourceType.GODOT_2D)
+          repo.saveCurrentGodot2d(result.jsCode)
+          runScene()
+          showMessage(result.summaryMessage)
+        }
+        is com.example.render.GodotImportResult.Unsupported -> {
+          showMessage(result.reason)
+        }
+      }
+    } catch (e: Exception) {
+      showMessage("Gagal mengimpor file Godot: ${e.message}")
+    }
+  }
+
   fun importScriptFromUri(uri: Uri) {
     try {
       val text = repo.readTextFromUri(uri)

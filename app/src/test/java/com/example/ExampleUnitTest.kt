@@ -666,5 +666,60 @@ class ExampleUnitTest {
     assertTrue(types.contains(com.example.render.AnimationSourceType.THREEJS))
     assertTrue(types.contains(com.example.render.AnimationSourceType.LOTTIE))
   }
+
+  @Test
+  fun godotSceneImporter_parsesTscnJsAndRejectsGdOrBinary() {
+    val tscn = """
+      [gd_scene load_steps=2 format=3]
+
+      [node name="Main" type="Node2D"]
+
+      [node name="SkyCam" type="Camera2D" parent="."]
+      position = Vector2(24, -10)
+      zoom = Vector2(1.15, 1.15)
+
+      [node name="Meadow" type="ColorRect" parent="."]
+      offset_left = 0.0
+      offset_top = 400.0
+      offset_right = 1280.0
+      offset_bottom = 720.0
+      color = Color(0.45, 0.72, 0.34, 1.0)
+
+      [node name="Roof" type="Polygon2D" parent="."]
+      position = Vector2(500, 300)
+      polygon = PackedVector2Array(-60, 20, 0, -40, 60, 20)
+      color = Color(0.8, 0.32, 0.22, 1)
+
+      [node name="Petals" type="GPUParticles2D" parent="."]
+      amount = 30
+    """.trimIndent()
+
+    val tscnRes = com.example.render.GodotSceneImporter.importText(tscn.toByteArray(), "bukit.tscn")
+    assertTrue(tscnRes is com.example.render.GodotImportResult.ReadyJs)
+    val jsOut = (tscnRes as com.example.render.GodotImportResult.ReadyJs).jsCode
+    assertTrue(jsOut.contains("new SceneTree(W, H"))
+    assertTrue(jsOut.contains("new GPUParticles2D"))
+    assertTrue(jsOut.contains("pts.forEach"))
+    assertTrue(jsOut.contains("tree.camera.zoom = 1.15"))
+
+    val jsRes = com.example.render.GodotSceneImporter.importText(
+      "return function(t,i){};".toByteArray(),
+      "custom_godot.js",
+    )
+    assertTrue(jsRes is com.example.render.GodotImportResult.ReadyJs)
+
+    val gdRes = com.example.render.GodotSceneImporter.importText(
+      "extends Node2D\nfunc _process(delta):\n\tpass".toByteArray(),
+      "player.gd",
+    )
+    assertTrue(gdRes is com.example.render.GodotImportResult.Unsupported)
+
+    val pckRes = com.example.render.GodotSceneImporter.importText(
+      "GDPC\u0002\u0000\u0000\u0000".toByteArray(Charsets.ISO_8859_1),
+      "game.pck",
+    )
+    assertTrue(pckRes is com.example.render.GodotImportResult.Unsupported)
+  }
 }
+
 

@@ -130,6 +130,10 @@ private fun GhibliStudioApp(viewModel: StudioViewModel) {
     notificationsGranted = granted
   }
 
+  val importGodotLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocument(),
+  ) { uri -> uri?.let { viewModel.importGodotFromUri(it) } }
+
   val importScriptLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.OpenDocument(),
   ) { uri -> uri?.let { viewModel.importScriptFromUri(it) } }
@@ -331,6 +335,7 @@ private fun GhibliStudioApp(viewModel: StudioViewModel) {
               onCodeChange = { viewModel.updateCode(it) },
               onRunScene = { viewModel.runScene() },
               onTogglePreview = { viewModel.togglePreview() },
+              onImportGodot = { importGodotLauncher.launch(arrayOf("*/*")) },
               onImportScript = { importScriptLauncher.launch(arrayOf("*/*")) },
               onImportLottie = { importLottieLauncher.launch(arrayOf("application/json", "text/*", "*/*")) },
               onSelectSourceType = { viewModel.setSourceType(it) },
