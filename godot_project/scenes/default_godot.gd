@@ -10,7 +10,9 @@ var t: float = 0.0
 var duration: float = 24.0
 
 var cam: Camera2D
-var parallax_bg: ParallaxBackground
+var sky_holder: Node2D
+var far_holder: Node2D
+var mid_holder: Node2D
 var sky_layer: _SkyPainter
 var far_hills_layer: _FarMountainsPainter
 var mid_village_layer: _MidVillagePainter
@@ -35,40 +37,36 @@ func _build_scene_tree() -> void:
 	cam.enabled = true
 	add_child(cam)
 
-	parallax_bg = ParallaxBackground.new()
-	parallax_bg.name = "ValleyParallax"
-	add_child(parallax_bg)
-
-	# 1. Langit & Awan Cumulus (Parallax jauh)
-	var p_sky := ParallaxLayer.new()
-	p_sky.name = "SkyParallaxLayer"
-	p_sky.motion_scale = Vector2(0.06, 0.04)
-	parallax_bg.add_child(p_sky)
+	# Gunakan Node2D paralaks eksplisit (bukan CanvasLayer terpisah)
+	# agar sinkron 100% saat scene tree dijeda di pratinjau maupun render frame.
+	sky_holder = Node2D.new()
+	sky_holder.name = "SkyParallaxNode"
+	sky_holder.z_index = -30
+	add_child(sky_holder)
 
 	sky_layer = _SkyPainter.new()
-	p_sky.add_child(sky_layer)
+	sky_holder.add_child(sky_layer)
 
-	# 2. Pegunungan Biru Atmosferik (Parallax menengah-jauh)
-	var p_far := ParallaxLayer.new()
-	p_far.name = "FarMountainsParallaxLayer"
-	p_far.motion_scale = Vector2(0.22, 0.14)
-	parallax_bg.add_child(p_far)
+	far_holder = Node2D.new()
+	far_holder.name = "FarMountainsParallaxNode"
+	far_holder.z_index = -20
+	add_child(far_holder)
 
 	far_hills_layer = _FarMountainsPainter.new()
-	p_far.add_child(far_hills_layer)
+	far_holder.add_child(far_hills_layer)
 
-	# 3. Bukit Hijau, Pondok Atap Terakota & Kincir Angin (Parallax tengah)
-	var p_mid := ParallaxLayer.new()
-	p_mid.name = "MidVillageParallaxLayer"
-	p_mid.motion_scale = Vector2(0.50, 0.30)
-	parallax_bg.add_child(p_mid)
+	mid_holder = Node2D.new()
+	mid_holder.name = "MidVillageParallaxNode"
+	mid_holder.z_index = -10
+	add_child(mid_holder)
 
 	mid_village_layer = _MidVillagePainter.new()
-	p_mid.add_child(mid_village_layer)
+	mid_holder.add_child(mid_village_layer)
 
 	# 4. Tokoh Gadis & Kucing Hitam (World Space)
 	actors_layer = _CharactersPainter.new()
 	actors_layer.name = "CharactersNode"
+	actors_layer.z_index = 0
 	add_child(actors_layer)
 
 	# 5. Rumput Depan, Bunga Liar & Partikel Angin
@@ -90,15 +88,27 @@ func _apply_time(new_t: float) -> void:
 	# Sinematografi kamera lembut mengikuti hembusan angin
 	var pan_x := sin(t * 0.34) * 34.0 + cos(t * 0.17) * 14.0
 	var pan_y := sin(t * 0.48 + 0.5) * 10.0
-	cam.position = Vector2(640.0 + pan_x, 360.0 + pan_y)
+	var cam_offset := Vector2(pan_x, pan_y)
+	cam.position = Vector2(640.0, 360.0) + cam_offset
 
-	# Menjaga agar tampilan tetap penuh di 16:9 maupun 9:16
+	# Terapkan paralaks deterministik terhadap pergeseran kamera
+	if sky_holder != null:
+		sky_holder.position = Vector2(cam_offset.x * 0.94, cam_offset.y * 0.96)
+	if far_holder != null:
+		far_holder.position = Vector2(cam_offset.x * 0.78, cam_offset.y * 0.86)
+	if mid_holder != null:
+		mid_holder.position = Vector2(cam_offset.x * 0.50, cam_offset.y * 0.70)
+
+	# Normalisasi zoom terhadap ukuran viewport agar pas di pratinjau & ekspor (16:9 & 9:16)
 	var vp_size := get_viewport_rect().size
-	var aspect_zoom := 1.0
-	if vp_size.x > 0.0 and vp_size.y > 0.0 and vp_size.y > vp_size.x:
-		aspect_zoom = clampf(vp_size.y / vp_size.x * 0.52, 0.72, 1.35)
+	var fit_zoom := 1.0
+	if vp_size.x > 0.0 and vp_size.y > 0.0:
+		if vp_size.x >= vp_size.y:
+			fit_zoom = minf(vp_size.x / 1280.0, vp_size.y / 720.0)
+		else:
+			fit_zoom = clampf(vp_size.y / 960.0, 0.52, 1.35)
 	var breath := 1.0 + 0.025 * sin(t * 0.42)
-	cam.zoom = Vector2.ONE * (aspect_zoom * breath)
+	cam.zoom = Vector2.ONE * (fit_zoom * breath)
 
 	for painter in [sky_layer, far_hills_layer, mid_village_layer, actors_layer, foreground_layer]:
 		if painter != null:

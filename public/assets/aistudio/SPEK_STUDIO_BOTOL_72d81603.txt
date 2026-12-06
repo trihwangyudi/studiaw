@@ -1,0 +1,194 @@
+SPEK STUDIO BOTOL v1 (TAHAP 1 + 2)
+Lampirkan file ini bersama prompt. Bila ada konflik, file ini yang berlaku.
+Bahasa antarmuka dan komentar kode: Bahasa Indonesia.
+
+=====================================================================
+A. ATURAN UMUM
+=====================================================================
+A1. Satu file HTML (HTML+CSS+JS). Library hanya dari cdnjs: three.js (r128 atau lebih baru), lottie-web.
+A2. Target: tablet/HP Android, layar landscape dan portrait. Tombol minimal 48 px.
+A3. Jangan hapus fitur yang sudah ada bila ini mengubah aplikasi lama. Tambahkan sebagai modul.
+A4. Tanpa localStorage untuk data penting. Pakai IndexedDB. API key hanya diisi pengguna di Pengaturan.
+A5. Semua panggilan jaringan dibungkus try/catch + batas waktu 30 detik + pesan galat ramah.
+A6. Semua posisi di JSON berupa koordinat relatif 0..1 (x kiri->kanan, y atas->bawah), BUKAN koordinat 3D. Kedalaman memakai "layer" (0 = paling belakang).
+A7. Render utama: three.js dengan OrthographicCamera (tampilan 2.5D). Kedalaman semu dari paralaks antar layer.
+A8. Satu sumber waktu: timeline detik (t). Semua aksi, kamera, efek, suara membaca t dari jam yang sama.
+
+=====================================================================
+B. FORMAT JSON ADEGAN (kontrak antar modul, netral terhadap renderer)
+=====================================================================
+{
+ "versi": 1,
+ "judul": "string",
+ "durasi": 12,
+ "rasio": "16:9" | "9:16",
+ "gaya": "hangat-kartun",
+ "latar": {
+   "layer": [ {"nama":"langit","z":0,"warna":"#f4d9a8","paralaks":0.1},
+              {"nama":"dinding","z":1,"warna":"#e8b98a","paralaks":0.3},
+              {"nama":"meja","z":2,"warna":"#c97b4a","paralaks":1.0} ],
+   "cahaya": {"warna":"#fff1d6","arah":[0.3,-1],"kekuatan":0.9}
+ },
+ "tokoh": [ {"id":"botol1","tipe":"botol","warna":"#7fc8a9","label":"#ffffff",
+             "skala":1.0,"posisi":[0.3,0.75],"layer":2,"suara":"hp-cewek-1","emosi":"tenang"} ],
+ "properti": [ {"id":"p1","jenis":"kotak","posisi":[0.7,0.78],"layer":2,"warna":"#d9a066"} ],
+ "timeline": [
+   {"t":0.0,"kamera":{"preset":"lebar"},"efek":[{"nama":"debu_cahaya","lama":12}]},
+   {"t":1.5,"tokoh":"botol1","aksi":"hop","ke":[0.6,0.75],"emosi":"ceria","lama":1.2},
+   {"t":4.0,"tokoh":"botol1","aksi":"kaget","dialog":"Eh, apa itu?","emosi":"kaget"},
+   {"t":6.0,"kamera":{"preset":"dekat","target":"botol1"},"efek":[{"nama":"kilau","lama":2}]}
+ ],
+ "sfx": [ {"t":1.5,"nama":"hop","pitch":1.0,"reverb":0.15,"eq":"NATURAL"} ]
+}
+Validasi: tolak JSON tanpa "versi", "durasi", "tokoh", "timeline". Nilai di luar rentang dijepit (clamp), bukan error. Aksi atau preset tak dikenal -> pakai "diam"/"lebar" dan beri peringatan di log.
+
+=====================================================================
+C. TOKOH BOTOL (three.js)
+=====================================================================
+C1. Bentuk: LatheGeometry dari profil 2D (jari-jari terhadap tinggi). Tinggi total 1.0 unit, skala dasar disesuaikan layar.
+    Profil (r = jari-jari, h = tinggi, 0 = dasar):
+    h 0.00 r 0.20 | h 0.05 r 0.24 | h 0.45 r 0.24 | h 0.62 r 0.16 | h 0.78 r 0.07 | h 0.88 r 0.07
+C2. Bagian: badan (kaca semi transparan, opacity 0.55), cairan (silinder dalam, warna "warna"), label (bidang melengkung putih, tinggi 0.25 di h 0.15-0.40), leher, tutup (silinder h 0.88-0.96, warna lebih gelap 25%).
+C3. Wajah (opsional, bawaan AKTIF): dua titik mata di label, mulut garis kecil. Mata dan mulut berupa tekstur kanvas 2D di label. Mulut membuka sesuai amplitudo suara (lihat G5).
+C4. Pivot semua gerak ada di DASAR botol (supaya squash menempel di lantai).
+C5. Squash-stretch menjaga volume: skalaY = s, skalaX = skalaZ = 1/sqrt(s). Rentang s: 0.70 .. 1.35.
+C6. Cairan: level 0.55 (55% tinggi badan). Permukaan beriak: offset y = A * sin(2*pi*f*t + fase), A 0.004..0.03, f 1.5..6 Hz. A naik bila botol bergerak/miring, meredam eksponensial (konstanta 0.6 detik).
+C7. Bayangan: elips gelap datar di lantai, opacity 0.25, mengecil saat botol terangkat.
+C8. Warna dapat diubah per tokoh (warna badan/cairan, label, tutup). Mendukung beberapa botol sekaligus (minimal 6).
+
+=====================================================================
+D. PUSTAKA AKSI BOTOL (nama, durasi bawaan, kurva)
+=====================================================================
+Easing: gunakan easeInOutCubic kecuali disebut lain. "amp" = pengali emosi (tabel F).
+Semua nilai dikali amp, dan durasi dibagi "kecepatan" emosi.
+
+D1  diam        : loop, 3.0 dtk. Napas: skalaY 1.00 -> 1.02 -> 1.00. Riak cairan A=0.004.
+D2  hop         : 1.0 dtk. Fase: (a) antisipasi 0.0-0.2 squash s=0.80; (b) lepas 0.2-0.5 regang s=1.25 naik tinggi 0.12*amp (satuan layar) bergerak ke "ke"; (c) puncak 0.5-0.65; (d) mendarat 0.65-0.8 squash s=0.78; (e) pulih 0.8-1.0 ke s=1.0 dengan overshoot kecil 3%. Miring maks 8 derajat searah gerak.
+D3  lompat      : 1.4 dtk. Seperti hop tetapi tinggi 0.30*amp, regang s=1.35, jeda puncak 0.15 dtk, mendarat squash s=0.70, tutup bergetar 2 siklus.
+D4  guling      : 1.6 dtk. Rotasi sumbu Z 0 -> 360 derajat searah "ke", bergerak linear, cairan berputar (A=0.03), pulih tegak dengan pantulan kecil.
+D5  goyang      : 1.2 dtk. Rotasi Z = 10 derajat * amp * sin(2*pi*3*t) teredam, tutup mengikuti terlambat 0.08 dtk. Dipakai untuk senang.
+D6  kaget       : 0.8 dtk. Regang tiba-tiba s=1.35 dalam 0.08 dtk, mundur 0.03 layar, cairan memercik (A=0.03), 3 butir percik partikel, tutup melonjak lalu kembali. Tahan 0.3 dtk lalu pulih.
+D7  sedih       : 2.0 dtk. Miring 14 derajat, s turun ke 0.94, level cairan tampak turun 0.03, gerak lambat easeOut. Dipakai bersama kamera dekat.
+D8  marah       : 1.5 dtk. Gemetar: posisi x += 0.004*sin(2*pi*18*t), cairan bergolak A=0.03, warna cairan digeser 10% ke merah selama aksi, kembali setelah selesai.
+D9  mengintip   : 1.8 dtk. Botol miring 18 derajat ke arah "ke", maju 0.04 layar, kembali pelan. Mata (bila ada) menoleh ke arah yang sama.
+D10 tumbang     : 1.6 dtk. Rotasi Z 0 -> 85 derajat dengan percepatan (easeIn), pantul 1 kali (10 derajat), cairan mengalir ke sisi, diam.
+D11 bicara      : mengikuti durasi dialog. Tutup berdenyut dan mulut membuka mengikuti amplitudo suara (G5). Tambahan miring ritmis kecil 2 derajat pada kata bertekanan.
+D12 berpindah   : jalan lurus ke "ke" tanpa lompat, 1 dtk per 0.3 layar, goyang kecil 3 derajat.
+Kombinasi: aksi baru memotong aksi lama dengan transisi campuran 0.15 dtk. "bicara" boleh berjalan bersamaan dengan aksi lain.
+
+=====================================================================
+E. KAMERA
+=====================================================================
+Kamera ortografik. "Zoom" mengubah ukuran tampilan, "pos" menggeser tengah (koordinat 0..1).
+Preset:
+ lebar    : zoom 1.0, pos tengah adegan.
+ sedang   : zoom 1.5, pos di tokoh target.
+ dekat    : zoom 2.4, pos di tokoh target (sedikit di atas tengah).
+ ikuti    : zoom 1.5, pos mengikuti tokoh dengan redaman 0.35 dtk.
+ dorong   : zoom dari nilai awal ke nilai akhir linear selama "lama" (push-in), bawaan 1.0 -> 1.4 dalam 3 dtk.
+ goyang   : getar posisi 0.006 layar, 12 Hz, redam 0.5 dtk.
+ miring   : rotasi kamera 0 -> 6 derajat selama 2 dtk.
+Transisi antar preset: 0.6 dtk easeInOutCubic (dapat diganti "potong" = 0 dtk, "geser", "fade" 0.4 dtk).
+Paralaks: tiap layer bergeser = geseran kamera * "paralaks" layer.
+Kamera tidak boleh menampilkan area di luar latar (jepit posisi).
+
+=====================================================================
+F. EMOSI (pengali gerak + parameter suara)
+=====================================================================
+emosi   | amp  | kecepatan | pitch(st) | rentang intonasi | speed suara
+tenang  | 0.8  | 0.9       |  0        | 0.8              | 0.95
+ceria   | 1.2  | 1.1       | +2        | 1.4              | 1.10
+kaget   | 1.4  | 1.3       | +4        | 1.6              | 1.20
+sedih   | 0.6  | 0.7       | -2        | 0.6              | 0.85
+marah   | 1.3  | 1.1       | -1        | 1.5              | 1.10
+(st = semitone; pengali pitch = 2^(st/12); jepit total pitch 0.5..2.0)
+
+=====================================================================
+G. SUARA DAN INTONASI OTOMATIS
+=====================================================================
+G1. Mesin suara (adaptor, antarmuka sama): sintesis(teks, idSuara, opsi) -> audio.
+    Tahap 1-2: adaptor "HP" (speechSynthesis, bahasa id-ID). Daftar suara HP ditampilkan; tiap tokoh memilih satu.
+    Sediakan titik perluasan untuk adaptor lain (Sherpa, VoiceStudio, ElevenLabs) tanpa mengubah timeline.
+G2. Pecah dialog per frasa pada tanda . ? ! dan titik tiga (anggap "..." satu tanda). Tiap frasa disintesis terpisah.
+G3. Aturan akhir frasa (st = geser pitch, jeda = ms, sp = pengali speed):
+    "."  : st -2, jeda 250, sp 1.0
+    "?"  : st +4, jeda 300, sp 1.0
+    "!"  : st +3, jeda 200, sp 1.1
+    "..."/"…": st -1, jeda 400, sp 0.9
+G4. Rumus per frasa:
+    st_total = emosi.pitch + (frasa pertama ? +1 : 0) + aturan.st * emosi.rentang + (ada KATA KAPITAL >2 huruf ? +3 : 0) + acak(-0.5..+0.5)
+    speed    = emosi.speed * aturan.sp * (ada kata kapital ? 0.9 : 1) * (1 + acak(-0.03..+0.03))
+    Acak memakai generator dengan seed tetap per adegan (hasil konsisten tiap putar).
+    Batas: pitch 0.5..2.0 dan speed 0.5..2.0 (batas speechSynthesis).
+G5. Lip-sync: hitung amplitudo dari audio yang diputar (AnalyserNode bila sumber audio bisa dibaca; bila tidak, pakai envelope sintetis dari panjang kata). Nilai 0..1 dihaluskan (lerp 0.3) menggerakkan mulut dan tutup botol.
+G6. Rantai audio per baris: sumber -> pitch (playbackRate/detune bila bukan speechSynthesis) -> EQ (BiquadFilter) -> reverb (ConvolverNode, impuls sintetis dari noise bereduksi eksponensial) -> master.
+    EQ: WARM = lowshelf 200 Hz +3 dB, highshelf 6 kHz -2 dB | BRIGHT = highshelf 4 kHz +4 dB | NATURAL = datar.
+G7. Bila mesin gagal atau suara tidak ada: lanjut tanpa suara dan tampilkan notifikasi, JANGAN menghentikan putar.
+G8. Catatan teknis: speechSynthesis tidak dapat direkam langsung ke file. Untuk ekspor video bersuara, sediakan opsi "audio dari mesin yang menghasilkan blob". Bila hanya speechSynthesis, ekspor video tanpa suara dan beri peringatan jelas.
+G9. Cache hasil audio per (teks, suara, emosi, pitch, speed) di IndexedDB bila mesin menghasilkan blob.
+
+=====================================================================
+H. SFX SINTETIS (Web Audio, tanpa file)
+=====================================================================
+hop        : osilator sine 300 -> 500 Hz, 0.12 dtk, envelope cepat.
+mendarat   : noise lowpass 400 Hz, 0.15 dtk + sine 120 Hz 0.1 dtk.
+whoosh     : noise bandpass 400 -> 2000 Hz naik, 0.5 dtk.
+kilau      : 3 sine 1200/1800/2400 Hz bergantian, 0.4 dtk, reverb 0.3.
+percik     : noise highpass 2000 Hz, 0.2 dtk.
+goyang     : sine 200 Hz dengan vibrato 8 Hz, 0.4 dtk.
+kerut      : noise bandpass acak 0.3 dtk.
+Parameter pitch/reverb/eq pada tiap sfx berlaku seperti G6. Volume SFX 0.6 dari dialog.
+
+=====================================================================
+I. EFEK VISUAL (partikel sederhana)
+=====================================================================
+debu_cahaya: 30 butir kecil lambat melayang naik, opacity 0.3, warna cahaya.
+kilau      : 12 bintang kecil berkedip di sekitar target 1-2 dtk.
+percik     : 8-12 butir warna cairan, parabola, hidup 0.6 dtk.
+hati       : 5 hati naik pelan, memudar.
+vignette   : gradien gelap di tepi, kekuatan 0.3.
+blur_latar : layer z rendah diburamkan (filter CSS 2-4 px bila ada, bila tidak lewati).
+Efek dipanggil dari timeline: {"nama":"kilau","lama":2,"target":"botol1"}.
+
+=====================================================================
+J. ANTARMUKA
+=====================================================================
+J1. Tema gelap, aksen hangat (oranye #ff9f6b dan hijau #3d8b4f), sudut membulat 16 px.
+J2. Tab bawah: Studio | Suara | Pengaturan.
+J3. Studio: pratinjau di atas (rasio dapat dipilih), bar timeline (Putar/Jeda/Ulang, penggeser), KOTAK PROMPT di bawah.
+J4. KOTAK PROMPT: kolom multi-baris "Ceritakan adegannya...", tombol kirim, tombol lampirkan 1-3 gambar referensi (pratinjau kecil, kompres ke maks 1024 px sisi terpanjang sebelum dikirim).
+J5. Riwayat chat: tiap balasan AI menampilkan ringkasan adegan, tombol "Putar" dan "Perbaiki". Prompt lanjutan MENGEDIT JSON adegan saat ini (kirim JSON lama + instruksi), bukan membuat dari nol.
+J6. Suara: daftar tokoh, tiap tokoh memilih suara HP, uji suara (ketik kalimat + pilih emosi + putar).
+J7. Pengaturan: nama model Gemini (kolom teks bebas), API key, mesin suara, rasio default.
+J8. Editor JSON mentah (mode lanjutan, bisa disembunyikan) untuk salin/tempel/validasi adegan.
+
+=====================================================================
+K. OTAK AI (prompt ke Gemini)
+=====================================================================
+K1. Panggil API Gemini (model dari Pengaturan). Kirim: prompt pengguna, gambar referensi (base64), JSON adegan saat ini, dan seluruh isi bagian B, D, E, F, I sebagai daftar nilai yang diizinkan.
+K2. Perintah sistem: "Jawab HANYA JSON valid sesuai skema. Tanpa penjelasan, tanpa pagar kode. Gunakan hanya nama aksi, preset kamera, emosi, dan efek dari daftar. Pertahankan elemen yang tidak diminta diubah."
+K3. Bersihkan pagar ```json sebelum parse. Bila gagal parse, coba perbaiki sekali (kirim ulang pesan galat), lalu tampilkan galat ramah.
+K4. Bila ada gambar referensi: ambil palet warna dominan (5 warna) dan terapkan ke warna tokoh, latar, dan cahaya.
+
+=====================================================================
+L. EKSPOR
+=====================================================================
+L1. Ekspor video: MediaRecorder dari canvas.captureStream(30) (webm). Audio digabung hanya jika sumber audio berupa blob/WebAudio (lihat G8).
+L2. Ekspor JSON adegan dan impor JSON adegan.
+
+=====================================================================
+M. KRITERIA PENERIMAAN (uji sebelum dianggap selesai)
+=====================================================================
+M1. Contoh adegan "botol kaget lihat tumpukan kotak" memutar mulus >= 30 fps di tablet 8 GB RAM.
+M2. Semua 12 aksi D1-D12 dapat dipanggil dari JSON dan terlihat berbeda jelas.
+M3. Squash-stretch menjaga volume (tidak tampak membesar/mengecil aneh).
+M4. 7 preset kamera berjalan dan tidak menampilkan area kosong.
+M5. Dialog berbeda emosi menghasilkan intonasi/kecepatan yang terdengar berbeda; hasil sama setiap diputar ulang.
+M6. Prompt lanjutan mengubah adegan tanpa membuat ulang semuanya.
+M7. Kegagalan suara atau jaringan tidak membuat aplikasi berhenti.
+M8. 6 botol berbeda warna dan suara tampil bersamaan tanpa penurunan fps berat.
+
+=====================================================================
+N. DI LUAR CAKUPAN SEKARANG (jangan dikerjakan dulu)
+=====================================================================
+Karakter boneka 10 sendi, kloning suara, Godot 2D, ComfyUI, pustaka SFX berkas. Struktur kode harus memudahkan penambahan nanti: tokoh = {tipe, rig, tampilan}, suara = adaptor, renderer = pembaca JSON.

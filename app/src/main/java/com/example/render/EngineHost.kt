@@ -281,6 +281,9 @@ class EngineHost private constructor(private val appContext: Context) {
     val parent = wv.parent as? ViewGroup
     if (parent !== target) {
       parent?.removeView(wv)
+      if (target.childCount > 0) {
+        target.removeAllViews()
+      }
       target.addView(
         wv,
         FrameLayout.LayoutParams(

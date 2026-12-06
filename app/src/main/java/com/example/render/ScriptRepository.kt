@@ -80,7 +80,7 @@ class ScriptRepository(private val context: Context) {
 
   companion object {
     private const val DEFAULT_LOTTIE_VERSION = 2
-    private const val DEFAULT_GODOT_GD_VERSION = 1
+    private const val DEFAULT_GODOT_GD_VERSION = 2
   }
 
   fun parseLottieMeta(jsonStr: String): LottieMeta? {

@@ -154,6 +154,7 @@
       activeCanvas = cv;
       cv.style.display = "block";
       cvLottie.style.display = "none";
+      if (lottieCtx) lottieCtx.clearRect(0, 0, cvLottie.width, cvLottie.height);
 
       curDur = Math.max(1, dur || 24);
       curFps = Math.max(1, fps || 24);
@@ -178,6 +179,7 @@
           extFn(THREE, window.GhibliEngine, window.AnimeEngine);
         }
         resizeCanvas(runW, runH);
+        renderer.clear(true, true, true);
         const fn = new Function(
           "THREE", "renderer", "W", "H", "AnimeEngine", "GhibliEngine", "SSAA", "DURATION",
           code
@@ -213,6 +215,7 @@
       activeCanvas = cvLottie;
       cvLottie.style.display = "block";
       cv.style.display = "none";
+      if (renderer) renderer.clear(true, true, true);
 
       curDur = Math.max(1, dur || 24);
       curFps = Math.max(1, fps || 24);
@@ -237,6 +240,7 @@
         const data = JSON.parse(jsonStr);
         const player = new window.StudiawLottie.LottiePlayer(data);
         resizeLottieCanvas(runW, runH);
+        lottieCtx.clearRect(0, 0, runW, runH);
 
         const useSupersample = !isPreview && runSsaa > 1.05;
         let ssW = runW, ssH = runH;
@@ -251,6 +255,7 @@
 
         const bg = bgColor || "#FFFFFF";
         frameFn = (t, i) => {
+          lottieCtx.clearRect(0, 0, runW, runH);
           if (useSupersample && ssaaCtx) {
             player.renderAtTime(ssaaCtx, ssW, ssH, t, bg);
             lottieCtx.imageSmoothingEnabled = true;

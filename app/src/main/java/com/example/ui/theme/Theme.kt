@@ -58,12 +58,12 @@ private val LightColorScheme = lightColorScheme(
 val StudioShapes = Shapes(
   small = RoundedCornerShape(10.dp),
   medium = RoundedCornerShape(16.dp),
-  large = RoundedCornerShape(22.dp),
+  large = RoundedCornerShape(16.dp),
 )
 
 @Composable
 fun GhibliStudioTheme(
-  darkTheme: Boolean = isSystemInDarkTheme(),
+  darkTheme: Boolean = true,
   content: @Composable () -> Unit,
 ) {
   val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme

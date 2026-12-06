@@ -26,9 +26,11 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.RecordVoiceOver
@@ -64,6 +66,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.render.AnimationSourceType
+import com.example.ui.BotolStudioScreen
 import com.example.ui.ExtensionScreen
 import com.example.ui.StudioScreen
 import com.example.ui.StudioViewModel
@@ -218,12 +221,13 @@ private fun GhibliStudioApp(viewModel: StudioViewModel) {
 
   val tabs = listOf(
     Triple(stringResource(R.string.tab_studio), Icons.Filled.Movie, Icons.Outlined.Movie),
+    Triple(stringResource(R.string.tab_botol), Icons.Filled.AutoAwesome, Icons.Outlined.AutoAwesome),
     Triple(stringResource(R.string.tab_tts), Icons.Filled.RecordVoiceOver, Icons.Outlined.RecordVoiceOver),
     Triple(stringResource(R.string.tab_engine), Icons.Filled.Extension, Icons.Outlined.Extension),
   )
 
   val onTabSelect: (Int) -> Unit = { idx ->
-    if (idx != 1) viewModel.stopTtsPreview()
+    if (idx != 2) viewModel.stopTtsPreview()
     selectedTab = idx
   }
 
@@ -401,7 +405,10 @@ private fun GhibliStudioApp(viewModel: StudioViewModel) {
                 saveVideoAsLauncher.launch(name)
               },
             )
-            1 -> TtsStudioScreen(
+            1 -> BotolStudioScreen(
+              onShowMessage = { viewModel.showMessage(it) },
+            )
+            2 -> TtsStudioScreen(
               ttsState = ttsState,
               onSelectEngineType = { viewModel.selectTtsEngineType(it) },
               onSelectSystemVoice = { viewModel.selectSystemVoice(it) },

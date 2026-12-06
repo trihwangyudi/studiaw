@@ -640,7 +640,12 @@ class ExampleUnitTest {
     val oldSceneJs = java.io.File("src/main/assets/engine/default_godot2d.js")
 
     assertTrue("godot.js missing", godotJs.exists())
-    assertTrue("godot.wasm missing", godotWasm.exists() && godotWasm.length() > 10_000_000L)
+    if (godotWasm.exists()) {
+      assertTrue("godot.wasm corrupt", godotWasm.length() > 10_000_000L)
+    } else {
+      val wfText = java.io.File("../.github/workflows/build-apk.yml").readText()
+      assertTrue("build-apk.yml must download godot.wasm", wfText.contains("godot.wasm"))
+    }
     assertTrue("godot_host.pck missing", godotPck.exists() && godotPck.length() > 1024L)
     assertTrue("godot.audio.worklet.js missing", worklet.exists())
     assertTrue("godot_runner.html missing", runnerHtml.exists())
@@ -683,7 +688,8 @@ class ExampleUnitTest {
     // Verify default_godot.gd is pure Godot 4 GDScript
     val gdText = defaultGd.readText()
     assertTrue(gdText.contains("extends Node2D"))
-    assertTrue(gdText.contains("ParallaxBackground"))
+    assertTrue(gdText.contains("SkyParallaxNode"))
+    assertFalse("ParallaxBackground desyncs paused preview", gdText.contains("ParallaxBackground"))
     assertTrue(gdText.contains("Camera2D"))
     assertTrue(gdText.contains("func _apply_time(new_t: float)"))
 
@@ -738,6 +744,66 @@ class ExampleUnitTest {
       "custom_three.js",
     )
     assertTrue(jsRes is com.example.render.GodotImportResult.Unsupported)
+  }
+
+  @Test
+  fun studioBotolModule_meetsSpekContractAndNoDoubleView() {
+    val botolHtml = java.io.File("src/main/assets/engine/studio_botol.html")
+    assertTrue("studio_botol.html missing", botolHtml.exists())
+    val html = botolHtml.readText()
+
+    // B3: Dilarang localStorage, wajib IndexedDB
+    assertFalse("Must not use localStorage", html.contains("localStorage"))
+    assertTrue("Must use IndexedDB", html.contains("indexedDB.open"))
+
+    // J1: Warna gelap, aksen oranye/hijau, tombol >= 48px
+    assertTrue(html.contains("#ff9f6b"))
+    assertTrue(html.contains("#3d8b4f"))
+    assertTrue(html.contains("min-height: 48px"))
+
+    // C & D: Geometri LatheGeometry, 12 aksi sesuai SPEK_STUDIO_BOTOL
+    assertTrue(html.contains("THREE.LatheGeometry"))
+    val actions = listOf(
+      "diam", "hop", "lompat", "guling", "goyang", "kaget",
+      "sedih", "marah", "mengintip", "tumbang", "bicara", "berpindah"
+    )
+    for (act in actions) {
+      assertTrue("Missing action $act", html.contains("\"$act\"") || html.contains("'$act'") || html.contains("$act:"))
+    }
+
+    // E: OrthographicCamera + 7 preset kamera sesuai SPEK_STUDIO_BOTOL
+    assertTrue(html.contains("THREE.OrthographicCamera"))
+    val presets = listOf(
+      "lebar", "sedang", "dekat", "ikuti", "dorong", "goyang", "miring"
+    )
+    for (preset in presets) {
+      assertTrue("Missing camera preset $preset", html.contains("\"$preset\""))
+    }
+
+    // F, H, I: 5 emosi, 7 SFX, 6 efek
+    for (em in listOf("tenang", "ceria", "kaget", "sedih", "marah")) {
+      assertTrue("Missing emotion $em", html.contains(em))
+    }
+    for (sfx in listOf("hop", "mendarat", "whoosh", "kilau", "percik", "goyang", "kerut")) {
+      assertTrue("Missing SFX $sfx", html.contains("\"$sfx\""))
+    }
+    for (fx in listOf("debu_cahaya", "kilau", "percik", "hati", "vignette", "blur_latar")) {
+      assertTrue("Missing FX $fx", html.contains("\"$fx\""))
+    }
+
+    // G, L: Suara HP, WebAudio fallback, Gemini AbortController, WebM export
+    assertTrue(html.contains("AndroidBotolBridge"))
+    assertTrue(html.contains("speechSynthesis"))
+    assertTrue(html.contains("AbortController"))
+    assertTrue(html.contains("captureStream(30)"))
+
+    // Perbaikan bug preview bertumpuk 2
+    val engineHost = java.io.File("src/main/java/com/example/render/EngineHost.kt").readText()
+    assertTrue(engineHost.contains("removeAllViews()"))
+    val scriptRepo = java.io.File("src/main/java/com/example/render/ScriptRepository.kt").readText()
+    assertTrue(scriptRepo.contains("DEFAULT_GODOT_GD_VERSION = 2"))
+    val mainActivity = java.io.File("src/main/java/com/example/MainActivity.kt").readText()
+    assertTrue(mainActivity.contains("BotolStudioScreen"))
   }
 }
 

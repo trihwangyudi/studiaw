@@ -60,6 +60,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
@@ -349,6 +350,8 @@ private fun ViewportCard(
         modifier = Modifier
           .fillMaxWidth()
           .heightIn(min = 190.dp, max = if (uiState.resolution.isLandscape) 260.dp else 320.dp)
+          .clip(RoundedCornerShape(12.dp))
+          .clipToBounds()
           .background(Color(0xFF0D0F0E)),
         contentAlignment = Alignment.Center,
       ) {
@@ -360,7 +363,7 @@ private fun ViewportCard(
             if (uiState.resolution.isLandscape) {
               Modifier.fillMaxWidth().aspectRatio(aspect)
             } else {
-              Modifier.height(310.dp).aspectRatio(aspect)
+              Modifier.height(300.dp).aspectRatio(aspect)
             }
           ),
         )
