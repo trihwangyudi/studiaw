@@ -1,0 +1,63 @@
+CATATAN UJI REGRESI & PENERIMAAN — STUDIAW INC
+Dokumen rujukan: CETAK_BIRU_SUARA.txt (bagian 6) & SPEK_SUARA_NOTASI.txt (bagian 9)
+
+=====================================================================
+1. DAFTAR UJI REGRESI (R1 - R11)
+=====================================================================
+Status "TERVERIFIKASI (KODE/JVM)" diverifikasi otomatis lewat unit test & pemeriksaan kode.
+Status "SIAP UJI PERANGKAT (MATEPAD)" perlu didengar/dikonfirmasi langsung di perangkat target.
+
+[R1] Aplikasi terbuka tanpa galat; tab Studio, Botol AI, Suara TTS, Ekstensi tampil.
+     Status: TERVERIFIKASI (KODE/JVM) — Saklar "Jalur Notasi (Beta)" bawaan MATI (false).
+
+[R2] Google/HP: pilih suara dari daftar sistem, segarkan, putar satu baris, terdengar.
+     Status: SIAP UJI PERANGKAT (MATEPAD) — GoogleHpMesinAdapter membungkus jalur SpeechSynthesis/TextToSpeech tanpa mengubah output saat beta MATI.
+
+[R3] Sherpa Offline: status model benar, unduh katalog, impor .onnx terbaca.
+     Status: TERVERIFIKASI (KODE/JVM) — Kompatibel dengan SherpaTtsEngine & SherpaMesinAdapter; siap uji audio offline di MatePad.
+
+[R4] Tempel Skrip + Contoh Kucing 40d: semua baris & tag @sfx termuat serta kompatibel dengan skrip lama tanpa kolom emosi/bobot.
+     Status: TERVERIFIKASI (KODE/JVM) — Diuji di ExampleUnitTest (skrip lama & baru termasuk bobot= / seed= / emosi=datar).
+
+[R5] Buat Suara Dialog (.wav): berkas dibuat, durasi sesuai, bisa dibatalkan (tombol Batal) & diputar.
+     Status: TERVERIFIKASI (KODE/JVM) — SynthesisOutputCard mendukung batal & jalur sesuai saklar; siap uji putar WAV di MatePad.
+
+[R6] Parameter pitch/speed/reverb/eq/pause per baris tetap berpengaruh sebagai pengali tambahan.
+     Status: TERVERIFIKASI (KODE/JVM) — Diuji di PenerapNotasi dan jalur klasik.
+
+[R7] SFX sintetis (@sfx:...) menyatu di timeline pada waktu yang benar.
+     Status: TERVERIFIKASI (KODE/JVM) — MixerTimeline & 8+ SFX tag terverifikasi tanpa NaN/klik.
+
+[R8] Render adegan (Godot 4 WASM, Three.js, Lottie, Studio Botol 2.5D) & timeline berjalan tanpa double-view.
+     Status: TERVERIFIKASI (KODE/JVM) — studio_botol.html memakai IndexedDB v2 tanpa localStorage, EngineHost menjaga satu view; siap uji visual di MatePad.
+
+[R9] Data (naskah, profil tokoh, pola emosi, model, cache) bertahan setelah tutup-buka aplikasi.
+     Status: TERVERIFIKASI (KODE/JVM) — NotationRepository (JSON files) & IndexedDB v2 store (profilTokoh, polaEmosi, cacheAudio, naskah).
+
+[R10] Tanpa internet: jalur offline (Sherpa + WSOLA + Voice Changer Penyatu + cache) tetap berjalan.
+     Status: SIAP UJI PERANGKAT (MATEPAD) — Semua pemrosesan notasi Tingkat 1 berjalan lokal di perangkat.
+
+[R11] Baterai/RAM saat render dialog panjang (60 detik): cache SHA-256 (maks 80 file) & antrean berurutan + tombol Batal mencegah OOM.
+     Status: SIAP UJI PERANGKAT (MATEPAD) — Uji ketahanan langsung 60 detik dialog di MatePad disarankan.
+
+=====================================================================
+2. DAFTAR UJI PENERIMAAN SUARA NOTASI (U1 - U6)
+=====================================================================
+[U1] 6 emosi (datar, marah, sedih, ceria, kaget, ragu) menghasilkan kontur pitch/durasi/energi yang berbeda.
+     Status: LULUS (NotationAcceptanceRunner.runUnitLevelChecks & ExampleUnitTest).
+     Catatan perangkat: Uji pendengaran buta (>= 5/6 terbedakan) di MatePad saat Jalur Notasi (Beta) dinyalakan.
+
+[U2] Sumbu Bobot (Berat -3st/formant 0.92 vs Ringan +3st/formant 1.08) terdengar jelas berbeda.
+     Status: LULUS (JVM & DSP shelf + formant verified).
+
+[U3] Seed tetap menghasilkan JSON notasi, jitter, dan cache key SHA-256 yang 100% identik.
+     Status: LULUS (Android JVM & Node.js studio_botol.html parity check).
+
+[U4] 6 tokoh bicara bergantian lewat VoiceChangerPenyatu berada pada loudness setara (-16 LUFS, selisih <= 2.5 LUFS) dan ruang reverb bersama (0.10-0.20).
+     Status: LULUS (NotationAcceptanceRunner.runUnitLevelChecks).
+
+[U5] Sambungan crossfade 20 ms & fade awal/akhir 5 ms bebas klik; geser pitch dijepit aman <= +-6 st (validasi notasi +-8 st).
+     Status: LULUS (JVM & DSP bounds checks).
+
+[U6] Saat Mesin Eksternal (L7 HTTP) mati / URL kosong / timeout, aplikasi otomatis jatuh ke Sherpa/HP tanpa galat fatal.
+     Status: LULUS (EksternalHttpMesinAdapter fallback unit test).

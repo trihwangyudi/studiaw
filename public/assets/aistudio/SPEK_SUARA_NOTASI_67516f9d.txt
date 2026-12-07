@@ -1,0 +1,154 @@
+SPEK SUARA BERBASIS NOTASI INTONASI + VOICE CHANGER PENYATU (v1)
+Semua engine open source. Cek lisensi versi terbaru sebelum merilis.
+
+=====================================================================
+1. KEPUTUSAN
+=====================================================================
+Intonasi ditulis sebagai DATA (notasi per kata/suku kata), bukan aturan tersembunyi.
+Mesin membaca notasi -> mengubah suara dasar -> voice changer menyatukan warna suara tiap tokoh.
+Lebih baik dari sistem lama karena: (a) kontrol per kata/suku kata, bukan per kalimat; (b) bisa disimpan,
+diedit, dan dipakai ulang; (c) hasil identik tiap render; (d) AI dapat menulis notasi lewat prompt.
+Batas: notasi hanya mengatur PITCH, DURASI, ENERGI, JEDA, dan KUALITAS SUARA. Logat dan makna
+tetap bergantung suara dasar. Kualitas turun bila pitch digeser ekstrem (> +-6 semitone).
+
+=====================================================================
+2. ALUR (PIPELINE)
+=====================================================================
+ teks + emosi + bobot
+   -> [A] pemecah suku kata + penanda tekanan
+   -> [B] penyusun NOTASI (pola emosi x aksen kata)
+   -> [C] suara dasar netral (TTS lokal)
+   -> [D] penerap notasi (ubah F0, durasi, energi, kualitas)
+   -> [E] voice changer penyatu (warna tokoh + loudness + ruang bersama)
+   -> audio akhir + penanda waktu (untuk lip-sync dan timeline)
+
+[A] Pemecah suku kata Indonesia (aturan): vokal a i u e o; V-KV -> V.KV; VK-KV -> VK.KV;
+    diftong ai au oi tetap satu; ng ny sy kh = satu konsonan. Tekanan: suku kata kedua dari akhir
+    (kecuali suku akhir pada kata pendek). Kata KAPITAL = tekanan kuat (+3 semitone, durasi x1.2).
+[B] Notasi dibuat dari pola emosi (bagian 4) + aturan akhir kalimat (bagian 3.3).
+[C] Suara dasar netral: sintesis per FRASA (bukan per kalimat penuh) tanpa emosi apa pun.
+[D] Penerap notasi: lihat bagian 5 (dua tingkat kualitas).
+[E] Voice changer: bagian 6.
+
+=====================================================================
+3. FORMAT NOTASI (JSON, "not balok" intonasi)
+=====================================================================
+3.1 Satuan: pitch = semitone relatif terhadap pitch dasar tokoh (0 = dasar). Durasi = pengali (1.0 = asli).
+    Energi = dB relatif (0 = asli). Jeda = milidetik setelah elemen.
+3.2 Contoh kalimat "Eh, apa itu?" emosi kaget:
+{
+ "teks":"Eh, apa itu?","emosi":"kaget","bobot":"ringan","seed":7,
+ "kata":[
+  {"k":"Eh","suku":[{"s":"eh","st":[+5,+3],"dur":0.8,"db":+3}],"jeda":120},
+  {"k":"apa","suku":[{"s":"a","st":[+1,+2],"dur":1.0,"db":+1},{"s":"pa","st":[+2,0],"dur":1.0,"db":0}],"jeda":60},
+  {"k":"itu?","suku":[{"s":"i","st":[0,+1],"dur":1.1,"db":0},{"s":"tu","st":[+1,+6],"dur":1.4,"db":+2}],"jeda":300}
+ ]
+}
+"st":[awal,akhir] = kurva pitch linear dalam suku kata itu (glissando). Tiga titik [a,b,c] juga boleh.
+3.3 Aturan akhir kalimat (ditambahkan ke suku kata terakhir):
+   "."   : akhir -2 st, durasi x1.15, jeda 250
+   "?"   : akhir +4 st (naik di suku terakhir), jeda 300
+   "!"   : akhir +3 st, energi +2 dB, jeda 200
+   "..." : akhir -1 st, durasi x1.3, jeda 400, energi -2 dB
+3.4 Variasi organik: tambah acak kecil dari seed tetap: pitch +-0.4 st, durasi +-3%, energi +-0.5 dB,
+    dan "mikro-vibrato" 0.1-0.2 st pada suku kata panjang (> 220 ms). Seed tetap = hasil konsisten.
+3.5 Notasi dapat ditulis tangan, dihasilkan aturan, atau dihasilkan AI. Validasi: jepit pitch -8..+8 st,
+    durasi 0.6..1.8, energi -8..+8 dB, jeda 0..1500 ms.
+
+=====================================================================
+4. POLA EMOSI (TITIK AWAL, PERLU DISETEL DENGAN TELINGA)
+=====================================================================
+Dasar ilmiah: korelat akustik emosi (Banse & Scherer 1996; Scherer 2003): marah = F0 rata-rata tinggi,
+rentang lebar, intensitas tinggi, tempo cepat; sedih = F0 rendah, rentang sempit, intensitas rendah, tempo lambat.
+Nilai di bawah adalah pengali/penggeser terhadap pitch dasar tokoh.
+
+emosi  | geser rata-rata (st) | rentang (x) | tempo (x) | energi (dB) | napas (aperiodisitas x) | jeda (x) | bentuk aksen
+datar  |  0   | 0.4 | 0.95 |  0  | 1.0 | 1.0 | aksen kecil +1 st
+marah  | +1   | 1.6 | 1.15 | +4  | 1.1 | 0.8 | naik tajam +5 lalu turun cepat (80 ms); tilt terang +3 dB
+sedih  | -2   | 0.6 | 0.80 | -4  | 1.5 | 1.5 | turun landai, akhir -4 st; suara berdesah
+ceria  | +2.5 | 1.4 | 1.10 | +2  | 1.0 | 0.9 | naik halus +3 pada kata penting; akhir pernyataan +1
+kaget  | +4   | 1.8 | 1.25 | +4  | 1.0 | 0.7 | lonjakan +5 dalam 100 ms di awal, lalu stabil tinggi
+ragu   |  0   | 0.8 | 0.85 | -1  | 1.2 | 1.8 | akhir naik tipis +2, penuh jeda, kata penghubung dipanjangkan x1.3
+Penggunaan: st_suku = geser_rata2 + (aksen jika tekanan) + (akhir kalimat) + rentang * variasi_kontur_kata.
+"Bobot" (berat/ringan) adalah sumbu terpisah, ditumpuk di atas emosi:
+berat  : pitch dasar -3 st, formant x0.92, tempo x0.9, energi +2 dB, low-shelf 200 Hz +3 dB
+ringan : pitch dasar +3 st, formant x1.08, tempo x1.05, energi -2 dB, high-shelf 5 kHz +2 dB
+Kontur kalimat (deklinasi): pitch turun bertahap 1-2 st sepanjang frasa, direset di frasa berikutnya.
+
+=====================================================================
+5. MESIN PENERAP NOTASI (OPEN SOURCE) - DUA TINGKAT
+=====================================================================
+Suara dasar netral (pilih satu):
+ - Piper (VITS, ONNX) via Sherpa-ONNX: ringan, ada suara Indonesia, bergaya berita (justru bagus: netral).
+ - MMS-TTS Indonesia (facebook/mms-tts-ind): alternatif ringan di browser/Python.
+ Cek lisensi tiap suara/model sebelum konten dimonetisasi.
+
+TINGKAT 1 - RINGAN (jalan di MatePad, hasil kasar tapi stabil)
+ - Sintesis per KATA, lalu per kata ubah pitch/durasi/energi dengan Rubber Band (WASM) atau SoundTouch.
+ - Kurva pitch dalam kata didekati dengan 2-3 potongan (pecah kata di batas suku kata, tiap potongan
+   punya pitch sendiri), disambung crossfade 15-25 ms.
+ - Energi: gain per potongan. Jeda: keheningan. Napas/desah: campur noise berfilter kecil (opsional).
+ - Kekurangan: kurva tidak sehalus aslinya, sambungan bisa terdengar bila perubahan > 5 st.
+
+TINGKAT 2 - KONTUR HALUS (kualitas lebih baik, jalan di PC/Colab/VPS lalu hasil disimpan)
+ - WORLD vocoder (pyworld, lisensi BSD): ekstrak F0, spektrum, aperiodisitas dari audio dasar.
+ - Selaraskan notasi dengan waktu: segmentasi suku kata memakai Montreal Forced Aligner (MIT) atau
+   batas dari timestamp kata (Whisper) bila perlu. Cara termudah: sintesis per kata sehingga batas kata
+   sudah diketahui, dan bagi waktu suku kata proporsional dengan jumlah huruf.
+ - Ubah F0 per frame sesuai kurva notasi (interpolasi halus, filter median 5 frame), regangkan waktu
+   per suku kata sesuai "dur", skala aperiodisitas untuk "napas", skala energi, lalu sintesis ulang.
+ - Jaga perubahan <= +-6 st untuk menghindari efek berdengung.
+ - Hasil berupa file wav + penanda waktu, diputar offline di aplikasi.
+
+JALUR LANJUTAN (opsional, nanti)
+ - FastPitch / FastSpeech2 (NVIDIA NeMo, Apache-2.0): model yang MENERIMA pitch, durasi, dan energi
+   per fonem sebagai masukan - persis seperti notasi ini. Butuh data latih Indonesia dan GPU (Colab).
+ - OpenUtau (MIT) dan DiffSinger (Apache-2.0): editor piano-roll dan sintesis nyanyi; ide serupa,
+   tetapi berorientasi lagu dan butuh voicebank. Berguna sebagai inspirasi tampilan editor notasi.
+
+=====================================================================
+6. VOICE CHANGER PENYATU (bagian E)
+=====================================================================
+Tugas: membuat banyak suara terdengar sebagai satu "dunia" sambil tetap membedakan tokoh.
+6.1 Profil tokoh (disimpan tetap): pitch dasar (st), rasio formant (0.85-1.15), tilt spektrum (dB/oktaf),
+    EQ preset, tingkat napas, karakter ruang. Contoh: botol_kecil = +4 st, formant 1.12, BRIGHT.
+6.2 Urutan pemrosesan tiap klip:
+    1) Geser pitch + formant sesuai profil (WORLD: warp envelope spektrum; atau Rubber Band bila ringan).
+    2) EQ profil (BiquadFilter: low/high-shelf, peaking).
+    3) Kompresor ringan (rasio 2:1, threshold -18 dB) agar dinamika seragam.
+    4) Normalisasi loudness ke -16 LUFS per klip (pyloudnorm atau ffmpeg loudnorm; di browser: hitung RMS
+       lalu atur gain) dengan batas puncak -1 dBFS.
+    5) Ruang bersama: satu reverb kecil yang sama untuk semua tokoh (wet 0.10-0.20) supaya "satu tempat".
+    6) Dither/fade 5 ms di awal-akhir klip untuk menghilangkan klik.
+6.3 Penyatu = loudness sama + ruang sama + spektrum tidak terlalu ekstrem. Jangan satukan dengan
+    membuat semua tokoh bernada sama; perbedaan harus tetap terdengar.
+6.4 Opsional AI: Voice Conversion (RVC - MIT, Seed-VC) untuk identitas suara yang benar-benar konsisten.
+    Berat; jalankan di Colab/PC, hasilnya disimpan. Gunakan hanya dengan izin pemilik suara referensi.
+
+=====================================================================
+7. TEMPAT BERJALAN
+=====================================================================
+ Di aplikasi (MatePad 8 GB): pemecah suku kata, penyusun notasi, Tingkat 1, voice changer Web Audio,
+ pemutar, lip-sync dari penanda waktu.
+ Di PC/Colab/VPS (render sekali, simpan hasil): Tingkat 2 (WORLD), RVC, FastPitch.
+ Aplikasi memanggil mesin eksternal lewat adaptor yang sama: render(notasi, tokoh) -> wav + waktu.
+ Cache per (teks, emosi, bobot, tokoh, seed). Bila mesin gagal: pakai Tingkat 1 atau suara HP.
+
+=====================================================================
+8. TAHAP PEMBANGUNAN
+=====================================================================
+ T1: pemecah suku kata + notasi JSON + penyusun pola emosi + penampil kurva (garis/balok) read-only.
+ T2: Tingkat 1 (Piper/Sherpa per kata + Rubber Band) + voice changer penyatu + lip-sync.
+ T3: editor notasi sederhana (geser balok naik/turun) untuk koreksi dan menyetel pola emosi.
+ T4: Tingkat 2 (WORLD) di PC/Colab, hasil diimpor ke aplikasi.
+ T5: jalur lanjutan (FastPitch/RVC) bila perlu.
+
+=====================================================================
+9. UJI PENERIMAAN
+=====================================================================
+ U1: kalimat sama dibaca 6 emosi, pendengar buta dapat membedakan >= 5 dari 6.
+ U2: berat vs ringan terdengar jelas berbeda pada kalimat sama.
+ U3: render ulang notasi sama menghasilkan audio identik (seed tetap).
+ U4: 6 tokoh bicara bergantian terdengar berbeda tetapi setara kerasnya dan satu ruang.
+ U5: tidak ada klik di sambungan; tidak ada berdengung jelas pada geser pitch <= 5 st.
+ U6: bila mesin eksternal mati, aplikasi tetap menghasilkan suara (cadangan).

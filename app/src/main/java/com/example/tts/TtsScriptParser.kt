@@ -40,7 +40,7 @@ object TtsScriptParser {
     RegexOption.IGNORE_CASE,
   )
   private val REGEX_KV = Regex(
-    "(pitch|p|speed|s|noise|nada|rhythm|noise_w|ritme|reverb|rev|r|pause|jeda|breath|napas|eq|mood|ekspresi|emosi|emotion)\\s*[:=]\\s*([^|\\]\\s,;]+)",
+    "(pitch|p|speed|s|noise|nada|rhythm|noise_w|ritme|reverb|rev|r|pause|jeda|breath|napas|eq|mood|ekspresi|emosi|emotion|bobot|weight|voice|suara|seed)\\s*[:=]\\s*([^|\\]\\s,;]+)",
     RegexOption.IGNORE_CASE,
   )
 
@@ -542,6 +542,8 @@ object TtsScriptParser {
         VoiceEmotion.CERIA
       textLower.contains("tenang") || textLower.contains("hangat") || textLower.contains("warm") || textLower.contains("cerita") ->
         VoiceEmotion.TENANG
+      textLower.contains("datar") || textLower.contains("netral") || textLower == "flat" ->
+        VoiceEmotion.DATAR
       textLower == "auto" || textLower == "otomatis" ->
         VoiceEmotion.AUTO
       else -> null
@@ -584,6 +586,18 @@ object TtsScriptParser {
         }
         "mood", "ekspresi", "emosi", "emotion" -> {
           result = applyEmotionKeywordIfMatched(v.lowercase(), result)
+        }
+        "bobot", "weight" -> {
+          result = result.copy(weight = VoiceWeight.fromId(v))
+        }
+        "seed" -> v.toIntOrNull()?.let { sd ->
+          result = result.copy(seed = sd)
+        }
+        "voice", "suara" -> {
+          // Simpan hint nama suara ke clonedVoiceId jika cocok nanti, atau ke speakerName jika belum ada
+          if (result.speakerName == "Narator" && v.isNotBlank()) {
+            result = result.copy(speakerName = v.take(28))
+          }
         }
       }
     }

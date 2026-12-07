@@ -373,30 +373,73 @@
           <button type="button" id="btnRefreshVoices">Muat Ulang Suara</button>
         </div>
         <div style="font-size:12px;color:var(--muted);">
-          Setiap tokoh memilih suara HP (speechSynthesis / Android TTS id-ID) dan otomatis mengikuti intonasi emosi adegan.
+          Setiap tokoh memilih suara HP (speechSynthesis / Android TTS id-ID) atau profil notasi ruang bersama.
         </div>
         <div id="tokohVoiceList" style="display:flex;flex-direction:column;gap:10px;"></div>
       </div>
 
       <div class="card">
-        <strong>Uji Suara &amp; Intonasi Otomatis</strong>
+        <div class="row-between">
+          <strong>Profil Suara Tokoh (Satu Dunia &amp; Ruang Bersama)</strong>
+          <span class="badge" id="profilTokohBadge">Default</span>
+        </div>
+        <div class="row">
+          <div style="flex:1;min-width:130px;">
+            <label for="profilActorSelect">Tokoh</label>
+            <select id="profilActorSelect"></select>
+          </div>
+          <div style="flex:1;min-width:130px;">
+            <label for="profilEqSelect">EQ Karakter</label>
+            <select id="profilEqSelect">
+              <option value="NATURAL">Natural</option>
+              <option value="WARM">Hangat (Warm)</option>
+              <option value="BRIGHT">Jernih (Bright)</option>
+              <option value="DEEP">Berat (Deep)</option>
+            </select>
+          </div>
+        </div>
+        <div class="row">
+          <div style="flex:1;min-width:130px;">
+            <label for="profilPitchInput">Pitch Dasar (<span id="profilPitchLbl">0.0</span> st)</label>
+            <input type="range" id="profilPitchInput" min="-6" max="6" step="0.5" value="0" style="min-height:48px;">
+          </div>
+          <div style="flex:1;min-width:130px;">
+            <label for="profilFormantInput">Formant (<span id="profilFormantLbl">1.00</span>x)</label>
+            <input type="range" id="profilFormantInput" min="0.85" max="1.15" step="0.01" value="1.00" style="min-height:48px;">
+          </div>
+        </div>
+        <button type="button" id="btnSaveProfilTokoh" class="btn-green">Simpan Profil Tokoh</button>
+      </div>
+
+      <div class="card">
+        <strong>Uji Suara, Intonasi &amp; Notasi Suku Kata</strong>
         <div>
           <label for="voiceTestText">Kalimat Uji Dialog</label>
           <textarea id="voiceTestText" style="min-height:68px;">Eh, apa itu? WAH, kotak ini besar sekali! Ayo kita lihat pelan-pelan...</textarea>
         </div>
         <div class="row">
-          <div style="flex:1;min-width:140px;">
+          <div style="flex:1;min-width:120px;">
             <label for="voiceTestActor">Suara Tokoh</label>
             <select id="voiceTestActor"></select>
           </div>
-          <div style="flex:1;min-width:130px;">
+          <div style="flex:1;min-width:110px;">
             <label for="voiceTestEmotion">Emosi</label>
             <select id="voiceTestEmotion">
+              <option value="datar">datar</option>
               <option value="tenang">tenang</option>
               <option value="ceria">ceria</option>
               <option value="kaget" selected>kaget</option>
               <option value="sedih">sedih</option>
               <option value="marah">marah</option>
+              <option value="ragu">ragu</option>
+            </select>
+          </div>
+          <div style="flex:1;min-width:110px;">
+            <label for="voiceTestWeight">Bobot Suara</label>
+            <select id="voiceTestWeight">
+              <option value="normal" selected>Normal</option>
+              <option value="berat">Berat (-3st)</option>
+              <option value="ringan">Ringan (+3st)</option>
             </select>
           </div>
         </div>
@@ -406,12 +449,33 @@
         </div>
         <div id="voiceTestInfo" style="font-size:12px;color:var(--muted);"></div>
       </div>
+
+      <div class="card">
+        <div class="row-between">
+          <strong>Notasi Balok Suku Kata (Visual &amp; Editor)</strong>
+          <button type="button" id="btnRebuildNotasi">Susun Ulang</button>
+        </div>
+        <canvas id="notasiCanvas" width="600" height="110" style="width:100%;height:110px;border-radius:12px;background:var(--bg);border:1px solid var(--border);"></canvas>
+        <div id="notasiSylChips" class="row" style="overflow-x:auto;flex-wrap:nowrap;padding-bottom:4px;"></div>
+        <div id="notasiSelectedInfo" style="font-size:12px;color:var(--muted);">Ketuk suku kata untuk menggeser nada &amp; durasi.</div>
+        <div class="row">
+          <button type="button" id="btnNotasiPitchDown">Nada -0.5</button>
+          <button type="button" id="btnNotasiPitchUp">Nada +0.5</button>
+          <button type="button" id="btnNotasiDurUp">Dur +0.1</button>
+          <button type="button" id="btnNotasiResetAuto">Otomatis</button>
+        </div>
+        <div class="row-between">
+          <span style="font-size:12px;color:var(--muted);">JSON Notasi (Bagian 3.2)</span>
+          <button type="button" id="btnToggleNotasiJson">Lihat JSON</button>
+        </div>
+        <pre id="notasiJsonOut" style="display:none;background:var(--bg);border:1px solid var(--border);border-radius:12px;padding:10px;font-size:11px;overflow:auto;max-height:200px;margin:0;"></pre>
+      </div>
     </section>
 
     <!-- ==================== TAB 3: PENGATURAN ==================== -->
     <section id="tabPengaturan" class="tab-panel">
       <div class="card">
-        <strong>Pengaturan Otak AI &amp; Ekspor</strong>
+        <strong>Pengaturan Otak AI, Jalur Notasi &amp; Ekspor</strong>
         <div>
           <label for="setGeminiModel">Nama Model Gemini (teks bebas)</label>
           <input type="text" id="setGeminiModel" placeholder="gemini-2.5-flash">
@@ -425,10 +489,28 @@
           <select id="setVoiceEngine">
             <option value="hp">HP — speechSynthesis / TTS Sistem (id-ID)</option>
             <option value="webaudio_blob">WebAudio Blob (Bisa direkam ke WebM)</option>
-            <option value="sherpa" disabled>Sherpa-ONNX (Titik Perluasan Tahap Berikutnya)</option>
-            <option value="voicestudio" disabled>VoiceStudio (Titik Perluasan Tahap Berikutnya)</option>
-            <option value="elevenlabs" disabled>ElevenLabs (Titik Perluasan Tahap Berikutnya)</option>
+            <option value="sherpa_notasi">Sherpa Native Notasi (Android Offline)</option>
+            <option value="eksternal">Eksternal HTTP (Server / Colab WORLD)</option>
           </select>
+        </div>
+        <div>
+          <label for="setJalurNotasiBeta">Jalur Notasi Suku Kata &amp; Penyatu (Beta)</label>
+          <select id="setJalurNotasiBeta">
+            <option value="off" selected>OFF — Perilaku Klasik (Default Aman)</option>
+            <option value="on">ON — Jalur Notasi + Voice Changer Penyatu (-16 LUFS)</option>
+          </select>
+        </div>
+        <div>
+          <label for="setRuangWet">Reverb Ruang Bersama (<span id="setRuangWetLbl">0.14</span>)</label>
+          <input type="range" id="setRuangWet" min="0.10" max="0.20" step="0.01" value="0.14" style="min-height:48px;">
+        </div>
+        <div>
+          <label for="setExternalUrl">URL Server Eksternal L7 (opsional)</label>
+          <input type="text" id="setExternalUrl" placeholder="http://192.168.1.10:8000/render">
+        </div>
+        <div>
+          <label for="setExternalKey">API Key Eksternal L7 (opsional)</label>
+          <input type="password" id="setExternalKey" placeholder="Bearer / xi-api-key">
         </div>
         <div>
           <label for="setDefaultRatio">Rasio Layar Bawaan</label>
@@ -439,9 +521,10 @@
         </div>
         <div class="row">
           <button type="button" id="btnSaveSettings" class="btn-green" style="flex:1;">Simpan Pengaturan</button>
+          <button type="button" id="btnClearAudioCache">Hapus Cache Audio</button>
         </div>
         <div class="warn-box">
-          Catatan teknis (G8): suara dari <code>speechSynthesis</code> / TTS sistem tidak dapat direkam langsung oleh browser ke file video. Gunakan opsi mesin suara penghasil blob jika ingin ekspor WebM bersuara.
+          Catatan teknis (G8): suara dari <code>speechSynthesis</code> / TTS sistem tidak dapat direkam langsung oleh browser ke file video. Gunakan <i>WebAudio Blob</i> atau <i>Sherpa Native Notasi</i> bila ingin audio masuk ke ekspor WebM.
         </div>
       </div>
     </section>
@@ -818,7 +901,7 @@
   // 3. PENYIMPANAN INDEXEDDB (Spek A4 & G9 - murni IndexedDB)
   // =========================================================================
   const DB_NAME = "StudioBotolDB_v1";
-  const DB_VERSION = 1;
+  const DB_VERSION = 2;
   let dbPromise = null;
 
   function openDb() {
@@ -835,6 +918,10 @@
           if (!db.objectStoreNames.contains("settings")) db.createObjectStore("settings", { keyPath: "id" });
           if (!db.objectStoreNames.contains("chatHistory")) db.createObjectStore("chatHistory", { keyPath: "id" });
           if (!db.objectStoreNames.contains("audioCache")) db.createObjectStore("audioCache", { keyPath: "key" });
+          if (!db.objectStoreNames.contains("profilTokoh")) db.createObjectStore("profilTokoh", { keyPath: "id" });
+          if (!db.objectStoreNames.contains("polaEmosi")) db.createObjectStore("polaEmosi", { keyPath: "nama" });
+          if (!db.objectStoreNames.contains("cacheAudio")) db.createObjectStore("cacheAudio", { keyPath: "key" });
+          if (!db.objectStoreNames.contains("naskah")) db.createObjectStore("naskah", { keyPath: "id" });
         };
         req.onsuccess = () => resolve(req.result);
         req.onerror = () => resolve(null);
@@ -968,6 +1055,141 @@
   }
 
   // =========================================================================
+  // 4B. PEMECAH SUKU KATA INDONESIA [A] & PENYUSUN NOTASI JSON (SPEK 2, 3, 4)
+  // =========================================================================
+  const VOICE_WEIGHTS = {
+    normal: { id: "normal", pitchSt: 0, formant: 1.0, tempoMul: 1.0, energiDb: 0, shelfHz: 200, shelfDb: 0, low: true },
+    berat:  { id: "berat",  pitchSt: -3, formant: 0.92, tempoMul: 0.90, energiDb: 2, shelfHz: 200, shelfDb: 3, low: true },
+    ringan: { id: "ringan", pitchSt: 3,  formant: 1.08, tempoMul: 1.05, energiDb: -2, shelfHz: 5000, shelfDb: 2, low: false }
+  };
+
+  const EMOTION_NOTASI_PATTERNS = {
+    datar: { nama: "datar", geserRata2St: 0,   rentang: 0.4, tempo: 0.95, energiDb: 0,  napas: 1.0, jedaMul: 1.0 },
+    marah: { nama: "marah", geserRata2St: 1.0, rentang: 1.6, tempo: 1.15, energiDb: 4,  napas: 1.1, jedaMul: 0.8 },
+    sedih: { nama: "sedih", geserRata2St: -2.0,rentang: 0.6, tempo: 0.80, energiDb: -4, napas: 1.5, jedaMul: 1.5 },
+    ceria: { nama: "ceria", geserRata2St: 2.5, rentang: 1.4, tempo: 1.10, energiDb: 2,  napas: 1.0, jedaMul: 0.9 },
+    kaget: { nama: "kaget", geserRata2St: 4.0, rentang: 1.8, tempo: 1.25, energiDb: 4,  napas: 1.0, jedaMul: 0.7 },
+    ragu:  { nama: "ragu",  geserRata2St: 0,   rentang: 0.8, tempo: 0.85, energiDb: -1, napas: 1.2, jedaMul: 1.8 }
+  };
+
+  const PemecahSukuKataId = {
+    pecahKata(kataBersih) {
+      const clean = String(kataBersih || "").toLowerCase().replace(/[^a-z]/g, "");
+      if (!clean) return [];
+      if (clean.length <= 2) return [clean];
+      const vokal = new Set(["a", "i", "u", "e", "o"]);
+      const diftong = new Set(["ai", "au", "oi"]);
+      const units = [];
+      let i = 0;
+      while (i < clean.length) {
+        const two = clean.slice(i, i + 2);
+        if (two === "ng" || two === "ny" || two === "sy" || two === "kh") {
+          units.push({ t: two, v: false }); i += 2;
+        } else if (diftong.has(two) && (!clean[i + 2] || !vokal.has(clean[i + 2]))) {
+          units.push({ t: two, v: true }); i += 2;
+        } else if (vokal.has(clean[i])) {
+          units.push({ t: clean[i], v: true }); i += 1;
+        } else {
+          units.push({ t: clean[i], v: false }); i += 1;
+        }
+      }
+      const vIdxs = [];
+      units.forEach((u, idx) => { if (u.v) vIdxs.push(idx); });
+      if (vIdxs.length <= 1) return [clean];
+      const syls = [];
+      let start = 0;
+      for (let k = 0; k < vIdxs.length - 1; k++) {
+        const v1 = vIdxs[k], v2 = vIdxs[k + 1];
+        const cc = v2 - v1 - 1;
+        const splitAt = cc <= 1 ? (v1 + 1) : (v1 + 1 + Math.floor(cc / 2));
+        const chunk = units.slice(start, splitAt).map((u) => u.t).join("");
+        if (chunk) syls.push(chunk);
+        start = splitAt;
+      }
+      const tail = units.slice(start).map((u) => u.t).join("");
+      if (tail) syls.push(tail);
+      return syls.length ? syls : [clean];
+    },
+    indeksTekanan(jumlah) {
+      return jumlah <= 1 ? 0 : Math.max(0, jumlah - 2);
+    }
+  };
+
+  const KATA_PENGHUBUNG_ID = new Set(["dan", "tapi", "tetapi", "namun", "lalu", "kemudian", "karena", "sebab", "kalau", "yang"]);
+
+  const Notasi = {
+    buat(teks, emosiNama, bobotNama, seed, customPola) {
+      const cleanTeks = String(teks || "").trim();
+      const rawEm = String(emosiNama || "datar").toLowerCase();
+      const emKey = rawEm === "tenang" ? "datar" : (EMOTION_NOTASI_PATTERNS[rawEm] ? rawEm : "datar");
+      const bobotKey = VOICE_WEIGHTS[String(bobotNama || "normal").toLowerCase()] ? String(bobotNama).toLowerCase() : "normal";
+      const bobot = VOICE_WEIGHTS[bobotKey];
+      const pola = (customPola && customPola[emKey]) || EMOTION_NOTASI_PATTERNS[emKey];
+      const seedInt = Number.isFinite(Number(seed)) ? Math.floor(Number(seed)) : 7;
+      const rng = createSeededRng(seedInt * 2654435761 + hashSeed(cleanTeks));
+
+      const rawTokens = cleanTeks ? cleanTeks.split(/\s+/) : [];
+      const kataOut = [];
+      let totalSyl = 0;
+      const parsedTokens = rawTokens.map((tok) => {
+        const core = tok.replace(/[^A-Za-z0-9\-]/g, "");
+        const letters = tok.replace(/[^A-Za-z]/g, "");
+        const isCaps = letters.length > 2 && letters === letters.toUpperCase();
+        const punct = tok.endsWith("...") || tok.endsWith("…") ? "..." : (tok.endsWith("?") ? "?" : (tok.endsWith("!") ? "!" : (tok.endsWith(".") ? "." : (tok.endsWith(",") ? "," : ""))));
+        const syls = PemecahSukuKataId.pecahKata(core);
+        const list = syls.length ? syls : [core || tok];
+        totalSyl += list.length;
+        return { raw: tok, core, isCaps, punct, syls: list };
+      });
+
+      let gSylIdx = 0;
+      const baseTempo = clamp(1 / (pola.tempo * bobot.tempoMul), 0.6, 1.8);
+      parsedTokens.forEach((pt, wIdx) => {
+        const stressIdx = PemecahSukuKataId.indeksTekanan(pt.syls.length);
+        const isLastWord = wIdx === parsedTokens.length - 1;
+        const isConn = emKey === "ragu" && KATA_PENGHUBUNG_ID.has(pt.core.toLowerCase());
+        const sukuList = pt.syls.map((sStr, sIdx) => {
+          const frac = totalSyl > 1 ? gSylIdx / (totalSyl - 1) : 0;
+          gSylIdx++;
+          const decl = 0.8 - 2.0 * frac;
+          let stA = pola.geserRata2St * 0.45 + decl;
+          let stB = stA;
+          if (emKey === "kaget") {
+            if (gSylIdx <= 2) { stA = pola.geserRata2St + 1.0; stB = pola.geserRata2St; }
+            else { stA = 2.0 + 1.5; stB = 2.0 + 1.3; }
+          } else if (emKey === "marah" && sIdx === stressIdx) {
+            stA += 2.6 * pola.rentang; stB -= 1.2;
+          } else if (emKey === "sedih") {
+            stA -= 1.2 * frac; stB -= 2.0 * frac;
+          } else if (emKey === "ceria" && sIdx === stressIdx) {
+            stA += 1.6; stB += 2.0;
+          }
+          if (sIdx === stressIdx) stA += 1.0;
+          if (pt.isCaps) { stA += 3.0; stB += 3.0; }
+          if (isLastWord && sIdx === pt.syls.length - 1) {
+            if (pt.punct === "?") { stA += 1.0; stB += 4.0; }
+            else if (pt.punct === "!") { stA += 2.0; stB += 3.0; }
+            else if (pt.punct === "...") { stB -= 1.0; }
+            else if (pt.punct === ".") { stB += (emKey === "ragu" ? 2.0 : (emKey === "ceria" ? 1.0 : -2.0)); }
+          }
+          const jitter = (rng() - 0.5) * 0.9;
+          stA = clamp(Number((stA + jitter).toFixed(1)), -8, 8);
+          stB = clamp(Number((stB + jitter).toFixed(1)), -8, 8);
+          let dur = baseTempo * (pt.isCaps ? 1.2 : 1.0) * (isConn ? 1.3 : 1.0) * (1 + (rng() - 0.5) * 0.10);
+          if (pt.punct === "..." && sIdx === pt.syls.length - 1) dur *= 1.15;
+          dur = clamp(Number(dur.toFixed(2)), 0.6, 1.8);
+          const db = clamp(Number((pola.energiDb * 0.4 + bobot.energiDb * 0.35 + (sIdx === stressIdx ? 1.5 : 0) + (rng() - 0.5) * 1.4).toFixed(1)), -8, 8);
+          return { s: sStr, st: [stA, stB], dur, db };
+        });
+        let jeda = pt.punct === "..." ? 400 : (pt.punct === "?" ? 300 : (pt.punct === "." ? 250 : (pt.punct === "!" ? 200 : (pt.punct === "," ? 160 : 0))));
+        if (jeda > 0) jeda = clamp(Math.round(jeda * pola.jedaMul * (1 + (rng() - 0.5) * 0.25)), 0, 1500);
+        kataOut.push({ k: pt.raw, suku: sukuList, jeda });
+      });
+      return { teks: cleanTeks, emosi: emKey, bobot: bobotKey, seed: seedInt, kata: kataOut };
+    }
+  };
+
+  // =========================================================================
   // 5. MESIN AUDIO WEB AUDIO: RANTAI EQ + REVERB + SFX SINTETIS (G6, H)
   // =========================================================================
   class AudioFxEngine {
@@ -1031,8 +1253,8 @@
       this.noiseBuffer = buf;
     }
 
-    // G6: sumber -> pitch -> EQ (BiquadFilter) -> reverb (ConvolverNode) -> master
-    connectChain(sourceNode, eqMode, reverbAmount, gainLevel) {
+    // G6 + SPEK 6: sumber -> EQ + shelf bobot -> kompresor 2:1 -18dB -> ruang bersama (wet 0.10..0.20) -> master
+    connectChain(sourceNode, eqMode, reverbAmount, gainLevel, bobotId) {
       const ctx = this.ensureContext();
       if (!ctx) return;
       const gainNode = ctx.createGain();
@@ -1049,7 +1271,28 @@
         const hi = ctx.createBiquadFilter();
         hi.type = "highshelf"; hi.frequency.value = 4000; hi.gain.value = 4;
         tail.connect(hi); tail = hi;
+      } else if (eqMode === "DEEP") {
+        const low = ctx.createBiquadFilter();
+        low.type = "lowshelf"; low.frequency.value = 180; low.gain.value = 4;
+        tail.connect(low); tail = low;
       }
+
+      if (bobotId === "berat") {
+        const bLow = ctx.createBiquadFilter();
+        bLow.type = "lowshelf"; bLow.frequency.value = 200; bLow.gain.value = 3;
+        tail.connect(bLow); tail = bLow;
+      } else if (bobotId === "ringan") {
+        const bHi = ctx.createBiquadFilter();
+        bHi.type = "highshelf"; bHi.frequency.value = 5000; bHi.gain.value = 2;
+        tail.connect(bHi); tail = bHi;
+      }
+
+      const comp = ctx.createDynamicsCompressor();
+      comp.threshold.value = -18;
+      comp.ratio.value = 2;
+      comp.knee.value = 4;
+      tail.connect(comp);
+      tail = comp;
 
       tail.connect(gainNode);
       gainNode.connect(this.masterGain);
@@ -1258,7 +1501,7 @@
     }
 
     producesBlob() {
-      return this.adapterName === "webaudio_blob";
+      return this.adapterName === "webaudio_blob" || this.adapterName === "sherpa_notasi" || this.adapterName === "eksternal";
     }
 
     listVoices() {
@@ -1324,10 +1567,21 @@
       }
     }
 
-    // Antarmuka terpadu G1: sintesis(teks, idSuara, opsi) -> Promise<void>
+    // Antarmuka terpadu G1 + CETAK BIRU: mendukung Jalur Notasi (Beta) & cadangan aman ke HP
     async sintesis(teks, idSuara, opsi) {
       const op = opsi || {};
       const myToken = this.token;
+      const useBeta = Boolean(appState && appState.settings && appState.settings.jalurNotasiBeta);
+
+      // Bila Jalur Notasi (Beta) aktif + Sherpa Native atau Eksternal HTTP dipilih, coba dahulu
+      if (useBeta && (this.adapterName === "sherpa_notasi" || this.adapterName === "eksternal")) {
+        const okSpecial = await this._tryNotationPipeline(teks, idSuara, op, myToken);
+        if (okSpecial || this.token !== myToken) {
+          this.speakingEndPerf = 0;
+          return;
+        }
+      }
+
       const plans = computeDialoguePhrasePlans(teks, op.emosi || "tenang", op.seed || "default");
       if (plans.length === 0) return;
 
@@ -1346,7 +1600,6 @@
             await this._playHpPhrase(p, idSuara, myToken);
           }
         } catch (err) {
-          // G7: kegagalan suara tidak menghentikan pemutaran
           this.onNotify("Suara gagal diputar, animasi dilanjutkan tanpa suara.");
         }
         if (this.token !== myToken) return;
@@ -1355,6 +1608,86 @@
         }
       }
       this.speakingEndPerf = 0;
+    }
+
+    async _tryNotationPipeline(teks, idSuara, op, myToken) {
+      try {
+        const prof = op.profil || { pitchDasarSt: 0, formantRasio: 1.0, eqPreset: "NATURAL" };
+        const bobotId = op.bobot || "normal";
+        const em = op.emosi || "datar";
+        const wet = clamp(Number(appState.settings.ruangBersamaWet) || 0.14, 0.10, 0.20);
+        const notasiObj = op.notasi || Notasi.buat(teks, em, bobotId, 7);
+        const customStr = op.notasi ? JSON.stringify(op.notasi) : "";
+
+        let wavB64 = "";
+        if (this.adapterName === "sherpa_notasi" && window.AndroidBotolBridge && window.AndroidBotolBridge.renderNotationWithNativeSherpa) {
+          const rawRes = window.AndroidBotolBridge.renderNotationWithNativeSherpa(
+            teks, em, bobotId, Number(prof.pitchDasarSt) || 0, Number(prof.formantRasio) || 1.0,
+            prof.eqPreset || "NATURAL", wet, 7, customStr
+          );
+          if (rawRes) {
+            const parsed = JSON.parse(rawRes);
+            wavB64 = parsed.wav_base64 || "";
+          }
+        } else if (this.adapterName === "eksternal" && appState.settings.externalUrl) {
+          const headers = { "Content-Type": "application/json" };
+          if (appState.settings.externalKey) {
+            headers["Authorization"] = "Bearer " + appState.settings.externalKey;
+            headers["xi-api-key"] = appState.settings.externalKey;
+          }
+          const resp = await fetch(appState.settings.externalUrl, {
+            method: "POST",
+            headers,
+            body: JSON.stringify({ text: teks, voice_id: idSuara, notasi: notasiObj })
+          });
+          if (resp.ok) {
+            const ct = (resp.headers.get("content-type") || "").toLowerCase();
+            if (ct.includes("audio/wav")) {
+              const buf = await resp.arrayBuffer();
+              await this._playRawAudioBuffer(buf, op, wet, myToken);
+              return true;
+            } else {
+              const j = await resp.json();
+              wavB64 = j.audio_base64 || j.wav_base64 || "";
+            }
+          }
+        }
+
+        if (!wavB64) {
+          this.onNotify("Mesin notasi belum siap; otomatis memakai suara cadangan HP.");
+          return false;
+        }
+        const bin = atob(wavB64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        await this._playRawAudioBuffer(bytes.buffer, op, wet, myToken);
+        return true;
+      } catch (e) {
+        this.onNotify("Jalur notasi eksternal/Sherpa gagal; jatuh aman ke suara HP.");
+        return false;
+      }
+    }
+
+    async _playRawAudioBuffer(arrayBuffer, op, wet, myToken) {
+      const ctx = this.audioEngine.ensureContext();
+      if (!ctx) throw new Error("AudioContext tidak tersedia");
+      const audioBuf = await ctx.decodeAudioData(arrayBuffer);
+      if (this.token !== myToken) return;
+      this.currentPhraseStartPerf = performance.now();
+      this.currentPhraseDurMs = audioBuf.duration * 1000;
+      this.speakingEndPerf = this.currentPhraseStartPerf + this.currentPhraseDurMs;
+      const src = ctx.createBufferSource();
+      src.buffer = audioBuf;
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 128;
+      src.connect(analyser);
+      this.activeAnalyser = analyser;
+      this.analyserData = new Uint8Array(analyser.frequencyBinCount);
+      this.audioEngine.connectChain(analyser, (op.profil && op.profil.eqPreset) || "NATURAL", wet, 0.9, op.bobot || "normal");
+      await new Promise((resolve) => {
+        src.onended = () => { this.activeAnalyser = null; resolve(); };
+        src.start(0);
+      });
     }
 
     async _playHpPhrase(plan, idSuara, myToken) {
@@ -2546,8 +2879,15 @@
       geminiModel: "gemini-2.5-flash",
       apiKey: "",
       voiceEngine: "hp",
-      defaultRatio: "16:9"
+      defaultRatio: "16:9",
+      jalurNotasiBeta: false,
+      ruangBersamaWet: 0.14,
+      externalUrl: "",
+      externalKey: ""
     },
+    profilTokohMap: {},
+    activeNotasiTest: null,
+    selectedSyl: { w: 0, s: 0 },
     chatHistory: [],
     refImages: [],
     dominantPalette: [],
@@ -2573,6 +2913,10 @@
 
   globalScope.StudioBotolModule = {
     EMOTION_TABLE,
+    EMOTION_NOTASI_PATTERNS,
+    VOICE_WEIGHTS,
+    PemecahSukuKataId,
+    Notasi,
     ACTION_LIST,
     CAMERA_PRESETS,
     FX_LIST,
@@ -2636,11 +2980,14 @@
           const tk = appState.scene.tokoh.find((x) => x.id === ev.tokoh) || appState.scene.tokoh[0];
           const emosi = ev.emosi || (tk && tk.emosi) || "tenang";
           const suara = (tk && tk.suara) || "hp-cewek-1";
+          const prof = (tk && appState.profilTokohMap[tk.id]) || { pitchDasarSt: 0, formantRasio: 1.0, eqPreset: "NATURAL" };
           voiceManager.sintesis(ev.dialog, suara, {
             emosi,
+            bobot: ev.bobot || (tk && tk.bobot) || "normal",
+            profil: prof,
             seed: appState.scene.judul + "_" + ev.t,
-            eq: "NATURAL",
-            reverb: 0.12
+            eq: prof.eqPreset || "NATURAL",
+            reverb: appState.settings.ruangBersamaWet || 0.14
           });
         }
       }
@@ -2761,16 +3108,19 @@
     const voices = voiceManager.listVoices();
     const listWrap = document.getElementById("tokohVoiceList");
     const testActorSel = document.getElementById("voiceTestActor");
+    const profActorSel = document.getElementById("profilActorSelect");
     if (!listWrap || !testActorSel) return;
 
     listWrap.innerHTML = "";
     testActorSel.innerHTML = "";
+    if (profActorSel) profActorSel.innerHTML = "";
 
     appState.scene.tokoh.forEach((tk, idx) => {
       const opt = document.createElement("option");
       opt.value = tk.id;
       opt.textContent = tk.id + " (" + tk.suara + ")";
       testActorSel.appendChild(opt);
+      if (profActorSel) profActorSel.appendChild(opt.cloneNode(true));
 
       const row = document.createElement("div");
       row.className = "chat-item";
@@ -3005,11 +3355,18 @@
     }
     const savedChat = await dbGetAll("chatHistory");
     appState.chatHistory = savedChat.sort((a, b) => a.ts - b.ts);
+    const savedProfiles = await dbGetAll("profilTokoh");
+    savedProfiles.forEach((p) => { appState.profilTokohMap[p.id] = p; });
 
     document.getElementById("setGeminiModel").value = appState.settings.geminiModel || "gemini-2.5-flash";
     document.getElementById("setApiKey").value = appState.settings.apiKey || "";
     document.getElementById("setVoiceEngine").value = appState.settings.voiceEngine || "hp";
     document.getElementById("setDefaultRatio").value = appState.settings.defaultRatio || "16:9";
+    document.getElementById("setJalurNotasiBeta").value = appState.settings.jalurNotasiBeta ? "on" : "off";
+    document.getElementById("setRuangWet").value = String(appState.settings.ruangBersamaWet || 0.14);
+    document.getElementById("setRuangWetLbl").textContent = (Number(appState.settings.ruangBersamaWet) || 0.14).toFixed(2);
+    document.getElementById("setExternalUrl").value = appState.settings.externalUrl || "";
+    document.getElementById("setExternalKey").value = appState.settings.externalKey || "";
     voiceManager.setAdapter(appState.settings.voiceEngine);
 
     document.querySelectorAll(".tab-btn").forEach((btn) => {
@@ -3017,7 +3374,11 @@
         const target = btn.getAttribute("data-tab");
         document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === target));
         document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b === btn));
-        if (target === "tabSuara") refreshVoiceTabUi();
+        if (target === "tabSuara") {
+          refreshVoiceTabUi();
+          loadSelectedProfilTokohUi();
+          rebuildNotasiUi();
+        }
       });
     });
 
@@ -3200,6 +3561,139 @@
       e.target.value = "";
     });
 
+    function loadSelectedProfilTokohUi() {
+      const actorId = document.getElementById("profilActorSelect").value || "botol1";
+      const prof = appState.profilTokohMap[actorId] || { id: actorId, pitchDasarSt: 0, formantRasio: 1.0, eqPreset: "NATURAL" };
+      document.getElementById("profilPitchInput").value = String(prof.pitchDasarSt || 0);
+      document.getElementById("profilPitchLbl").textContent = (Number(prof.pitchDasarSt) || 0).toFixed(1);
+      document.getElementById("profilFormantInput").value = String(prof.formantRasio || 1.0);
+      document.getElementById("profilFormantLbl").textContent = (Number(prof.formantRasio) || 1.0).toFixed(2);
+      document.getElementById("profilEqSelect").value = prof.eqPreset || "NATURAL";
+      document.getElementById("profilTokohBadge").textContent = actorId;
+    }
+
+    function renderNotasiCanvasAndChips() {
+      const notasi = appState.activeNotasiTest;
+      const cv = document.getElementById("notasiCanvas");
+      const chips = document.getElementById("notasiSylChips");
+      const jsonOut = document.getElementById("notasiJsonOut");
+      const info = document.getElementById("notasiSelectedInfo");
+      if (!notasi || !cv || !chips) return;
+
+      jsonOut.textContent = JSON.stringify(notasi, null, 2);
+      chips.innerHTML = "";
+      const flat = [];
+      notasi.kata.forEach((kw, wI) => {
+        kw.suku.forEach((sy, sI) => flat.push({ wI, sI, kw, sy }));
+      });
+
+      const ctx = cv.getContext("2d");
+      const W = cv.width, H = cv.height, midY = H / 2;
+      ctx.clearRect(0, 0, W, H);
+      ctx.strokeStyle = "rgba(255,255,255,0.22)";
+      ctx.beginPath(); ctx.moveTo(0, midY); ctx.lineTo(W, midY); ctx.stroke();
+
+      const totalDur = Math.max(1, flat.reduce((a, b) => a + b.sy.dur, 0));
+      let x = 4;
+      flat.forEach(({ wI, sI, kw, sy }) => {
+        const bw = Math.max(12, (W - 8) * (sy.dur / totalDur) - 4);
+        const st0 = sy.st[0] || 0;
+        const st1 = sy.st[1] != null ? sy.st[1] : st0;
+        const y0 = midY - (st0 / 8) * (H * 0.40);
+        const y1 = midY - (st1 / 8) * (H * 0.40);
+        const sel = appState.selectedSyl.w === wI && appState.selectedSyl.s === sI;
+        ctx.fillStyle = sel ? "#3d8b4f" : "#ff9f6b";
+        const top = clamp(Math.min(y0, y1) - 7, 2, H - 16);
+        const bh = Math.max(14, Math.abs(y1 - y0) + 14);
+        ctx.fillRect(x, top, bw, Math.min(bh, H - 4));
+        ctx.fillStyle = "#f2ede3";
+        ctx.font = "11px sans-serif";
+        ctx.fillText(sy.s, x + 2, H - 5);
+        x += (W - 8) * (sy.dur / totalDur);
+
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "btn-chip" + (sel ? " active" : "");
+        btn.style.flexShrink = "0";
+        btn.textContent = sy.s + " (" + (st0 >= 0 ? "+" : "") + st0 + "st)";
+        btn.addEventListener("click", () => {
+          appState.selectedSyl = { w: wI, s: sI };
+          renderNotasiCanvasAndChips();
+        });
+        chips.appendChild(btn);
+      });
+
+      const curW = notasi.kata[appState.selectedSyl.w];
+      const curS = curW && curW.suku[appState.selectedSyl.s];
+      if (curS) {
+        info.textContent = 'Suku "' + curS.s + '" (kata "' + curW.k + '"): nada [' + curS.st.join(", ") + ' st] • dur ' + curS.dur + 'x • jeda ' + curW.jeda + ' ms';
+      }
+    }
+
+    function rebuildNotasiUi() {
+      const txt = document.getElementById("voiceTestText").value;
+      const em = document.getElementById("voiceTestEmotion").value;
+      const wt = document.getElementById("voiceTestWeight").value;
+      appState.activeNotasiTest = Notasi.buat(txt, em, wt, 7);
+      appState.selectedSyl = { w: 0, s: 0 };
+      renderNotasiCanvasAndChips();
+    }
+
+    document.getElementById("profilActorSelect").addEventListener("change", loadSelectedProfilTokohUi);
+    document.getElementById("profilPitchInput").addEventListener("input", (e) => {
+      document.getElementById("profilPitchLbl").textContent = Number(e.target.value).toFixed(1);
+    });
+    document.getElementById("profilFormantInput").addEventListener("input", (e) => {
+      document.getElementById("profilFormantLbl").textContent = Number(e.target.value).toFixed(2);
+    });
+    document.getElementById("btnSaveProfilTokoh").addEventListener("click", async () => {
+      const actorId = document.getElementById("profilActorSelect").value || "botol1";
+      const prof = {
+        id: actorId,
+        pitchDasarSt: Number(document.getElementById("profilPitchInput").value) || 0,
+        formantRasio: Number(document.getElementById("profilFormantInput").value) || 1.0,
+        eqPreset: document.getElementById("profilEqSelect").value || "NATURAL"
+      };
+      appState.profilTokohMap[actorId] = prof;
+      await dbPut("profilTokoh", prof);
+      showToast("Profil tokoh " + actorId + " disimpan ke IndexedDB.");
+    });
+
+    document.getElementById("btnRebuildNotasi").addEventListener("click", rebuildNotasiUi);
+    document.getElementById("btnNotasiResetAuto").addEventListener("click", rebuildNotasiUi);
+    document.getElementById("btnNotasiPitchDown").addEventListener("click", () => {
+      const s = appState.activeNotasiTest && appState.activeNotasiTest.kata[appState.selectedSyl.w] && appState.activeNotasiTest.kata[appState.selectedSyl.w].suku[appState.selectedSyl.s];
+      if (!s) return;
+      s.st = s.st.map((v) => clamp(Number((v - 0.5).toFixed(1)), -8, 8));
+      renderNotasiCanvasAndChips();
+    });
+    document.getElementById("btnNotasiPitchUp").addEventListener("click", () => {
+      const s = appState.activeNotasiTest && appState.activeNotasiTest.kata[appState.selectedSyl.w] && appState.activeNotasiTest.kata[appState.selectedSyl.w].suku[appState.selectedSyl.s];
+      if (!s) return;
+      s.st = s.st.map((v) => clamp(Number((v + 0.5).toFixed(1)), -8, 8));
+      renderNotasiCanvasAndChips();
+    });
+    document.getElementById("btnNotasiDurUp").addEventListener("click", () => {
+      const s = appState.activeNotasiTest && appState.activeNotasiTest.kata[appState.selectedSyl.w] && appState.activeNotasiTest.kata[appState.selectedSyl.w].suku[appState.selectedSyl.s];
+      if (!s) return;
+      s.dur = clamp(Number((s.dur + 0.1).toFixed(2)), 0.6, 1.8);
+      renderNotasiCanvasAndChips();
+    });
+    document.getElementById("btnToggleNotasiJson").addEventListener("click", () => {
+      const pre = document.getElementById("notasiJsonOut");
+      const open = pre.style.display === "none";
+      pre.style.display = open ? "block" : "none";
+      document.getElementById("btnToggleNotasiJson").textContent = open ? "Sembunyikan JSON" : "Lihat JSON";
+    });
+    document.getElementById("setRuangWet").addEventListener("input", (e) => {
+      document.getElementById("setRuangWetLbl").textContent = Number(e.target.value).toFixed(2);
+    });
+    document.getElementById("btnClearAudioCache").addEventListener("click", async () => {
+      await dbClear("audioCache");
+      await dbClear("cacheAudio");
+      showToast("Cache audio IndexedDB dibersihkan.");
+    });
+
     document.getElementById("btnRefreshVoices").addEventListener("click", () => {
       refreshVoiceTabUi();
       showToast("Daftar suara HP diperbarui.");
@@ -3208,13 +3702,21 @@
       const text = document.getElementById("voiceTestText").value.trim();
       const actorId = document.getElementById("voiceTestActor").value;
       const em = document.getElementById("voiceTestEmotion").value;
+      const wt = document.getElementById("voiceTestWeight").value;
       const tk = appState.scene.tokoh.find((x) => x.id === actorId) || appState.scene.tokoh[0];
-      const plans = computeDialoguePhrasePlans(text, em, appState.scene.judul + "_uji");
+      const prof = appState.profilTokohMap[actorId] || { pitchDasarSt: 0, formantRasio: 1.0, eqPreset: "NATURAL" };
+      if (!appState.activeNotasiTest || appState.activeNotasiTest.teks !== text) {
+        rebuildNotasiUi();
+      }
+      const plans = computeDialoguePhrasePlans(text, em === "datar" || em === "ragu" ? "tenang" : em, appState.scene.judul + "_uji");
       document.getElementById("voiceTestInfo").textContent =
         plans.map((p) => '"' + p.text + '" -> pitch ' + p.pitch + ', speed ' + p.speed + ', jeda ' + p.jedaMs + 'ms').join(" | ");
       voiceManager.stopAll();
       await voiceManager.sintesis(text, tk ? tk.suara : "hp-cewek-1", {
         emosi: em,
+        bobot: wt,
+        profil: prof,
+        notasi: appState.activeNotasiTest,
         seed: appState.scene.judul + "_uji"
       });
     });
@@ -3225,6 +3727,10 @@
       appState.settings.apiKey = document.getElementById("setApiKey").value.trim();
       appState.settings.voiceEngine = document.getElementById("setVoiceEngine").value || "hp";
       appState.settings.defaultRatio = document.getElementById("setDefaultRatio").value || "16:9";
+      appState.settings.jalurNotasiBeta = document.getElementById("setJalurNotasiBeta").value === "on";
+      appState.settings.ruangBersamaWet = clamp(Number(document.getElementById("setRuangWet").value) || 0.14, 0.10, 0.20);
+      appState.settings.externalUrl = document.getElementById("setExternalUrl").value.trim();
+      appState.settings.externalKey = document.getElementById("setExternalKey").value.trim();
       voiceManager.setAdapter(appState.settings.voiceEngine);
       await dbPut("settings", { id: "userSettings", value: appState.settings });
       appState.scene.rasio = appState.settings.defaultRatio;

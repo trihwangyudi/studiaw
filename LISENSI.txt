@@ -1,0 +1,39 @@
+DAFTAR LISENSI & ATRIBUSI KOMPONEN — STUDIAW INC
+Memenuhi aturan CETAK_BIRU_SUARA.txt bagian 9 (K6) & SPEK_SUARA_NOTASI.txt bagian 5.
+Catatan: Periksa selalu ketentuan lisensi masing-masing paket model suara sebelum mendistribusikan konten komersial.
+
+1. Sherpa-ONNX Android SDK (k2-fsa/sherpa-onnx)
+   - Komponen : Pustaka sintesis suara offline & ASR lokal (app/libs/sherpa-onnx-1.13.8.aar)
+   - Lisensi  : Apache License 2.0 (https://github.com/k2-fsa/sherpa-onnx/blob/master/LICENSE)
+
+2. ONNX Runtime
+   - Komponen : Eksekutor graf inferensi model ONNX di dalam Sherpa-ONNX
+   - Lisensi  : MIT License (https://github.com/microsoft/onnxruntime/blob/main/LICENSE)
+
+3. Model Suara Piper VITS (termasuk vits-piper-id_ID-news_tts-medium)
+   - Sumber   : Rhasspy / Piper Voices / k2-fsa sherpa-onnx releases (HuggingFace & GitHub)
+   - Lisensi  : MIT / CC0 / sesuai berkas MODEL_CARD & LICENSE masing-masing suara (cek ulang tiap paket sebelum monetisasi).
+
+4. Pocket TTS (Zero-Shot Voice Cloning ONNX)
+   - Sumber   : HuggingFace Model Catalog dalam TtsModelRepository.BUILTIN_CLONE_MODELS
+   - Lisensi  : Mengikuti lisensi repositori model sumber; gunakan sampel suara referensi hanya atas izin pemilik suara.
+
+5. Three.js
+   - Komponen : Mesin adegan 2.5D (Studio & Studio Botol 2.5D)
+   - Lisensi  : MIT License (https://github.com/mrdoob/three.js/blob/dev/LICENSE)
+
+6. Lottie-Web
+   - Komponen : Pemutar animasi vektor JSON di WebView
+   - Lisensi  : MIT License (https://github.com/airbnb/lottie-web/blob/master/LICENSE.md)
+
+7. Godot Engine 4.4.1 (WebGL2 WASM Runtime)
+   - Komponen : Runtime resmi godot_web (godot.js, godot.wasm, godot.audio.worklet.js)
+   - Lisensi  : MIT License (https://godotengine.org/license/)
+
+8. AndroidX, Jetpack Compose, Material 3, Kotlinx Coroutines, Kotlinx Serialization
+   - Komponen : Antarmuka pengguna & arsitektur Android
+   - Lisensi  : Apache License 2.0
+
+9. Modul DSP Notasi Intonasi & Voice Changer Penyatu (Implementasi Native Kotlin & WebAudio JS)
+   - Komponen : PemecahSukuKataId, PenyusunNotasi, PenerapNotasi (WSOLA pitch/duration + crossfade), VoiceChangerPenyatu (Biquad EQ/shelf, Compressor 2:1, LUFS -16 normalizer, Schroeder reverb, fade 5 ms)
+   - Status   : Kode sumber internal proyek (bebas paten & tanpa dependensi native C++/GPL tambahan).

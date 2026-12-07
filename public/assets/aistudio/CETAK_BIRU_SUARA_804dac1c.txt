@@ -1,0 +1,169 @@
+CETAK BIRU: PENAMBAHAN SISTEM SUARA NOTASI KE APLIKASI YANG ADA (v1)
+Pasangan dokumen: SPEK_SUARA_NOTASI.txt (isi teknis), SPEK_STUDIO_BOTOL.txt (adegan botol).
+Prinsip: TAMBAHKAN, jangan ganti. Setiap langkah harus menghasilkan aplikasi yang tetap berjalan.
+
+=====================================================================
+1. PRINSIP KERJA
+=====================================================================
+P1. Fitur lama tidak dihapus. Jalur baru diaktifkan lewat saklar (feature flag) dan bisa dimatikan.
+P2. Satu perubahan besar per langkah. Uji, simpan (commit + tag), baru lanjut.
+P3. Semua mesin suara memakai SATU antarmuka. Menambah atau mengganti mesin tidak mengubah timeline.
+P4. Data lama tetap terbaca. Skrip lama tanpa kolom baru tetap diputar dengan nilai bawaan.
+P5. Kegagalan mesin baru selalu jatuh ke mesin lama (cadangan), tidak pernah membuat aplikasi berhenti.
+P6. Setiap langkah punya kriteria lulus yang bisa diuji di perangkat (MatePad), bukan hanya "kode selesai".
+
+=====================================================================
+2. INVENTARIS FITUR LAMA (isi/koreksi dulu sebelum mulai; centang bila masih dipakai)
+=====================================================================
+Dari tampilan yang terlihat:
+[ ] Tab: Studio, Suara TTS, Ekstensi
+[ ] Render adegan three.js + Lottie, dan timeline Studio
+[ ] Mesin suara Google/HP (pilih suara dari daftar sistem, tombol segarkan)
+[ ] Mesin suara Sherpa Offline: katalog model, unduh model, impor .onnx, indikator status
+[ ] Naskah Dialog & SFX: Tambah Ucapan, Tambah SFX, Tempel Skrip, tombol contoh (Kucing 40d)
+[ ] Format baris skrip: [Nama | pitch= | speed= | reverb= | eq= | pause=]: teks atau @sfx:nama
+[ ] Pengaturan per baris: pitch, speed, reverb, eq, pause
+[ ] Tombol Buat Suara Dialog (.wav) dan penyimpanan hasil
+[ ] SFX sintetis (@sfx:...) dan penyatuannya dengan dialog
+[ ] (tambahkan sisanya di sini: ekspor video, ekstensi, dll.)
+Daftar ini menjadi DAFTAR UJI REGRESI (bagian 6). Fitur yang tidak dicentang boleh dirombak.
+
+=====================================================================
+3. ARSITEKTUR TARGET
+=====================================================================
+Lapisan (atas ke bawah):
+ UI (tab, daftar tokoh, naskah, penampil notasi)
+   -> Penyusun Notasi (suku kata, pola emosi, aturan akhir kalimat)
+   -> Penjadwal Sintesis (antrian, cache, batal, progres)
+   -> Adaptor Mesin (HP | Sherpa | Eksternal) -> audio mentah
+   -> Penerap Notasi (Tingkat 1: potong + Rubber Band)
+   -> Voice Changer Penyatu (profil tokoh, EQ, kompresi, loudness, ruang)
+   -> Mixer timeline (dialog + SFX) -> pemutar / ekspor .wav
+
+Antarmuka tetap (kontrak, jangan diubah sembarangan):
+ Mesin.sintesis(teks, idSuara, opsi) -> {audio: Float32Array|Blob, sr, tanda: [{kata, mulai, selesai}]}
+ Mesin.tersedia() -> boolean ; Mesin.id ; Mesin.bisaDiolah (true bila menghasilkan file audio)
+ Notasi.buat(teks, emosi, bobot, seed) -> notasi JSON
+ Penerap.terapkan(audio, notasi, profilTokoh) -> audio
+ Penyatu.proses(audio, profilTokoh) -> audio
+ Mixer.susun(daftarKlip, sfx, timeline) -> audio akhir
+
+Aturan mesin:
+ - Google/HP: bisaDiolah = false (diputar langsung). Hanya untuk pratinjau cepat dan cadangan.
+   Pitch/speed bawaan speechSynthesis tetap dipakai; voice changer TIDAK berlaku.
+ - Sherpa: bisaDiolah = true. Mesin utama jalur baru.
+ - Eksternal (VoiceStudio/ElevenLabs/PC): bisaDiolah = true, lewat HTTP, ditambahkan belakangan.
+
+Penyimpanan (IndexedDB):
+ profilTokoh : {id, nama, mesin, idSuara, pitchDasar, formant, eq, napas, ruang}
+ polaEmosi   : {nama, geserRata2, rentang, tempo, energi, napas, jeda, aksen}  (bisa disetel pengguna)
+ cacheAudio  : kunci = hash(teks|emosi|bobot|tokoh|seed|versiMesin) -> blob
+ naskah      : daftar baris (format lama dipertahankan + kolom emosi/bobot opsional)
+Migrasi: bila data lama ada di localStorage atau format lama, baca sekali, salin ke IndexedDB, JANGAN hapus yang lama
+sebelum versi baru terbukti stabil (dua rilis).
+
+=====================================================================
+4. KOMPATIBILITAS SKRIP LAMA
+=====================================================================
+Baris lama: [Narator | pitch=1.02 | speed=0.95 | reverb=0.16 | eq=WARM | pause=250]: teks
+Aturan baca baru:
+ - Tanpa emosi= -> emosi = "datar"; tanpa bobot= -> tanpa penggeser bobot.
+ - pitch/speed lama diartikan sebagai pengali tambahan di atas profil tokoh (bukan dihapus).
+ - reverb/eq/pause lama tetap berlaku untuk baris itu.
+ - Nama tokoh di kurung siku dicocokkan ke profilTokoh; bila tidak ada, buat profil otomatis dengan nilai netral.
+ - Baris @sfx tidak berubah.
+Format baru (opsional): [Kucing | emosi=ceria | bobot=ringan | voice=kucing1 | seed=7]: teks
+Uji: skrip contoh lama (Kucing 40d) harus menghasilkan suara yang sama seperti sebelum perubahan bila jalur baru MATI.
+
+=====================================================================
+5. LANGKAH PEMBANGUNAN (tiap langkah: lakukan -> uji -> commit -> tag)
+=====================================================================
+L0 - PENGAMAN (sebelum menyentuh kode)
+  - Salin repositori; buat branch "suara-notasi"; tag "v-sebelum-notasi" pada versi yang stabil.
+  - Simpan file workflow build di repo, dan salinan cadangannya di luar repo (catatan/Drive).
+  - Pastikan build APK dari versi stabil berhasil. Simpan APK itu sebagai cadangan.
+  Lulus: APK lama dapat dipasang dan semua daftar regresi lulus.
+
+L1 - KERANGKA TANPA PERUBAHAN PERILAKU
+  - Bungkus mesin lama (Google/HP, Sherpa) dengan antarmuka Mesin (bagian 3). Jangan ubah hasilnya.
+  - Tambahkan saklar "Jalur Notasi (Beta)" di Pengaturan, bawaan MATI.
+  Lulus: aplikasi berperilaku persis seperti sebelumnya.
+
+L2 - DATA DAN UI TOKOH
+  - IndexedDB + migrasi. Daftar Profil Tokoh (nama, mesin, suara, pitch dasar, formant, EQ).
+  - Kolom emosi dan bobot per baris naskah (opsional, bawaan kosong).
+  Lulus: skrip lama masih jalan; tokoh dapat dibuat/diubah/dihapus; data bertahan setelah aplikasi ditutup.
+
+L3 - PENYUSUN NOTASI + PENAMPIL (tanpa mengubah audio)
+  - Pemecah suku kata, tabel pola emosi, aturan akhir kalimat, seed.
+  - Layar "Notasi" yang menampilkan kurva/balok per kata (hanya baca).
+  Lulus: kalimat uji "Eh, apa itu?" menghasilkan notasi sesuai contoh SPEK; hasil sama tiap kali (seed tetap).
+
+L4 - PENERAP + VOICE CHANGER (jalur baru hidup, hanya bila saklar menyala)
+  - Sherpa per kata -> Rubber Band per potongan -> crossfade -> Penyatu (EQ, kompresi, loudness, ruang).
+  - Cache, antrian, progres, tombol batal. Gagal -> jatuh ke mesin lama + notifikasi.
+  Lulus: U1-U6 pada SPEK_SUARA_NOTASI; 6 tokoh terdengar berbeda tetapi satu ruang dan setara keras.
+
+L5 - INTEGRASI MIXER
+  - Dialog baru + SFX lama bergabung di timeline; tombol Buat Suara Dialog (.wav) memakai jalur sesuai saklar.
+  Lulus: wav dari skrip kucing tidak terpotong, jeda sesuai, SFX sinkron.
+
+L6 - EDITOR NOTASI (balok geser)
+  - Seret balok naik/turun, ubah durasi, simpan sebagai notasi tangan yang menimpa otomatis.
+  Lulus: perubahan terdengar dan tersimpan; tombol "Kembalikan otomatis" bekerja.
+
+L7 - MESIN EKSTERNAL (opsional)
+  - Adaptor HTTP (VoiceStudio Local API / PC-Colab WORLD / ElevenLabs). Kolom alamat dan kunci di Pengaturan.
+  Lulus: bila server mati, jatuh ke Sherpa tanpa galat fatal.
+
+L8 - RILIS
+  - Saklar jalur baru menjadi bawaan HIDUP hanya setelah dua kali pemakaian nyata tanpa masalah.
+  - Jalur lama tetap ada sebagai opsi "Mesin Klasik" sedikitnya dua rilis.
+
+=====================================================================
+6. DAFTAR UJI REGRESI (jalankan di MatePad setiap akhir langkah)
+=====================================================================
+ R1  Aplikasi terbuka tanpa galat; tiga tab (Studio, Suara TTS, Ekstensi) tampil.
+ R2  Google/HP: pilih suara, putar satu baris, terdengar.
+ R3  Sherpa: status model benar, model terunduh terbaca, impor .onnx berfungsi.
+ R4  Tempel Skrip + Contoh Kucing 40d: 14 baris termuat dengan benar.
+ R5  Buat Suara Dialog (.wav): berkas dibuat, durasi masuk akal, bisa diputar.
+ R6  Parameter pitch/speed/reverb/eq/pause per baris masih berpengaruh.
+ R7  SFX (@sfx) terdengar di waktu yang benar.
+ R8  Render adegan (three.js/Lottie) dan timeline berjalan seperti sebelumnya.
+ R9  Data (naskah, model, tokoh) bertahan setelah tutup-buka aplikasi.
+ R10 Tanpa internet: jalur offline tetap berfungsi.
+ R11 Baterai/RAM: pemakaian wajar saat render 60 detik dialog (aplikasi tidak menutup sendiri).
+Catat hasil tiap uji (lulus/gagal + catatan) di berkas CATATAN_UJI.txt dalam repo.
+
+=====================================================================
+7. ATURAN GIT DAN BUILD (hindari kehilangan seperti sebelumnya)
+=====================================================================
+ G1. Satu langkah = satu commit dengan pesan jelas; tag setiap langkah lulus (mis. L2-lulus).
+ G2. File workflow (.github/workflows/*.yml) wajib ada di repo, jangan dihapus lewat antarmuka web.
+ G3. Workflow memiliki workflow_dispatch (tombol Run workflow) dan mengunggah APK sebagai artifact.
+ G4. Unduh APK hasil build dan simpan di luar GitHub (artifact kedaluwarsa dan bisa terhapus).
+ G5. Jangan menaruh API key atau keystore di repo. Pakai GitHub Secrets.
+ G6. Jangan kerjakan di branch utama. Gabungkan (merge) hanya setelah daftar regresi lulus.
+
+=====================================================================
+8. CARA MEMBERI PERINTAH KE AI STUDIO (per langkah)
+=====================================================================
+Kerangka prompt (isi bagian dalam kurung):
+ "Ini aplikasi saya (kode terlampir). Kerjakan HANYA langkah [L#] dari CETAK_BIRU_SUARA.txt.
+  Ikuti antarmuka di bagian 3 dan aturan kompatibilitas di bagian 4. Jangan menghapus atau menulis ulang
+  fitur lain. Bila ada yang ragu, pertahankan perilaku lama. Setelah selesai, tampilkan daftar perubahan
+  (fungsi/berkas yang disentuh) dan daftar yang perlu saya uji dari bagian 6."
+Tips: tempelkan hanya potongan kode yang relevan bila file terlalu panjang; setelah tiap langkah, minta AI
+ menjelaskan "apa yang berubah" agar mudah dilacak bila ada masalah.
+
+=====================================================================
+9. RISIKO DAN PENANGANAN
+=====================================================================
+ K1 Kode AI menimpa fitur lama -> bandingkan (diff) sebelum commit; uji regresi; tag per langkah.
+ K2 Rubber Band WASM tidak jalan di WebView -> cadangan SoundTouch atau resample sederhana; atau pindah
+    pengolahan ke mesin eksternal.
+ K3 Model Sherpa terlalu berat/lambat -> batasi panjang per proses, cache, render di muka.
+ K4 Hasil terdengar kasar/berdengung -> kurangi rentang pitch (<= +-4 st), perhalus crossfade, setel pola emosi.
+ K5 Build GitHub gagal -> simpan log, kembali ke tag terakhir yang lulus.
+ K6 Lisensi model/aset -> catat sumber dan lisensi tiap model di LISENSI.txt dalam repo.

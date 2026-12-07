@@ -476,6 +476,7 @@ private fun GhibliStudioApp(viewModel: StudioViewModel) {
               onResetSample = { viewModel.resetSampleDialogue() },
               onImportQuickScript = { viewModel.importScriptToDialogueLines(it) },
               onGenerateAudio = { viewModel.generateDialogueAudio() },
+              onCancelGenerateAudio = { viewModel.cancelDialogueSynthesis() },
               onTogglePlayAudio = { viewModel.togglePlayGeneratedTts() },
               onApplyToStudio = { matchDuration ->
                 viewModel.applyGeneratedTtsToStudio(matchDuration)
@@ -494,6 +495,18 @@ private fun GhibliStudioApp(viewModel: StudioViewModel) {
                 pendingExportWavUri = uri
                 saveWavAsLauncher.launch(name)
               },
+              onToggleNotationBeta = { viewModel.setJalurNotasiBeta(it) },
+              onChangeRoomWet = { viewModel.setRuangBersamaWet(it) },
+              onClearNotationCache = { viewModel.clearNotationCache() },
+              onSaveExternalEngine = { viewModel.updateExternalEngineSettings(it) },
+              onRunNotationAcceptance = { viewModel.runNotationAcceptanceSuite() },
+              onUpsertCharacterProfile = { viewModel.upsertCharacterProfile(it) },
+              onDeleteCharacterProfile = { viewModel.deleteCharacterProfile(it) },
+              onUpdateEmotionPattern = { viewModel.updateEmotionPattern(it) },
+              onResetEmotionPatterns = { viewModel.resetEmotionPatterns() },
+              onSelectNotationLine = { viewModel.selectLineForNotationEditor(it) },
+              onSaveManualNotation = { id, notasi -> viewModel.updateLineNotation(id, notasi) },
+              onResetLineNotation = { id -> viewModel.resetLineNotationToAuto(id) },
             )
             else -> ExtensionScreen(
               extensionCode = uiState.customExtensionCode,

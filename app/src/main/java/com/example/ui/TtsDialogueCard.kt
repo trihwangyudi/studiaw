@@ -56,6 +56,7 @@ import com.example.tts.SherpaTtsEngine
 import com.example.tts.TtsScriptParser
 import com.example.tts.VoiceCharacterPreset
 import com.example.tts.VoiceEmotion
+import com.example.tts.VoiceWeight
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.ln
@@ -73,6 +74,7 @@ fun TtsDialogueCard(
   isBusy: Boolean,
   onSelectPreset: (VoiceCharacterPreset) -> Unit,
   onSelectLineClonedVoice: (String?) -> Unit = {},
+  onOpenNotationEditor: () -> Unit = {},
   onUpdateLine: ((DialogueLine) -> DialogueLine) -> Unit,
   onMoveUp: () -> Unit,
   onMoveDown: () -> Unit,
@@ -403,6 +405,45 @@ fun TtsDialogueCard(
                     modifier = Modifier.testTag("tts_emotion_${index}_${emo.name}"),
                   )
                 }
+              }
+            }
+
+            // Sumbu Bobot Suara (Normal / Berat -3st / Ringan +3st), Seed & Notasi Balok
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+              Text(
+                text = "Bobot Suara & Notasi Suku Kata",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+              Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                VoiceWeight.entries.forEach { w ->
+                  FilterChip(
+                    selected = line.weight == w,
+                    onClick = { onUpdateLine { it.copy(weight = w) } },
+                    enabled = !isBusy,
+                    label = { Text(w.label) },
+                    modifier = Modifier.testTag("tts_weight_${index}_${w.id}"),
+                  )
+                }
+                FilterChip(
+                  selected = false,
+                  onClick = { onUpdateLine { it.copy(seed = (it.seed % 99) + 1) } },
+                  enabled = !isBusy,
+                  label = { Text("Seed ${line.seed}") },
+                  modifier = Modifier.testTag("tts_seed_cycle_$index"),
+                )
+                FilterChip(
+                  selected = line.customNotationJson != null,
+                  onClick = onOpenNotationEditor,
+                  enabled = !isBusy,
+                  label = {
+                    Text(if (line.customNotationJson != null) "Notasi Manual ★" else "Notasi Balok")
+                  },
+                  modifier = Modifier.testTag("tts_open_notation_$index"),
+                )
               }
             }
           }

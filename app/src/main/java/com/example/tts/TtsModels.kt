@@ -104,6 +104,7 @@ enum class VoiceEmotion(
   val energyGain: Float,
 ) {
   AUTO("Otomatis (! ?)", null, 0f, 1.30f, 1.00f, 0.86f, 0.96f, 1.00f),
+  DATAR("Datar (Netral)", ProsodyMood.STORY_CADENCE, 0f, 0.40f, 0.95f, 0.72f, 0.88f, 1.00f),
   CERIA("Ceria (+2st)", ProsodyMood.CURIOUS, +2.0f, 1.40f, 1.10f, 0.90f, 1.00f, 1.06f),
   KAGET("Kaget! (+4st)", ProsodyMood.SHOCK, +4.0f, 1.60f, 1.20f, 0.96f, 1.08f, 1.16f),
   SEDIH("Sedih (-2st)", ProsodyMood.WARM_GENTLE, -2.0f, 0.60f, 0.85f, 0.56f, 0.74f, 0.84f),
@@ -144,6 +145,9 @@ data class DialogueLine(
   val emotion: VoiceEmotion = VoiceEmotion.AUTO,
   val clonedVoiceId: String? = null,
   val lockVoice: Boolean = true,
+  val weight: VoiceWeight = VoiceWeight.NORMAL,
+  val seed: Int = 7,
+  val customNotationJson: String? = null,
 ) {
   companion object {
     const val CLONE_NONE = "__NONE__"

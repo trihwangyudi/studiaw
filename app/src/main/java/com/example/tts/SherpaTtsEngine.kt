@@ -117,6 +117,24 @@ class SherpaTtsEngine(private val context: Context) {
   }
 
   @Synchronized
+  fun generateNeutralSegment(
+    voice: InstalledVoiceState,
+    text: String,
+    speed: Float = 1.0f,
+    noiseScale: Float = 0.72f,
+    noiseScaleW: Float = 0.88f,
+  ): Pair<FloatArray, Int> {
+    val tts = getOrCreateTts(
+      voice = voice,
+      noiseScale = noiseScale,
+      noiseScaleW = noiseScaleW,
+    )
+    val sr = tts.sampleRate().takeIf { it > 0 } ?: 22050
+    val generated = tts.generate(text = text, sid = 0, speed = speed.coerceIn(0.65f, 1.45f))
+    return trimTrailingSilence(generated.samples, sr) to sr
+  }
+
+  @Synchronized
   fun release() {
     ttsPool.values.forEach { runCatching { it.release() } }
     ttsPool.clear()
@@ -130,6 +148,7 @@ class SherpaTtsEngine(private val context: Context) {
     val durationMs: Long,
     val sizeBytes: Long,
     val engineUsedLabel: String,
+    val wordMarkers: List<TandaKata> = emptyList(),
   )
 
   private sealed interface Pass1Item {
@@ -706,6 +725,253 @@ class SherpaTtsEngine(private val context: Context) {
       durationMs = durationMs,
       sizeBytes = outFile.length(),
       engineUsedLabel = engineUsedLabel,
+    )
+  }
+
+  /**
+   * Jalur Notasi Intonasi + Voice Changer Penyatu (L4 & L5 + L7 Eksternal HTTP + Cadangan P5).
+   * Memakai satu kontrak MesinSuara, menyimpan cache deterministik per kata/kalimat,
+   * memproses setiap tokoh melewati VoiceChangerPenyatu agar setara -16 LUFS & satu ruang.
+   */
+  suspend fun synthesizeNotationDialogueToWav(
+    allVoices: List<InstalledVoiceState>,
+    defaultVoice: InstalledVoiceState?,
+    lines: List<DialogueLine>,
+    profiles: List<CharacterVoiceProfile>,
+    emotionPatterns: Map<String, EmotionPattern>,
+    notationConfig: NotationSystemConfig,
+    notationRepo: NotationRepository,
+    systemEngine: AndroidSystemTtsEngine?,
+    systemVoiceName: String?,
+    onProgress: (Float, String) -> Unit,
+  ): SynthesisResult {
+    val validLines = lines.filter { it.text.isNotBlank() }
+    require(validLines.isNotEmpty()) { "Tuliskan minimal satu baris teks dialog." }
+
+    val sr = 22050
+    val sherpaAdapter = SherpaMesinAdapter(this) { reqId ->
+      if (!reqId.isNullOrBlank()) {
+        allVoices.firstOrNull { it.spec.id == reqId && it.isInstalled }
+      } else {
+        null
+      } ?: defaultVoice?.takeIf { it.isInstalled } ?: allVoices.firstOrNull { it.isInstalled }
+    }
+    val eksternalAdapter = EksternalHttpMesinAdapter { notationConfig.externalEngine }
+    val hpAdapter = GoogleHpMesinAdapter(systemEngine) { systemVoiceName }
+
+    val clips = mutableListOf<MixerTimeline.KlipAudioTimeline>()
+    var activeProfiles = profiles
+    var usedEngineLabel = "Jalur Notasi"
+    var fallbackNotified = false
+
+    for ((idx, line) in validLines.withIndex()) {
+      val baseProg = idx.toFloat() / validLines.size.coerceAtLeast(1).toFloat()
+      val sfxTag = extractSfxTag(line)
+      if (sfxTag != null) {
+        onProgress(baseProg, "Merender SFX ($sfxTag) di timeline…")
+        val sfxSamples = AudioPostProcessor.synthesizeSfx(
+          sfxTag = sfxTag,
+          sampleRate = sr,
+          pitchFactor = line.pitchFactor,
+          speed = line.speed,
+          eqPreset = line.eqPreset,
+          reverbAmount = maxOf(line.reverbAmount, notationConfig.ruangBersamaWet),
+        )
+        clips.add(MixerTimeline.KlipAudioTimeline(sfxSamples, sr, line.pauseAfterMs))
+        continue
+      }
+
+      val (profilTokoh, updatedProfiles) = notationRepo.findOrCreateProfileForSpeaker(line.speakerName, activeProfiles)
+      activeProfiles = updatedProfiles
+
+      val emKey = NotationDefaults.mapVoiceEmotionToNotationKey(line.emotion)
+      val pola = emotionPatterns[emKey]
+        ?: emotionPatterns["datar"]
+        ?: NotationDefaults.DEFAULT_EMOTION_PATTERNS.getValue("datar")
+
+      val cleanText = TtsScriptParser.cleanSpokenText(line.text)
+      if (cleanText.isBlank()) continue
+
+      val parsedManual = line.customNotationJson?.let { NotasiKalimat.fromJsonString(it) }
+      val notasi = if (parsedManual != null && parsedManual.kata.isNotEmpty()) {
+        parsedManual
+      } else {
+        PenyusunNotasi.buat(
+          teks = cleanText,
+          emosi = emKey,
+          bobot = line.weight,
+          seed = line.seed,
+          polaMap = emotionPatterns,
+        )
+      }
+
+      val chosenMesin: MesinSuara = when {
+        eksternalAdapter.tersedia() && (profilTokoh.mesin == "eksternal" || notationConfig.externalEngine.enabled) -> eksternalAdapter
+        sherpaAdapter.tersedia() -> sherpaAdapter
+        hpAdapter.tersedia() -> hpAdapter
+        else -> throw IllegalStateException("Tidak ada mesin Sherpa terpasang maupun TTS sistem HP.")
+      }
+
+      val cacheKey = notationRepo.audioCache.computeKey(
+        teks = notasi.teks,
+        emosi = notasi.emosi,
+        bobot = notasi.bobot,
+        profil = profilTokoh.copy(
+          pitchDasarSt = profilTokoh.pitchDasarSt,
+          ruang = notationConfig.ruangBersamaWet,
+        ),
+        seed = notasi.seed,
+        versiMesin = "${chosenMesin.id}_v1_p${line.pitchFactor}_s${line.speed}_${line.eqPreset.name}",
+        notasiJsonCompact = notasi.toJsonString(pretty = false),
+      )
+
+      val cached = notationRepo.audioCache.getCachedWav(cacheKey)
+      if (cached != null) {
+        onProgress(baseProg + 0.05f, "Memakai cache suara [${profilTokoh.nama}] (${notasi.emosi})…")
+        val durMs = ((cached.first.size.toDouble() / cached.second.toDouble()) * 1000.0).toLong()
+        val words = notasi.kata.map { it.k }
+        clips.add(
+          MixerTimeline.KlipAudioTimeline(
+            samples = cached.first,
+            sampleRate = cached.second,
+            jedaSesudahMs = line.pauseAfterMs,
+            tandaKata = buildProportionalWordMarkers(words, 0L, durMs),
+          ),
+        )
+        continue
+      }
+
+      onProgress(
+        baseProg,
+        "Menyintesis [${profilTokoh.nama} • ${notasi.emosi}/${line.weight.id}]: ${cleanText.take(24)}…",
+      )
+
+      var processedSamples: FloatArray
+      var wordMarkers: List<TandaKata>
+      var mesinDipakai: MesinSuara = chosenMesin
+
+      val primaryAttempt = runCatching {
+        if (mesinDipakai.id == "eksternal") {
+          val extRes = mesinDipakai.sintesis(
+            teks = cleanText,
+            idSuara = profilTokoh.idSuara,
+            opsi = OpsiSintesisMesin(notasi = notasi, profil = profilTokoh, targetSampleRate = sr),
+          )
+          val unified = VoiceChangerPenyatu.proses(
+            audio = extRes.audio,
+            sampleRate = extRes.sr,
+            profilTokoh = profilTokoh,
+            bobot = line.weight,
+            ruangBersamaWet = notationConfig.ruangBersamaWet,
+            eqOverride = line.eqPreset,
+            extraReverbAmount = line.reverbAmount,
+          )
+          unified to extRes.tanda
+        } else if (mesinDipakai.bisaDiolah) {
+          val (rawWordMixed, markers) = PenerapNotasi.terapkan(
+            mesin = mesinDipakai,
+            notasi = notasi,
+            profilTokoh = profilTokoh,
+            bobot = line.weight,
+            polaEmosi = pola,
+            legacyPitchMul = line.pitchFactor / line.preset.pitchFactor.coerceAtLeast(0.5f),
+            legacySpeedMul = line.speed / line.preset.speed.coerceAtLeast(0.5f),
+          )
+          val unified = VoiceChangerPenyatu.proses(
+            audio = rawWordMixed,
+            sampleRate = sr,
+            profilTokoh = profilTokoh,
+            bobot = line.weight,
+            ruangBersamaWet = notationConfig.ruangBersamaWet,
+            eqOverride = line.eqPreset,
+            extraReverbAmount = line.reverbAmount,
+          )
+          unified to markers
+        } else {
+          // Mesin HP (bisaDiolah = false -> tidak dipaksa voice changer sesuai aturan Cetak Biru)
+          val hpRes = mesinDipakai.sintesis(
+            teks = cleanText,
+            idSuara = systemVoiceName,
+            opsi = OpsiSintesisMesin(
+              pitch = line.pitchFactor,
+              speed = line.speed * pola.tempo,
+              targetSampleRate = sr,
+            ),
+          )
+          hpRes.audio to hpRes.tanda
+        }
+      }
+
+      if (primaryAttempt.isSuccess) {
+        val pair = primaryAttempt.getOrThrow()
+        processedSamples = pair.first
+        wordMarkers = pair.second
+        usedEngineLabel = "Notasi • ${mesinDipakai.nama}"
+      } else {
+        // P5: Kegagalan mesin baru / eksternal SELALU jatuh aman ke Sherpa lalu Google HP
+        fallbackNotified = true
+        val fallbackMesin = if (mesinDipakai.id != "sherpa" && sherpaAdapter.tersedia()) {
+          sherpaAdapter
+        } else {
+          hpAdapter
+        }
+        mesinDipakai = fallbackMesin
+        if (fallbackMesin.bisaDiolah) {
+          val (rawWordMixed, markers) = PenerapNotasi.terapkan(
+            mesin = fallbackMesin,
+            notasi = notasi,
+            profilTokoh = profilTokoh,
+            bobot = line.weight,
+            polaEmosi = pola,
+          )
+          processedSamples = VoiceChangerPenyatu.proses(
+            audio = rawWordMixed,
+            sampleRate = sr,
+            profilTokoh = profilTokoh,
+            bobot = line.weight,
+            ruangBersamaWet = notationConfig.ruangBersamaWet,
+          )
+          wordMarkers = markers
+        } else {
+          val hpRes = hpAdapter.sintesis(
+            teks = cleanText,
+            idSuara = systemVoiceName,
+            opsi = OpsiSintesisMesin(pitch = line.pitchFactor, speed = line.speed, targetSampleRate = sr),
+          )
+          processedSamples = hpRes.audio
+          wordMarkers = hpRes.tanda
+        }
+        usedEngineLabel = "Cadangan: ${fallbackMesin.nama}"
+      }
+
+      if (mesinDipakai.bisaDiolah) {
+        notationRepo.audioCache.putCachedWav(cacheKey, processedSamples, sr)
+      }
+      clips.add(MixerTimeline.KlipAudioTimeline(processedSamples, sr, line.pauseAfterMs, wordMarkers))
+    }
+
+    onProgress(0.92f, "Menyusun timeline & menulis WAV notasi…")
+    val (mixed, finalMarkers) = MixerTimeline.susun(clips, targetSampleRate = sr)
+
+    val outDir = File(context.filesDir, "tts_outputs").apply { mkdirs() }
+    outDir.listFiles()?.sortedByDescending { it.lastModified() }?.drop(5)?.forEach { it.delete() }
+    val fileName = "studiaw_notasi_${System.currentTimeMillis() / 1000}.wav"
+    val outFile = File(outDir, fileName)
+    AudioPostProcessor.writeWavFile(mixed, sr, outFile)
+
+    val durationMs = ((mixed.size.toDouble() / sr.toDouble()) * 1000.0).toLong()
+    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
+    val statusNote = if (fallbackNotified) " ($usedEngineLabel)" else " ($usedEngineLabel)"
+    onProgress(1f, "Audio Notasi selesai$statusNote")
+
+    return SynthesisResult(
+      uri = uri,
+      file = outFile,
+      fileName = fileName,
+      durationMs = durationMs,
+      sizeBytes = outFile.length(),
+      engineUsedLabel = if (fallbackNotified) "Fallback • $usedEngineLabel" else usedEngineLabel,
+      wordMarkers = finalMarkers,
     )
   }
 

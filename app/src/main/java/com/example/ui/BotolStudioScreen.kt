@@ -35,8 +35,23 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.tts.AudioPostProcessor
+import com.example.tts.CharacterVoiceProfile
+import com.example.tts.EqPreset
+import com.example.tts.NotasiKalimat
+import com.example.tts.NotationRepository
+import com.example.tts.PenerapNotasi
+import com.example.tts.PenyusunNotasi
+import com.example.tts.SherpaMesinAdapter
+import com.example.tts.SherpaTtsEngine
+import com.example.tts.TtsModelRepository
+import com.example.tts.VoiceChangerPenyatu
+import com.example.tts.VoiceWeight
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.util.Locale
 import java.util.UUID
 
@@ -95,6 +110,10 @@ fun BotolStudioScreen(
     }
   }
 
+  val ttsRepo = remember(context) { TtsModelRepository(context.applicationContext) }
+  val notationRepo = remember(context) { NotationRepository(context.applicationContext) }
+  val sherpaEngine = remember(context) { SherpaTtsEngine(context.applicationContext) }
+
   // Mesin TextToSpeech Android id-ID sebagai adaptor suara HP di dalam WebView
   val ttsController = remember(context) {
     BotolAndroidTtsController(
@@ -124,6 +143,7 @@ fun BotolStudioScreen(
     onDispose {
       lifecycleOwner.lifecycle.removeObserver(obs)
       ttsController.release()
+      sherpaEngine.release()
       fileChooserCallback?.onReceiveValue(null)
       fileChooserCallback = null
       webViewRef?.destroy()
@@ -181,6 +201,119 @@ fun BotolStudioScreen(
                     onShowMessage("Gagal menyiapkan ekspor: ${err.message}")
                   }
                 }
+              }
+
+              @JavascriptInterface
+              fun isSherpaNotationReady(): Boolean {
+                return ttsRepo.getAllVoiceStates().any { it.isInstalled }
+              }
+
+              @JavascriptInterface
+              fun listSherpaVoicesJson(): String {
+                val arr = JSONArray()
+                ttsRepo.getAllVoiceStates().filter { it.isInstalled }.forEach { v ->
+                  arr.put(
+                    JSONObject().apply {
+                      put("id", v.spec.id)
+                      put("name", v.spec.name)
+                    },
+                  )
+                }
+                return arr.toString()
+              }
+
+              @JavascriptInterface
+              fun renderNotationWithNativeSherpa(
+                teks: String,
+                emosi: String,
+                bobot: String,
+                pitchDasarSt: Float,
+                formantRasio: Float,
+                eqName: String,
+                ruangWet: Float,
+                seed: Int,
+                customNotasiJson: String,
+              ): String {
+                return runCatching {
+                  val voices = ttsRepo.getAllVoiceStates()
+                  val installedDefault = voices.firstOrNull { it.spec.id == ttsRepo.getSelectedVoiceId() && it.isInstalled }
+                    ?: voices.firstOrNull { it.isInstalled }
+                    ?: return ""
+                  val adapter = SherpaMesinAdapter(sherpaEngine) { reqId ->
+                    voices.firstOrNull { it.spec.id == reqId && it.isInstalled } ?: installedDefault
+                  }
+                  val patterns = notationRepo.loadEmotionPatterns()
+                  val emKey = emosi.trim().lowercase().ifBlank { "datar" }
+                  val weight = VoiceWeight.fromId(bobot)
+                  val parsedCustom = customNotasiJson.takeIf { it.isNotBlank() }?.let {
+                    NotasiKalimat.fromJsonString(it)
+                  }
+                  val notasi = parsedCustom ?: PenyusunNotasi.buat(
+                    teks = teks,
+                    emosi = emKey,
+                    bobot = weight,
+                    seed = seed,
+                    polaMap = patterns,
+                  )
+                  val eqPreset = EqPreset.entries.firstOrNull { it.name.equals(eqName, ignoreCase = true) }
+                    ?: EqPreset.NATURAL
+                  val profil = CharacterVoiceProfile(
+                    id = "botol_bridge",
+                    nama = "Botol",
+                    idSuara = installedDefault.spec.id,
+                    pitchDasarSt = pitchDasarSt.coerceIn(-6f, 6f),
+                    formantRasio = formantRasio.coerceIn(0.85f, 1.15f),
+                    eqPreset = eqPreset,
+                    ruang = ruangWet.coerceIn(0.10f, 0.20f),
+                    seedDefault = seed,
+                  )
+                  val pola = patterns[emKey] ?: patterns.getValue("datar")
+                  val sr = 22050
+                  val key = notationRepo.audioCache.computeKey(
+                    teks = notasi.teks,
+                    emosi = notasi.emosi,
+                    bobot = notasi.bobot,
+                    profil = profil,
+                    seed = notasi.seed,
+                    versiMesin = "bridge_sherpa_v1",
+                    notasiJsonCompact = notasi.toJsonString(false),
+                  )
+                  val cached = notationRepo.audioCache.getCachedWav(key)
+                  val finalPcm = if (cached != null) {
+                    cached.first
+                  } else {
+                    val (rawPcm, _) = runBlocking(Dispatchers.IO) {
+                      PenerapNotasi.terapkan(
+                        mesin = adapter,
+                        notasi = notasi,
+                        profilTokoh = profil,
+                        bobot = weight,
+                        polaEmosi = pola,
+                      )
+                    }
+                    val unified = VoiceChangerPenyatu.proses(
+                      audio = rawPcm,
+                      sampleRate = sr,
+                      profilTokoh = profil,
+                      bobot = weight,
+                      ruangBersamaWet = ruangWet.coerceIn(0.10f, 0.20f),
+                    )
+                    notationRepo.audioCache.putCachedWav(key, unified, sr)
+                    unified
+                  }
+
+                  val tmpWav = File.createTempFile("botol_notasi_", ".wav", context.cacheDir)
+                  val wavB64 = try {
+                    AudioPostProcessor.writeWavFile(finalPcm, sr, tmpWav)
+                    Base64.encodeToString(tmpWav.readBytes(), Base64.NO_WRAP)
+                  } finally {
+                    tmpWav.delete()
+                  }
+                  JSONObject().apply {
+                    put("wav_base64", wavB64)
+                    put("sr", sr)
+                  }.toString()
+                }.getOrDefault("")
               }
             },
             "AndroidBotolBridge",

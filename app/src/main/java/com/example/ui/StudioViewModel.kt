@@ -24,11 +24,20 @@ import com.example.render.ScriptRepository
 import com.example.render.SsaaOption
 import com.example.render.VideoResolution
 import com.example.tts.AndroidSystemTtsEngine
+import com.example.tts.CharacterVoiceProfile
 import com.example.tts.ClonedVoiceProfile
 import com.example.tts.DialogueLine
+import com.example.tts.EmotionPattern
+import com.example.tts.ExternalEngineSettings
 import com.example.tts.InstalledCloneModelState
 import com.example.tts.InstalledVoiceState
 import com.example.tts.ModelDownloadPhase
+import com.example.tts.NotasiKalimat
+import com.example.tts.NotationAcceptanceRunner
+import com.example.tts.NotationDefaults
+import com.example.tts.NotationRepository
+import com.example.tts.NotationSystemConfig
+import com.example.tts.PenyusunNotasi
 import com.example.tts.SFX_CATALOG
 import com.example.tts.SherpaTtsEngine
 import com.example.tts.SystemVoiceInfo
@@ -38,7 +47,10 @@ import com.example.tts.TtsScriptParser
 import com.example.tts.TtsSynthesisPhase
 import com.example.tts.VoiceCharacterPreset
 import com.example.tts.VoiceSampleRecorder
+import com.example.tts.VoiceWeight
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -71,6 +83,12 @@ data class TtsUiState(
   val pendingCustomOnnxName: String = "",
   val pendingCustomTokensUri: Uri? = null,
   val pendingCustomTokensName: String = "",
+  val notationConfig: NotationSystemConfig = NotationSystemConfig(),
+  val characterProfiles: List<CharacterVoiceProfile> = NotationDefaults.defaultCharacterProfiles(),
+  val emotionPatterns: Map<String, EmotionPattern> = NotationDefaults.DEFAULT_EMOTION_PATTERNS,
+  val activeNotationLineId: String? = null,
+  val notationCacheStats: Pair<Int, Long> = 0 to 0L,
+  val acceptanceResults: List<NotationAcceptanceRunner.AcceptanceItem> = emptyList(),
 ) {
   val selectedVoice: InstalledVoiceState?
     get() = voices.firstOrNull { it.spec.id == selectedVoiceId } ?: voices.firstOrNull()
@@ -135,11 +153,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   private val appContext = application.applicationContext
   private val repo = ScriptRepository(appContext)
   private val ttsRepo = TtsModelRepository(appContext)
+  private val notationRepo = NotationRepository(appContext)
   private val ttsEngine = SherpaTtsEngine(appContext)
   private val systemTtsEngine = AndroidSystemTtsEngine(appContext)
   private val voiceRecorder = VoiceSampleRecorder()
   private val engineHost = EngineHost.get(appContext)
   private val audioPreview = AudioPreviewPlayer(appContext)
+  private var synthesisJob: Job? = null
 
   private val initialGodot2d = repo.loadCurrentGodot2d()
   private val initialLottie = repo.loadCurrentLottie()
@@ -170,6 +190,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   )
   val uiState: StateFlow<StudioUiState> = _uiState.asStateFlow()
 
+  private val initialClonedVoices = ttsRepo.getClonedVoices()
+  private val initialDialogueLines = ttsRepo.loadDialogueDraft()
   private val _ttsState = MutableStateFlow(
     TtsUiState(
       engineType = ttsRepo.getEngineType(),
@@ -178,9 +200,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
       selectedVoiceId = ttsRepo.getSelectedVoiceId(),
       cloneModels = ttsRepo.getAllCloneModelStates(),
       selectedCloneModelId = ttsRepo.getSelectedCloneModelId(),
-      clonedVoices = ttsRepo.getClonedVoices(),
+      clonedVoices = initialClonedVoices,
       selectedClonedVoiceId = ttsRepo.getSelectedClonedVoiceId(),
-      dialogueLines = ttsRepo.loadDialogueDraft(),
+      dialogueLines = initialDialogueLines,
+      notationConfig = notationRepo.loadConfig(),
+      characterProfiles = notationRepo.loadProfiles(initialClonedVoices),
+      emotionPatterns = notationRepo.loadEmotionPatterns(),
+      activeNotationLineId = initialDialogueLines.firstOrNull { !SherpaTtsEngine.isSfxLine(it) }?.id,
+      notationCacheStats = notationRepo.audioCache.statsSummary(),
     )
   )
   val ttsState: StateFlow<TtsUiState> = _ttsState.asStateFlow()
@@ -1195,7 +1222,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     stopPreviewOnly()
-    viewModelScope.launch(Dispatchers.IO) {
+    synthesisJob?.cancel()
+    val useNotationBeta = state.notationConfig.jalurNotasiBeta &&
+      state.engineType != TtsEngineType.CLONE_ZERO_SHOT
+    synthesisJob = viewModelScope.launch(Dispatchers.IO) {
       _ttsState.update {
         it.copy(
           isPreviewPlaying = false,
@@ -1204,6 +1234,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             0.05f,
             when {
               !needsSpeechModel -> "Menyiapkan sintesis suara DSP…"
+              useNotationBeta -> "Menjalankan Jalur Notasi Suku Kata & Voice Changer Penyatu…"
               isCloneOnly -> "Menyiapkan kloning zero-shot Pocket TTS…"
               state.engineType == TtsEngineType.HYBRID_AUTO -> "Menyiapkan sintesis Hibrida (suara terkunci stabil)…"
               isSherpaOnly -> "Memuat mesin lokal Sherpa-ONNX…"
@@ -1213,22 +1244,42 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         )
       }
       try {
-        val result = ttsEngine.synthesizeDialogueToWav(
-          voice = voice,
-          lines = validLines,
-          engineType = state.engineType,
-          systemEngine = systemTtsEngine,
-          systemVoiceName = state.selectedSystemVoiceName,
-          cloneModel = cloneModel,
-          clonedVoice = clonedVoice,
-          allClonedVoices = state.clonedVoices,
-        ) { progress, detail ->
-          _ttsState.update {
-            it.copy(synthesisPhase = TtsSynthesisPhase.Generating(progress, detail))
+        val result = if (useNotationBeta) {
+          ttsEngine.synthesizeNotationDialogueToWav(
+            allVoices = state.voices,
+            defaultVoice = voice,
+            lines = validLines,
+            profiles = state.characterProfiles,
+            emotionPatterns = state.emotionPatterns,
+            notationConfig = state.notationConfig,
+            notationRepo = notationRepo,
+            systemEngine = systemTtsEngine,
+            systemVoiceName = state.selectedSystemVoiceName,
+          ) { progress, detail ->
+            _ttsState.update {
+              it.copy(synthesisPhase = TtsSynthesisPhase.Generating(progress, detail))
+            }
+          }
+        } else {
+          ttsEngine.synthesizeDialogueToWav(
+            voice = voice,
+            lines = validLines,
+            engineType = state.engineType,
+            systemEngine = systemTtsEngine,
+            systemVoiceName = state.selectedSystemVoiceName,
+            cloneModel = cloneModel,
+            clonedVoice = clonedVoice,
+            allClonedVoices = state.clonedVoices,
+          ) { progress, detail ->
+            _ttsState.update {
+              it.copy(synthesisPhase = TtsSynthesisPhase.Generating(progress, detail))
+            }
           }
         }
         _ttsState.update {
           it.copy(
+            characterProfiles = if (useNotationBeta) notationRepo.loadProfiles(it.clonedVoices) else it.characterProfiles,
+            notationCacheStats = notationRepo.audioCache.statsSummary(),
             synthesisPhase = TtsSynthesisPhase.Ready(
               wavUri = result.uri,
               fileName = result.fileName,
@@ -1236,9 +1287,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
               sizeBytes = result.sizeBytes,
               voiceName = result.engineUsedLabel,
               lineCount = validLines.size,
-            )
+            ),
           )
         }
+      } catch (_: CancellationException) {
+        _ttsState.update { it.copy(synthesisPhase = TtsSynthesisPhase.Idle) }
       } catch (e: Exception) {
         _ttsState.update {
           it.copy(
@@ -1248,6 +1301,111 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
           )
         }
       }
+    }
+  }
+
+  fun cancelDialogueSynthesis() {
+    synthesisJob?.cancel()
+    synthesisJob = null
+    _ttsState.update { it.copy(synthesisPhase = TtsSynthesisPhase.Idle) }
+    showMessage("Pembuatan suara dibatalkan.")
+  }
+
+  // --- Sistem Notasi Suara & Voice Changer Penyatu (L1-L7, additive default OFF) ---
+
+  fun setJalurNotasiBeta(enabled: Boolean) {
+    val updated = _ttsState.value.notationConfig.copy(jalurNotasiBeta = enabled)
+    notationRepo.saveConfig(updated)
+    _ttsState.update { it.copy(notationConfig = updated) }
+    showMessage(
+      if (enabled) {
+        "Jalur Notasi (Beta) aktif: kontrol suku kata, bobot suara & ruang bersama -16 LUFS."
+      } else {
+        "Jalur Notasi (Beta) dimatikan: kembali ke jalur suara klasik 100%."
+      },
+    )
+  }
+
+  fun setRuangBersamaWet(wet: Float) {
+    val updated = _ttsState.value.notationConfig.copy(ruangBersamaWet = wet.coerceIn(0.10f, 0.20f))
+    notationRepo.saveConfig(updated)
+    _ttsState.update { it.copy(notationConfig = updated) }
+  }
+
+  fun updateExternalEngineSettings(ext: ExternalEngineSettings) {
+    val updated = _ttsState.value.notationConfig.copy(externalEngine = ext)
+    notationRepo.saveConfig(updated)
+    _ttsState.update { it.copy(notationConfig = updated) }
+    showMessage(
+      if (ext.enabled && ext.endpointUrl.isNotBlank()) {
+        "Adaptor mesin eksternal HTTP diaktifkan (cadangan otomatis ke Sherpa/HP)."
+      } else {
+        "Setelan mesin eksternal disimpan."
+      },
+    )
+  }
+
+  fun clearNotationCache() {
+    notationRepo.audioCache.clearAll()
+    _ttsState.update { it.copy(notationCacheStats = notationRepo.audioCache.statsSummary()) }
+    showMessage("Cache audio notasi dibersihkan.")
+  }
+
+  fun upsertCharacterProfile(profile: CharacterVoiceProfile) {
+    val list = _ttsState.value.characterProfiles.toMutableList()
+    val idx = list.indexOfFirst { it.id == profile.id }
+    if (idx >= 0) list[idx] = profile else list.add(profile)
+    notationRepo.saveProfiles(list)
+    _ttsState.update { it.copy(characterProfiles = list) }
+    showMessage("Profil tokoh '${profile.nama}' disimpan.")
+  }
+
+  fun deleteCharacterProfile(profileId: String) {
+    val current = _ttsState.value.characterProfiles
+    if (current.size <= 1) {
+      showMessage("Minimal harus tersisa 1 profil tokoh.")
+      return
+    }
+    val updated = current.filterNot { it.id == profileId }
+    notationRepo.saveProfiles(updated)
+    _ttsState.update { it.copy(characterProfiles = updated) }
+    showMessage("Profil tokoh dihapus.")
+  }
+
+  fun updateEmotionPattern(pattern: EmotionPattern) {
+    val updated = _ttsState.value.emotionPatterns.toMutableMap()
+    updated[pattern.nama] = pattern
+    notationRepo.saveEmotionPatterns(updated)
+    _ttsState.update { it.copy(emotionPatterns = updated) }
+  }
+
+  fun resetEmotionPatterns() {
+    val defaults = NotationDefaults.DEFAULT_EMOTION_PATTERNS
+    notationRepo.saveEmotionPatterns(defaults)
+    _ttsState.update { it.copy(emotionPatterns = defaults) }
+    showMessage("Pola 6 emosi dikembalikan ke setelan bawaan.")
+  }
+
+  fun selectLineForNotationEditor(lineId: String?) {
+    _ttsState.update { it.copy(activeNotationLineId = lineId) }
+  }
+
+  fun updateLineNotation(lineId: String, notasi: NotasiKalimat) {
+    val cleanJson = notasi.copy(isManualEdited = true).toJsonString(pretty = false)
+    updateDialogueLine(lineId) { it.copy(customNotationJson = cleanJson) }
+  }
+
+  fun resetLineNotationToAuto(lineId: String) {
+    updateDialogueLine(lineId) { it.copy(customNotationJson = null) }
+    showMessage("Notasi baris dikembalikan ke penyusun otomatis.")
+  }
+
+  fun runNotationAcceptanceSuite() {
+    viewModelScope.launch(Dispatchers.Default) {
+      val results = NotationAcceptanceRunner.runUnitLevelChecks()
+      _ttsState.update { it.copy(acceptanceResults = results) }
+      val passCount = results.count { it.passed }
+      showMessage("Uji Notasi U1–U6 selesai: $passCount/${results.size} lolos.")
     }
   }
 
@@ -1320,6 +1478,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   override fun onCleared() {
+    synthesisJob?.cancel()
     voiceRecorder.cancelRecording()
     audioPreview.stop()
     ttsEngine.release()

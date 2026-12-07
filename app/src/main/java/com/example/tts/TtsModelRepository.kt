@@ -393,6 +393,9 @@ class TtsModelRepository(private val context: Context) {
               emotion = emo,
               clonedVoiceId = clonedId,
               lockVoice = o.optBoolean("lockVoice", true),
+              weight = VoiceWeight.fromId(o.optString("weight", "normal")),
+              seed = o.optInt("seed", 7),
+              customNotationJson = o.optString("customNotationJson", "").takeIf { it.isNotBlank() },
             )
           )
         }
@@ -422,6 +425,9 @@ class TtsModelRepository(private val context: Context) {
           put("emotion", line.emotion.name)
           line.clonedVoiceId?.let { put("clonedVoiceId", it) }
           put("lockVoice", line.lockVoice)
+          put("weight", line.weight.id)
+          put("seed", line.seed)
+          line.customNotationJson?.let { put("customNotationJson", it) }
         }
       )
     }

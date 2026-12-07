@@ -805,6 +805,108 @@ class ExampleUnitTest {
     val mainActivity = java.io.File("src/main/java/com/example/MainActivity.kt").readText()
     assertTrue(mainActivity.contains("BotolStudioScreen"))
   }
+
+  @Test
+  fun pemecahSukuKataId_splitsIndonesianWordsCorrectly() {
+    assertEquals(listOf("ke", "na", "pa"), com.example.tts.PemecahSukuKataId.pecahKata("kenapa"))
+    assertEquals(listOf("me", "nger", "ti"), com.example.tts.PemecahSukuKataId.pecahKata("mengerti"))
+    assertEquals(listOf("ma", "ta", "ha", "ri"), com.example.tts.PemecahSukuKataId.pecahKata("matahari"))
+    assertEquals(listOf("ber", "main"), com.example.tts.PemecahSukuKataId.pecahKata("bermain"))
+    assertEquals(listOf("pan", "tai"), com.example.tts.PemecahSukuKataId.pecahKata("pantai"))
+    assertEquals(listOf("syu", "kur"), com.example.tts.PemecahSukuKataId.pecahKata("syukur"))
+    assertEquals(listOf("khu", "sus"), com.example.tts.PemecahSukuKataId.pecahKata("khusus"))
+    assertEquals(1, com.example.tts.PemecahSukuKataId.indeksTekanan(3))
+    assertEquals(0, com.example.tts.PemecahSukuKataId.indeksTekanan(1))
+  }
+
+  @Test
+  fun penyusunNotasi_enforcesSentenceRulesCapsClampingAndSeedDeterminism() {
+    val a = com.example.tts.PenyusunNotasi.buat(
+      teks = "Eh, apa ITU?",
+      emosi = "kaget",
+      bobot = com.example.tts.VoiceWeight.RINGAN,
+      seed = 7,
+    )
+    val b = com.example.tts.PenyusunNotasi.buat(
+      teks = "Eh, apa ITU?",
+      emosi = "kaget",
+      bobot = com.example.tts.VoiceWeight.RINGAN,
+      seed = 7,
+    )
+    assertEquals(a.toJsonString(false), b.toJsonString(false))
+    assertEquals(3, a.kata.size)
+    // Kata terakhir berakhiran "?" mendapat lonjakan tanda tanya dan jeda >= 200ms
+    val lastWord = a.kata.last()
+    assertTrue(lastWord.jeda >= 200)
+    assertTrue(lastWord.suku.last().isCaps)
+
+    // Validasi penjepitan batas (bagian 3.5 SPEK): st [-8..8], dur [0.6..1.8], db [-8..8], jeda [0..1500]
+    val extreme = com.example.tts.NotasiKalimat(
+      teks = "Uji batas",
+      kata = listOf(
+        com.example.tts.NotasiKata(
+          k = "Uji",
+          suku = listOf(
+            com.example.tts.NotasiSukuKata("u", listOf(-25f, 40f), dur = 5.0f, db = -30f),
+          ),
+          jeda = 9999,
+        ),
+      ),
+    ).normalized()
+    val normSy = extreme.kata.first().suku.first()
+    assertEquals(-8f, normSy.st[0], 0.001f)
+    assertEquals(8f, normSy.st[1], 0.001f)
+    assertEquals(1.8f, normSy.dur, 0.001f)
+    assertEquals(-8f, normSy.db, 0.001f)
+    assertEquals(1500, extreme.kata.first().jeda)
+
+    // Round-trip JSON bagian 3.2
+    val parsedBack = com.example.tts.NotasiKalimat.fromJsonString(a.toJsonString(true))
+    assertNotNull(parsedBack)
+    assertEquals(a.kata.size, parsedBack!!.kata.size)
+  }
+
+  @Test
+  fun ttsScriptParser_preservesLegacyScriptsAndParsesBobotSeedDatar() {
+    val legacyAndNew = """
+      [Narator | pitch=1.02 | speed=0.95 | reverb=0.16 | eq=WARM | pause=250]: Di meja kayu dekat jendela.
+      [Kucing | emosi=ceria | bobot=ringan | voice=kucing1 | seed=7]: Meong, lihat apa itu!
+      [Tokoh Berat | emosi=datar | bobot=berat | seed=12]: Jangan mendekat dulu.
+    """.trimIndent()
+    val lines = com.example.tts.TtsScriptParser.parseScriptLines(legacyAndNew)
+    assertEquals(3, lines.size)
+
+    // Baris lama tanpa emosi= tetap memetakan ke "datar" di notasi dan menjaga nilai pitch/speed/reverb/eq/pause
+    assertEquals("Narator", lines[0].speakerName)
+    assertEquals("datar", com.example.tts.NotationDefaults.mapVoiceEmotionToNotationKey(lines[0].emotion))
+    assertEquals(com.example.tts.VoiceWeight.NORMAL, lines[0].weight)
+    assertEquals(1.02f, lines[0].pitchFactor, 0.001f)
+    assertEquals(0.95f, lines[0].speed, 0.001f)
+    assertEquals(0.16f, lines[0].reverbAmount, 0.001f)
+    assertEquals(com.example.tts.EqPreset.WARM, lines[0].eqPreset)
+    assertEquals(250, lines[0].pauseAfterMs)
+
+    // Baris baru mendukung bobot= & seed= & emosi=datar
+    assertEquals(com.example.tts.VoiceEmotion.CERIA, lines[1].emotion)
+    assertEquals(com.example.tts.VoiceWeight.RINGAN, lines[1].weight)
+    assertEquals(7, lines[1].seed)
+
+    assertEquals(com.example.tts.VoiceEmotion.DATAR, lines[2].emotion)
+    assertEquals(com.example.tts.VoiceWeight.BERAT, lines[2].weight)
+    assertEquals(12, lines[2].seed)
+  }
+
+  @Test
+  fun notationAcceptanceRunner_passesAllU1ThroughU6Checks() {
+    val results = com.example.tts.NotationAcceptanceRunner.runUnitLevelChecks()
+    assertEquals(6, results.size)
+    for (item in results) {
+      assertTrue("${item.code} failed: ${item.detail}", item.passed)
+    }
+    // Jalur Notasi (Beta) wajib default OFF sesuai CETAK BIRU bagian 5 L1
+    assertFalse(com.example.tts.NotationSystemConfig().jalurNotasiBeta)
+  }
 }
+
 
 

@@ -1032,6 +1032,79 @@ object AudioPostProcessor {
     return out
   }
 
+  /**
+   * Menggeser pitch (pitchFactor) dan durasi (durationScale) potongan audio suku kata
+   * memakai WSOLA 75%-overlap + interpolasi kubik, lengkap dengan kurva linear st [awal..akhir]
+   * serta mikro-vibrato opsional untuk suku kata panjang (> 220 ms).
+   */
+  internal fun wsolaShiftPitchAndDuration(
+    input: FloatArray,
+    sampleRate: Int,
+    startPitchMul: Float,
+    endPitchMul: Float,
+    durationScale: Float,
+    enableMicroVibrato: Boolean = false,
+  ): FloatArray {
+    if (input.size < 256) return input.copyOf()
+    val midPitch = ((startPitchMul + endPitchMul) * 0.5f).coerceIn(0.60f, 1.65f)
+    val durScale = durationScale.coerceIn(0.60f, 1.80f)
+    // WSOLA mengubah panjang menjadi input.size * (midPitch * durScale),
+    // lalu resample menarik kembali ke input.size * durScale sehingga tempo & pitch terpisah.
+    val stretchMul = (midPitch * durScale).coerceIn(0.45f, 2.40f)
+    val (stretched, contentLen) = wsolaTimeStretchVariable(
+      input = input,
+      sampleRate = sampleRate,
+      basePitch = stretchMul,
+      mood = ProsodyMood.STORY_CADENCE,
+      expressiveness = 0f,
+      intonationRange = 0f,
+      emphasisSpans = emptyList(),
+      uniformPitchOnly = true,
+    )
+    if (stretched.size < 4 || contentLen < 4) return input.copyOf()
+
+    val targetLen = (input.size * durScale).roundToInt().coerceIn(64, sampleRate * 10)
+    val cumPos = DoubleArray(targetLen)
+    cumPos[0] = 0.0
+    val vibratoDepthSt = if (enableMicroVibrato && targetLen > (sampleRate * 0.22f)) 0.14 else 0.0
+    for (i in 1 until targetLen) {
+      val u = i.toFloat() / targetLen.toFloat()
+      val baseP = (startPitchMul * (1f - u) + endPitchMul * u).coerceIn(0.58f, 1.65f)
+      val vibMul = if (vibratoDepthSt > 0.0) {
+        val tSec = i.toDouble() / sampleRate.toDouble()
+        val vibSt = vibratoDepthSt * sin(2.0 * PI * 5.6 * tSec)
+        2.0.pow(vibSt / 12.0)
+      } else {
+        1.0
+      }
+      cumPos[i] = cumPos[i - 1] + (baseP * vibMul)
+    }
+    val totalCum = cumPos[targetLen - 1].coerceAtLeast(1.0)
+    val safeEnd = (contentLen - 2).coerceIn(1, stretched.size - 2).toDouble()
+    val scale = safeEnd / totalCum
+
+    val out = FloatArray(targetLen)
+    val maxIdx = stretched.size - 1
+    for (i in 0 until targetLen) {
+      val pos = (cumPos[i] * scale).coerceIn(0.0, (maxIdx - 1).toDouble())
+      val idx = pos.toInt()
+      val t = (pos - idx).toFloat()
+      val p0 = stretched[(idx - 1).coerceAtLeast(0)]
+      val p1 = stretched[idx]
+      val p2 = stretched[(idx + 1).coerceAtMost(maxIdx)]
+      val p3 = stretched[(idx + 2).coerceAtMost(maxIdx)]
+      val t2 = t * t
+      val t3 = t2 * t
+      out[i] = 0.5f * (
+        (2f * p1) +
+          (-p0 + p2) * t +
+          (2f * p0 - 5f * p1 + 4f * p2 - p3) * t2 +
+          (-p0 + 3f * p1 - 3f * p2 + p3) * t3
+        )
+    }
+    return out
+  }
+
   private fun wsolaTimeStretchVariable(
     input: FloatArray,
     sampleRate: Int,
@@ -1126,7 +1199,7 @@ object AudioPostProcessor {
     return result to contentLen
   }
 
-  private class Biquad {
+  internal class Biquad {
     var b0 = 1.0
     var b1 = 0.0
     var b2 = 0.0
@@ -1237,7 +1310,7 @@ object AudioPostProcessor {
     }
   }
 
-  private fun applyEq(input: FloatArray, sr: Int, eqPreset: EqPreset): FloatArray {
+  internal fun applyEq(input: FloatArray, sr: Int, eqPreset: EqPreset): FloatArray {
     val filters = when (eqPreset) {
       EqPreset.NATURAL -> listOf(
         Biquad.highPass(sr, 75.0),
@@ -1282,7 +1355,7 @@ object AudioPostProcessor {
     return out
   }
 
-  private fun applySchroederReverb(input: FloatArray, sr: Int, wetMix: Float): FloatArray {
+  internal fun applySchroederReverb(input: FloatArray, sr: Int, wetMix: Float): FloatArray {
     val tailSamples = (sr * 0.35f).toInt()
     val totalLen = input.size + tailSamples
     val dry = 1.0f - (wetMix * 0.35f)

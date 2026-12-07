@@ -68,11 +68,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.tts.CharacterVoiceProfile
 import com.example.tts.ClonedVoiceProfile
 import com.example.tts.DialogueLine
+import com.example.tts.EmotionPattern
 import com.example.tts.EmotionResponsiveness
+import com.example.tts.ExternalEngineSettings
 import com.example.tts.InstalledVoiceState
 import com.example.tts.ModelDownloadPhase
+import com.example.tts.NotasiKalimat
 import com.example.tts.SherpaTtsEngine
 import com.example.tts.SystemVoiceInfo
 import com.example.tts.TtsEngineType
@@ -116,10 +120,23 @@ fun TtsStudioScreen(
   onResetSample: () -> Unit,
   onImportQuickScript: (String) -> Unit,
   onGenerateAudio: () -> Unit,
+  onCancelGenerateAudio: () -> Unit = {},
   onTogglePlayAudio: () -> Unit,
   onApplyToStudio: (Boolean) -> Unit,
   onShareWav: (Uri, String) -> Unit,
   onSaveWavAs: (Uri, String) -> Unit,
+  onToggleNotationBeta: (Boolean) -> Unit = {},
+  onChangeRoomWet: (Float) -> Unit = {},
+  onClearNotationCache: () -> Unit = {},
+  onSaveExternalEngine: (ExternalEngineSettings) -> Unit = {},
+  onRunNotationAcceptance: () -> Unit = {},
+  onUpsertCharacterProfile: (CharacterVoiceProfile) -> Unit = {},
+  onDeleteCharacterProfile: (String) -> Unit = {},
+  onUpdateEmotionPattern: (EmotionPattern) -> Unit = {},
+  onResetEmotionPatterns: () -> Unit = {},
+  onSelectNotationLine: (String?) -> Unit = {},
+  onSaveManualNotation: (String, NotasiKalimat) -> Unit = { _, _ -> },
+  onResetLineNotation: (String) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val isDownloading = ttsState.downloadPhase is ModelDownloadPhase.Downloading
@@ -164,12 +181,20 @@ fun TtsStudioScreen(
               isBusy = isBusy,
               onSelectPreset = { onApplyPreset(line.id, it) },
               onSelectLineClonedVoice = { cloneId -> onSelectLineClonedVoice(line.id, cloneId) },
+              onOpenNotationEditor = { onSelectNotationLine(line.id) },
               onUpdateLine = { transform -> onUpdateLine(line.id, transform) },
               onMoveUp = { onMoveLine(line.id, -1) },
               onMoveDown = { onMoveLine(line.id, +1) },
               onDelete = { onRemoveLine(line.id) },
             )
           }
+          NotationPianoRollCard(
+            ttsState = ttsState,
+            isBusy = isBusy,
+            onSelectLine = onSelectNotationLine,
+            onSaveManualNotation = onSaveManualNotation,
+            onResetLineNotation = onResetLineNotation,
+          )
           Spacer(Modifier.height(12.dp))
         }
         Column(
@@ -191,6 +216,25 @@ fun TtsStudioScreen(
             onDismissDownloadError = onDismissDownloadError,
             onOpenCustomImport = { showCustomImportDialog = true },
           )
+          NotationControlAndExternalCard(
+            ttsState = ttsState,
+            isBusy = isBusy,
+            onToggleBeta = onToggleNotationBeta,
+            onChangeRoomWet = onChangeRoomWet,
+            onClearCache = onClearNotationCache,
+            onSaveExternal = onSaveExternalEngine,
+            onRunAcceptance = onRunNotationAcceptance,
+          )
+          CharacterProfilesAndEmotionsCard(
+            profiles = ttsState.characterProfiles,
+            emotionPatterns = ttsState.emotionPatterns,
+            installedVoices = ttsState.voices,
+            isBusy = isBusy,
+            onUpsertProfile = onUpsertCharacterProfile,
+            onDeleteProfile = onDeleteCharacterProfile,
+            onUpdateEmotionPattern = onUpdateEmotionPattern,
+            onResetEmotionPatterns = onResetEmotionPatterns,
+          )
           VoiceCloningCard(
             ttsState = ttsState,
             isBusy = isBusy,
@@ -211,6 +255,7 @@ fun TtsStudioScreen(
             ttsState = ttsState,
             isBusy = isBusy,
             onGenerateAudio = onGenerateAudio,
+            onCancelGenerate = onCancelGenerateAudio,
             onTogglePlay = onTogglePlayAudio,
             onApplyToStudio = onApplyToStudio,
             onShareWav = onShareWav,
@@ -239,6 +284,25 @@ fun TtsStudioScreen(
             onDeleteVoice = onDeleteVoice,
             onDismissDownloadError = onDismissDownloadError,
             onOpenCustomImport = { showCustomImportDialog = true },
+          )
+          NotationControlAndExternalCard(
+            ttsState = ttsState,
+            isBusy = isBusy,
+            onToggleBeta = onToggleNotationBeta,
+            onChangeRoomWet = onChangeRoomWet,
+            onClearCache = onClearNotationCache,
+            onSaveExternal = onSaveExternalEngine,
+            onRunAcceptance = onRunNotationAcceptance,
+          )
+          CharacterProfilesAndEmotionsCard(
+            profiles = ttsState.characterProfiles,
+            emotionPatterns = ttsState.emotionPatterns,
+            installedVoices = ttsState.voices,
+            isBusy = isBusy,
+            onUpsertProfile = onUpsertCharacterProfile,
+            onDeleteProfile = onDeleteCharacterProfile,
+            onUpdateEmotionPattern = onUpdateEmotionPattern,
+            onResetEmotionPatterns = onResetEmotionPatterns,
           )
           VoiceCloningCard(
             ttsState = ttsState,
@@ -274,12 +338,20 @@ fun TtsStudioScreen(
               isBusy = isBusy,
               onSelectPreset = { onApplyPreset(line.id, it) },
               onSelectLineClonedVoice = { cloneId -> onSelectLineClonedVoice(line.id, cloneId) },
+              onOpenNotationEditor = { onSelectNotationLine(line.id) },
               onUpdateLine = { transform -> onUpdateLine(line.id, transform) },
               onMoveUp = { onMoveLine(line.id, -1) },
               onMoveDown = { onMoveLine(line.id, +1) },
               onDelete = { onRemoveLine(line.id) },
             )
           }
+          NotationPianoRollCard(
+            ttsState = ttsState,
+            isBusy = isBusy,
+            onSelectLine = onSelectNotationLine,
+            onSaveManualNotation = onSaveManualNotation,
+            onResetLineNotation = onResetLineNotation,
+          )
           Spacer(Modifier.height(6.dp))
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
@@ -301,6 +373,7 @@ fun TtsStudioScreen(
               isBusy = isBusy,
               isCompactDock = true,
               onGenerateAudio = onGenerateAudio,
+              onCancelGenerate = onCancelGenerateAudio,
               onTogglePlay = onTogglePlayAudio,
               onApplyToStudio = onApplyToStudio,
               onShareWav = onShareWav,
@@ -1022,6 +1095,7 @@ private fun SynthesisOutputCard(
   isBusy: Boolean,
   isCompactDock: Boolean = false,
   onGenerateAudio: () -> Unit,
+  onCancelGenerate: () -> Unit = {},
   onTogglePlay: () -> Unit,
   onApplyToStudio: (Boolean) -> Unit,
   onShareWav: (Uri, String) -> Unit,
@@ -1099,7 +1173,25 @@ private fun SynthesisOutputCard(
       when (val phase = ttsState.synthesisPhase) {
         is TtsSynthesisPhase.Generating -> {
           Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(phase.detail, style = MaterialTheme.typography.bodySmall)
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+              Text(
+                text = phase.detail,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.weight(1f),
+              )
+              Spacer(Modifier.width(8.dp))
+              OutlinedButton(
+                onClick = onCancelGenerate,
+                modifier = Modifier.heightIn(min = 48.dp).testTag("cancel_tts_synthesis_button"),
+                contentPadding = PaddingValues(horizontal = 12.dp),
+              ) {
+                Text("Batal")
+              }
+            }
             LinearProgressIndicator(
               progress = { phase.progress },
               modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
