@@ -478,7 +478,12 @@
         <strong>Pengaturan Otak AI, Jalur Notasi &amp; Ekspor</strong>
         <div>
           <label for="setGeminiModel">Nama Model Gemini (teks bebas)</label>
-          <input type="text" id="setGeminiModel" placeholder="gemini-2.5-flash">
+          <input type="text" id="setGeminiModel" list="geminiModelSuggestions" placeholder="gemini-2.5-flash">
+          <datalist id="geminiModelSuggestions">
+            <option value="gemini-2.5-flash">
+            <option value="gemini-2.5-pro">
+            <option value="gemini-2.0-flash">
+          </datalist>
         </div>
         <div>
           <label for="setApiKey">API Key Gemini (disimpan lokal di IndexedDB perangkat)</label>
@@ -2810,6 +2815,10 @@
     });
 
     return {
+      generationConfig: {
+        responseMimeType: "application/json",
+        temperature: 0.7
+      },
       system_instruction: {
         parts: [{
           text: "Jawab HANYA JSON valid sesuai skema. Tanpa penjelasan, tanpa pagar kode. Gunakan hanya nama aksi, preset kamera, emosi, dan efek dari daftar. Pertahankan elemen yang tidak diminta diubah."
@@ -2819,13 +2828,42 @@
     };
   }
 
+  function normalizeGeminiModelName(rawModel) {
+    let s = String(rawModel == null ? "" : rawModel).trim();
+    if (!s) return "gemini-2.5-flash";
+    s = s.replace(/^['"`]+|['"`]+$/g, "").trim();
+    const modelsIdx = s.toLowerCase().lastIndexOf("/models/");
+    if (modelsIdx >= 0) {
+      s = s.slice(modelsIdx + "/models/".length);
+    }
+    s = s.split("?")[0].split("#")[0].trim();
+    s = s.replace(/:(?:stream)?generateContent.*$/i, "").trim();
+    while (/^(?:models|google|publishers\/google\/models|v1beta|v1)\//i.test(s)) {
+      s = s.replace(/^(?:models|google|publishers\/google\/models|v1beta|v1)\//i, "").trim();
+    }
+    s = s.replace(/\/+$/g, "").trim().toLowerCase().replace(/\s+/g, "-");
+    if (!s) return "gemini-2.5-flash";
+    if (/^aiza[0-9a-z_-]{15,}$/i.test(s)) {
+      throw new Error("Kolom Nama Model berisi API Key. Isi dengan ID model, misalnya: gemini-2.5-flash");
+    }
+    s = s.replace(/[^a-z0-9._-]/g, "");
+    if (!s || !/^[a-z0-9][a-z0-9._-]*$/.test(s)) {
+      throw new Error('Format nama model tidak valid ("' + String(rawModel).trim() + '"). Gunakan ID model seperti gemini-2.5-flash.');
+    }
+    return s;
+  }
+
   async function callGeminiWithRetry(apiKey, modelName, payload) {
-    const cleanModel = encodeURIComponent(String(modelName || "gemini-2.5-flash").trim());
-    const url = "https://generativelanguage.googleapis.com/v1beta/models/" + cleanModel + ":generateContent?key=" + encodeURIComponent(apiKey.trim());
+    const cleanModel = normalizeGeminiModelName(modelName);
+    const cleanKey = String(apiKey || "").trim();
+    if (!cleanKey) {
+      throw new Error("API Key Gemini masih kosong. Isi di tab Pengaturan terlebih dahulu.");
+    }
+    const url = "https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(cleanModel) + ":generateContent?key=" + encodeURIComponent(cleanKey);
 
     const doFetch = async (bodyObj) => {
       const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 30000);
+      const timer = setTimeout(() => ctrl.abort(), 45000);
       try {
         const res = await fetch(url, {
           method: "POST",
@@ -2835,7 +2873,14 @@
         });
         const txt = await res.text();
         if (!res.ok) {
-          throw new Error("Server AI merespons (" + res.status + "): " + txt.slice(0, 160));
+          let detail = txt.slice(0, 220);
+          try {
+            const errJson = JSON.parse(txt);
+            if (errJson && errJson.error && errJson.error.message) {
+              detail = errJson.error.message;
+            }
+          } catch (_) {}
+          throw new Error("Server AI (" + res.status + ", model: " + cleanModel + "): " + detail);
         }
         const json = JSON.parse(txt);
         const cand = json.candidates && json.candidates[0];
@@ -2844,7 +2889,7 @@
         return textOut;
       } catch (err) {
         if (err && err.name === "AbortError") {
-          throw new Error("Koneksi ke Gemini melebihi batas waktu 30 detik.");
+          throw new Error("Koneksi ke Gemini melebihi batas waktu 45 detik.");
         }
         throw err;
       } finally {
@@ -2930,6 +2975,7 @@
     evaluateCameraAtTime,
     stripMarkdownFences,
     applyPaletteToScene,
+    normalizeGeminiModelName,
     buildGeminiRequestPayload,
     build12ActionsDemoScene,
     build6BottlesDemoScene
@@ -3358,6 +3404,11 @@
     const savedProfiles = await dbGetAll("profilTokoh");
     savedProfiles.forEach((p) => { appState.profilTokohMap[p.id] = p; });
 
+    try {
+      appState.settings.geminiModel = normalizeGeminiModelName(appState.settings.geminiModel);
+    } catch (_) {
+      appState.settings.geminiModel = "gemini-2.5-flash";
+    }
     document.getElementById("setGeminiModel").value = appState.settings.geminiModel || "gemini-2.5-flash";
     document.getElementById("setApiKey").value = appState.settings.apiKey || "";
     document.getElementById("setVoiceEngine").value = appState.settings.voiceEngine || "hp";
@@ -3447,7 +3498,12 @@
         showToast("Tulis instruksi adegan atau lampirkan gambar referensi terlebih dahulu.");
         return;
       }
-      if (!appState.settings.apiKey) {
+      const liveModelEl = document.getElementById("setGeminiModel");
+      const liveKeyEl = document.getElementById("setApiKey");
+      const activeApiKey = (liveKeyEl && liveKeyEl.value.trim()) || appState.settings.apiKey;
+      const activeModelRaw = (liveModelEl && liveModelEl.value.trim()) || appState.settings.geminiModel;
+
+      if (!activeApiKey) {
         if (appState.dominantPalette.length > 0) {
           const styled = applyPaletteToScene(appState.scene, appState.dominantPalette);
           applyScene(styled);
@@ -3463,6 +3519,11 @@
       sendBtn.textContent = "Memproses AI…";
 
       try {
+        const cleanModel = normalizeGeminiModelName(activeModelRaw);
+        appState.settings.geminiModel = cleanModel;
+        appState.settings.apiKey = activeApiKey;
+        if (liveModelEl) liveModelEl.value = cleanModel;
+
         const userRec = {
           id: "u_" + Date.now(),
           ts: Date.now(),
@@ -3478,7 +3539,7 @@
           appState.refImages,
           appState.dominantPalette
         );
-        const result = await callGeminiWithRetry(appState.settings.apiKey, appState.settings.geminiModel, payload);
+        const result = await callGeminiWithRetry(activeApiKey, cleanModel, payload);
         let finalScene = result.scene;
         if (appState.dominantPalette.length > 0) {
           finalScene = applyPaletteToScene(finalScene, appState.dominantPalette);
@@ -3723,7 +3784,13 @@
     document.getElementById("btnTestStop").addEventListener("click", () => voiceManager.stopAll());
 
     document.getElementById("btnSaveSettings").addEventListener("click", async () => {
-      appState.settings.geminiModel = document.getElementById("setGeminiModel").value.trim() || "gemini-2.5-flash";
+      try {
+        appState.settings.geminiModel = normalizeGeminiModelName(document.getElementById("setGeminiModel").value);
+        document.getElementById("setGeminiModel").value = appState.settings.geminiModel;
+      } catch (err) {
+        showToast(err.message);
+        return;
+      }
       appState.settings.apiKey = document.getElementById("setApiKey").value.trim();
       appState.settings.voiceEngine = document.getElementById("setVoiceEngine").value || "hp";
       appState.settings.defaultRatio = document.getElementById("setDefaultRatio").value || "16:9";
