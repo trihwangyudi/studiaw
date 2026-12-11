@@ -20,6 +20,16 @@ data class GeminiGenerationResult(
   val summary: String,
 )
 
+data class GeneratedAssetResult(
+  val name: String,
+  val category: ToonAssetCategory,
+  val customSpecJson: String,
+  val accentHex: String,
+  val codeCallHint: String,
+  val modelUsed: String,
+  val summary: String,
+)
+
 object GeminiAnimationService {
 
   const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
@@ -107,7 +117,7 @@ object GeminiAnimationService {
 
     val sysPrompt = """
       You are an expert 2D/3D anime prompt enhancer for ToonForge 2D (powered by GhibliEngine & ToonAssets).
-      Rewrite the user's animation idea into ONE vivid, concise English/Indonesian animation prompt (MAX 270 characters).
+      Rewrite the user's animation idea into ONE vivid, detailed animation prompt (MAX 1400 characters) including character expressions, camera angles (side, top-down, front, 360 orbit), lighting, and action beats.
       Style: ${style.label}. Motion: ${motion.label}.
       Return JSON only: {"enhancedPrompt": "..."}
     """.trimIndent()
@@ -122,14 +132,165 @@ object GeminiAnimationService {
       systemInstruction = sysPrompt,
       userText = userText,
       imageBytes = null,
+      imageMime = "image/jpeg",
     )
 
     val parsed = runCatching {
       JSONObject(extractJsonObject(jsonText)).optString("enhancedPrompt", "").trim()
     }.getOrDefault("")
-    val finalPrompt = (parsed.ifBlank { jsonText.trim() }).take(300)
+    val finalPrompt = (parsed.ifBlank { jsonText.trim() }).take(ToonSceneSpec.MAX_PROMPT_LENGTH)
     require(finalPrompt.isNotBlank()) { "Gemini mengembalikan prompt kosong." }
     return finalPrompt
+  }
+
+  suspend fun generateAssetFromReference(
+    apiKey: String,
+    modelInput: String,
+    category: ToonAssetCategory,
+    prompt: String,
+    customName: String = "",
+    referenceImageBytes: ByteArray? = null,
+    referenceImageMime: String = "image/jpeg",
+  ): GeneratedAssetResult {
+    val key = apiKey.trim()
+    require(key.isNotBlank()) { "Masukkan Gemini API Key di tab Settings terlebih dahulu." }
+    require(prompt.isNotBlank() || (referenceImageBytes != null && referenceImageBytes.isNotEmpty())) {
+      "Unggah gambar referensi atau tulis deskripsi aset terlebih dahulu."
+    }
+
+    val schemaDesc = when (category) {
+      ToonAssetCategory.CHARACTER -> """
+        Build a detailed articulated character rig JSON (`spec`) compatible with `ToonAssets.createCustomCharacter(spec)`.
+        Inspect any attached reference image carefully for silhouette, hair/ear shape, clothing colors, eye color, headwear, scarf/cape, backpack, glasses, and expression mood.
+        `spec` schema:
+        {
+          "bodyType": "humanoid" | "quadruped" | "chibi_spirit",
+          "defaultAction": "walk" | "run" | "idle" | "leap" | "float",
+          "defaultEmotion": "happy" | "calm" | "scared" | "angry" | "wonder",
+          "palette": {
+            "primary": "#RRGGBB",
+            "secondary": "#RRGGBB",
+            "accent": "#RRGGBB",
+            "skin": "#RRGGBB",
+            "hair": "#RRGGBB",
+            "eyes": "#RRGGBB",
+            "outline": "#141622"
+          },
+          "proportions": {
+            "headScale": 0.8-1.45,
+            "torsoHeight": 0.75-1.3,
+            "torsoWidth": 0.8-1.35,
+            "earType": "human" | "cat_wolf" | "bunny" | "none",
+            "tailType": "none" | "fluffy" | "thin" | "cape",
+            "headwear": "none" | "cap" | "hat" | "halo" | "horns",
+            "glasses": boolean,
+            "scarf": boolean,
+            "backpack": boolean
+          },
+          "details": {
+            "eyeStyle": "anime_big" | "round"
+          }
+        }
+      """.trimIndent()
+      ToonAssetCategory.BACKGROUND -> """
+        Build a full 3D Location Set JSON (`spec`) compatible with `ToonAssets.createCustomSet(spec)` so cameras can orbit 360 degrees, tilt top-down, and track side views.
+        Inspect any attached image carefully for time of day, sky colors, ground texture, road/path type, trees, buildings, street lamps, water, or mountains.
+        `spec` schema:
+        {
+          "theme": "forest" | "city" | "coastal" | "village" | "meadow" | "night_alley",
+          "sky": {
+            "zenithHex": "#RRGGBB",
+            "horizonHex": "#RRGGBB",
+            "sunHex": "#RRGGBB",
+            "isNight": boolean
+          },
+          "ground": {
+            "baseHex": "#RRGGBB",
+            "secondaryHex": "#RRGGBB",
+            "pathType": "stone" | "asphalt" | "dirt" | "none",
+            "pathHex": "#RRGGBB"
+          },
+          "elements": {
+            "treeCount": 0-12,
+            "treeHex": "#RRGGBB",
+            "buildingCount": 0-8,
+            "buildingHex": "#RRGGBB",
+            "lampCount": 0-6,
+            "waterPond": boolean,
+            "waterHex": "#RRGGBB",
+            "mountainBg": boolean,
+            "mountainHex": "#RRGGBB"
+          }
+        }
+      """.trimIndent()
+      ToonAssetCategory.MOVING_PROP -> """
+        Build a moving prop JSON (`spec`) compatible with `ToonAssets.createMovingProp`:
+        {"kind": "scooter" | "compact_car" | "rolling_boulder" | "flying_drone", "color": "#RRGGBB"}
+      """.trimIndent()
+      else -> """
+        Build a static prop JSON (`spec`) compatible with `ToonAssets.createStaticProp`:
+        {"kind": "oak_tree" | "street_lamp" | "wooden_bench" | "signpost" | "rock_cluster", "color": "#RRGGBB"}
+      """.trimIndent()
+    }
+
+    val sysPrompt = """
+      You are the Lead Character & Environment Rigger for ToonForge 2D (GhibliEngine & ToonAssets).
+      $schemaDesc
+      Return ONLY valid JSON:
+      {
+        "name": "Short_Clean_Name",
+        "accentHex": "#RRGGBB",
+        "spec": { ... },
+        "summary": "Brief Indonesian summary of the generated asset details"
+      }
+    """.trimIndent()
+
+    val userText = buildString {
+      append("Target Asset Category: ${category.label}\n")
+      if (customName.isNotBlank()) append("Requested Name: $customName\n")
+      append("Description / Behavior Prompt: ${prompt.ifBlank { "Analyze the attached reference image faithfully." }}")
+    }
+
+    val (rawJson, usedModel) = callGeminiWithFallback(
+      apiKey = key,
+      modelInput = modelInput,
+      systemInstruction = sysPrompt,
+      userText = userText,
+      imageBytes = referenceImageBytes,
+      imageMime = referenceImageMime,
+    )
+
+    val obj = JSONObject(extractJsonObject(rawJson))
+    val cleanName = (customName.trim().ifBlank { obj.optString("name", category.label) })
+      .replace(Regex("[^a-zA-Z0-9_ -]"), "")
+      .trim()
+      .replace(" ", "_")
+      .take(22)
+      .ifBlank { "Custom_Asset" }
+
+    val specObj = obj.optJSONObject("spec") ?: JSONObject()
+    val accentHex = obj.optString("accentHex", "#7C3AED").takeIf {
+      Regex("^#[0-9a-fA-F]{6}$").matches(it)
+    } ?: "#7C3AED"
+
+    val assetSlug = "custom_${cleanName.lowercase()}"
+    val callHint = when (category) {
+      ToonAssetCategory.CHARACTER -> """ToonAssets.createCharacter("$assetSlug")"""
+      ToonAssetCategory.BACKGROUND -> """ToonAssets.createSet("$assetSlug")"""
+      ToonAssetCategory.MOVING_PROP -> """ToonAssets.createMovingProp("$assetSlug")"""
+      else -> """ToonAssets.createStaticProp("$assetSlug")"""
+    }
+    val summary = obj.optString("summary", "Aset '$cleanName' berhasil dibuat ($usedModel).")
+
+    return GeneratedAssetResult(
+      name = cleanName,
+      category = category,
+      customSpecJson = specObj.toString(),
+      accentHex = accentHex,
+      codeCallHint = callHint,
+      modelUsed = usedModel,
+      summary = summary,
+    )
   }
 
   suspend fun generateScene(
@@ -141,6 +302,8 @@ object GeminiAnimationService {
     currentSpec: ToonSceneSpec,
     preferScriptEngine: Boolean = false,
     referenceImageBytes: ByteArray? = null,
+    referenceImageMime: String = "image/jpeg",
+    customAssetsHint: String = "",
   ): GeminiGenerationResult {
     val key = apiKey.trim()
     require(key.isNotBlank()) { "Masukkan Gemini API Key di tab Settings terlebih dahulu." }
@@ -151,15 +314,16 @@ object GeminiAnimationService {
       You can generate BOTH structured scene specs AND executable GhibliEngine Three.js scripts using our built-in modular library `ToonAssets` + `GhibliEngine`.
 
       Available globals inside `threeJsScript` (function body receiving: THREE, renderer, W, H, AnimeEngine, GhibliEngine, ToonAssets, SSAA, DURATION):
-      1. `ToonAssets.createCharacter(id)` where id is `"wolf_cub"`, `"hero_boy"`, or `"spirit_girl"`.
-         -> returns `{ root, update(t, { action: "walk"|"run"|"leap"|"idle", emotion: "calm"|"happy"|"angry"|"scared"|"wonder", blink, windStrength, headYaw, headPitch }), getHeadWorldPosition(vec) }`.
-      2. `ToonAssets.createSet(id)` where id is `"forest_path"`, `"twilight_clearing"`, `"city_street"`, or `"hill_sea"`.
+      1. `ToonAssets.createCharacter(id)` where id is `"wolf_cub"`, `"hero_boy"`, `"spirit_girl"`, or any user custom asset ID listed below.
+         -> returns `{ root, update(t, { action: "walk"|"run"|"leap"|"idle"|"float", emotion: "calm"|"happy"|"angry"|"scared"|"wonder", blink, windStrength, headYaw, headPitch }), getHeadWorldPosition(vec) }`.
+      2. `ToonAssets.createSet(id)` where id is `"forest_path"`, `"twilight_clearing"`, `"city_street"`, `"hill_sea"`, or any user custom set ID listed below.
          -> returns `{ group, update(t, windStrength) }`.
       3. `ToonAssets.createMovingProp(id)` where id is `"scooter"` (motor), `"compact_car"` (mobil), `"rolling_boulder"` (bola tanah mengejar), or `"flying_drone"`.
          -> returns `{ group, update(t, speed) }`.
       4. `ToonAssets.createStaticProp(id)` where id is `"oak_tree"`, `"street_lamp"`, `"wooden_bench"`, `"signpost"`, or `"rock_cluster"`.
          -> returns `{ group }`.
       5. `GhibliEngine`: `createGhibliComposer(renderer, scene, cam, W, H, { ssaa, maxBlur, bloomStrength, vignette })`, `createSkyDome(scene, opts)`, `createCameraRig(shots, { blendDuration })`, `createAtmosphereParticles(opts)`, `math: { sm, smoother, mix, clamp }`.
+      ${if (customAssetsHint.isNotBlank()) "User Custom Assets available in `ToonAssets`: $customAssetsHint" else ""}
       IMPORTANT for `threeJsScript`: MUST be valid ES6 Three.js code compatible with THREE r128, and MUST end with `return (t, i) => { ... composer.render(t, { focusDistance, aperture, warmth, fade }); };` (or `renderer.render(scene, cam)`). Always animate moving vehicles/characters smoothly over `DUR = DURATION` and switch cinematic camera angles (side, top, front, 360 orbit)!
 
       Allowed values for sceneSpec fields:
@@ -168,8 +332,8 @@ object GeminiAnimationService {
       - emotion: "happy", "angry", "scared", "wonder", "calm"
       - cameraMode: "side_track", "pan_zoom", "orbit_2d", "closeup", "top_angle"
       - fxTypes: array of "sparkle", "wind", "glow"
-      - backgroundAssetId: "starter_forest_bg", "starter_forest_alt", "starter_set_hill_sea", "starter_set_city_street"
-      - characterAssetId: "starter_creature_01", "starter_creature_sit", "starter_hero_boy", "starter_spirit_girl"
+      - backgroundAssetId: "starter_forest_bg", "starter_forest_alt", "starter_set_hill_sea", "starter_set_city_street" (or custom set id)
+      - characterAssetId: "starter_creature_01", "starter_creature_sit", "starter_hero_boy", "starter_spirit_girl" (or custom character id)
       - movingPropId: "", "scooter", "compact_car", "rolling_boulder", "flying_drone"
       - staticPropId: "", "oak_tree", "street_lamp", "wooden_bench", "signpost"
       - durationSec: integer 5..60
@@ -195,6 +359,7 @@ object GeminiAnimationService {
       systemInstruction = sysPrompt,
       userText = contextText,
       imageBytes = referenceImageBytes,
+      imageMime = referenceImageMime,
     )
 
     val obj = JSONObject(extractJsonObject(rawJson))
@@ -239,7 +404,7 @@ object GeminiAnimationService {
 
     val updatedSpec = currentSpec.copy(
       title = obj.optString("title", currentSpec.title).ifBlank { "AI Animation" },
-      prompt = prompt.take(300),
+      prompt = prompt.take(ToonSceneSpec.MAX_PROMPT_LENGTH),
       durationSec = dur,
       styleId = obj.optString("styleId", style.id),
       motionId = obj.optString("motionId", motion.id),
@@ -271,6 +436,7 @@ object GeminiAnimationService {
     systemInstruction: String,
     userText: String,
     imageBytes: ByteArray?,
+    imageMime: String = "image/jpeg",
   ): Pair<String, String> = withContext(Dispatchers.IO) {
     val primary = normalizeGeminiModelName(modelInput)
     val candidates = (listOf(primary) + FALLBACK_MODELS).distinct().toMutableList()
@@ -282,7 +448,7 @@ object GeminiAnimationService {
       val model = candidates[idx]
       idx++
       try {
-        val resp = postGenerateContent(apiKey, model, systemInstruction, userText, imageBytes)
+        val resp = postGenerateContent(apiKey, model, systemInstruction, userText, imageBytes, imageMime)
         return@withContext resp to model
       } catch (e: HttpStatusException) {
         lastError = e
@@ -315,6 +481,7 @@ object GeminiAnimationService {
     systemInstruction: String,
     userText: String,
     imageBytes: ByteArray?,
+    imageMime: String = "image/jpeg",
   ): String {
     val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/" +
       "${URLEncoder.encode(model, "UTF-8")}:generateContent?key=${URLEncoder.encode(apiKey, "UTF-8")}"
@@ -325,7 +492,7 @@ object GeminiAnimationService {
           JSONObject().put(
             "inlineData",
             JSONObject()
-              .put("mimeType", "image/png")
+              .put("mimeType", imageMime)
               .put("data", Base64.encodeToString(imageBytes, Base64.NO_WRAP)),
           ),
         )

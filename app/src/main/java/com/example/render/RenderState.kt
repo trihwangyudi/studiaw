@@ -107,6 +107,8 @@ data class ToonAssetItem(
   val fxType: String = "",
   val lottieJson: String = "",
   val codeCallHint: String = "",
+  val customSpecJson: String = "",
+  val accentHex: String = "",
 )
 
 enum class TimelineTrackType(val label: String) {
@@ -215,6 +217,8 @@ data class ToonSceneSpec(
   }
 
   companion object {
+    const val MAX_PROMPT_LENGTH = 3000
+
     fun fromJsonString(raw: String): ToonSceneSpec? {
       return try {
         val obj = JSONObject(raw)
@@ -282,6 +286,7 @@ data class ToonProjectFile(
   val threeJsScript: String = "",
   val lottieJson: String = "",
   val customPngAssetsBase64: Map<String, String> = emptyMap(),
+  val customAssetCatalogJson: String = "",
 ) {
   fun toJsonString(): String {
     val assetsObj = JSONObject()
@@ -299,6 +304,7 @@ data class ToonProjectFile(
       put("threeJsScript", threeJsScript)
       put("lottieJson", lottieJson)
       put("customPngAssetsBase64", assetsObj)
+      put("customAssetCatalogJson", customAssetCatalogJson)
     }.toString(2)
   }
 
@@ -339,6 +345,7 @@ data class ToonProjectFile(
           threeJsScript = obj.optString("threeJsScript", ""),
           lottieJson = obj.optString("lottieJson", ""),
           customPngAssetsBase64 = assetsMap,
+          customAssetCatalogJson = obj.optString("customAssetCatalogJson", ""),
         )
       } catch (_: Exception) {
         null

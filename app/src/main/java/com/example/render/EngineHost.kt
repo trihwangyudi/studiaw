@@ -75,6 +75,8 @@ class EngineHost private constructor(private val appContext: Context) {
 
   private var pendingRunPayload: RunPayload? = null
   private var queuedRenderJob: PendingRenderJob? = null
+  @Volatile
+  private var customAssetsCatalogJson: String = "[]"
 
   @Volatile
   var pendingRenderJob: PendingRenderJob? = null
@@ -344,6 +346,19 @@ class EngineHost private constructor(private val appContext: Context) {
     wv.invalidate()
   }
 
+  fun setCustomAssetsCatalogJson(catalogJson: String) {
+    customAssetsCatalogJson = catalogJson.ifBlank { "[]" }
+    mainHandler.post {
+      val wv = webView ?: return@post
+      if (_engineReady.value) {
+        wv.evaluateJavascript(
+          "window.AndroidStudio && window.AndroidStudio.registerCustomAssets(${JSONObject.quote(customAssetsCatalogJson)});",
+          null,
+        )
+      }
+    }
+  }
+
   fun runScene(
     sourceType: AnimationSourceType,
     code: String,
@@ -372,6 +387,7 @@ class EngineHost private constructor(private val appContext: Context) {
       if (ensureHostLoaded(wv) || !_engineReady.value) {
         return@post
       }
+      val regJs = "window.AndroidStudio && window.AndroidStudio.registerCustomAssets(${JSONObject.quote(customAssetsCatalogJson)});"
       val js = when (sourceType) {
         AnimationSourceType.LOTTIE -> {
           "window.AndroidStudio && window.AndroidStudio.loadAndRunLottie(" +
@@ -387,7 +403,7 @@ class EngineHost private constructor(private val appContext: Context) {
             "${JSONObject.quote(code)}, $width, $height, $ssaa, $durationSec, $fps, true);"
         }
       }
-      wv.evaluateJavascript(js, null)
+      wv.evaluateJavascript(regJs + js, null)
     }
   }
 
@@ -426,12 +442,13 @@ class EngineHost private constructor(private val appContext: Context) {
           return@post
         }
         queuedRenderJob = null
+        val regJs = "window.AndroidStudio && window.AndroidStudio.registerCustomAssets(${JSONObject.quote(customAssetsCatalogJson)});"
         val js = "window.AndroidStudio && window.AndroidStudio.startRender(" +
           "${JSONObject.quote(job.sourceType.code)}, ${JSONObject.quote(job.code)}, " +
           "${JSONObject.quote(job.lottieBgHex)}, " +
           "${job.width}, ${job.height}, ${job.ssaa}, ${job.durationSec}, ${job.fps}, " +
           "${JSONObject.quote(job.modeCode)}, ${job.batchSizeFrames});"
-        wv.evaluateJavascript(js, null)
+        wv.evaluateJavascript(regJs + js, null)
       } catch (t: Throwable) {
         _renderPhase.value = RenderPhase.Error("Failed to start WebView render: ${t.message}")
         renderCallbacks?.onError("Failed to start WebView render: ${t.message}")
@@ -469,6 +486,10 @@ class EngineHost private constructor(private val appContext: Context) {
         _engineReady.value = true
         _sceneHasError.value = false
         _sceneStatus.value = "WebGL • Real-time ready"
+        webView?.evaluateJavascript(
+          "window.AndroidStudio && window.AndroidStudio.registerCustomAssets(${JSONObject.quote(customAssetsCatalogJson)});",
+          null,
+        )
         val renderJob = queuedRenderJob
         if (renderJob != null) {
           queuedRenderJob = null

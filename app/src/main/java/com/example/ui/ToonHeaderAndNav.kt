@@ -458,6 +458,53 @@ fun AssetThumbnailArt(
     }
   }
 
+  if (asset.customSpecJson.isNotBlank()) {
+    val parsedColor = remember(asset.accentHex) {
+      runCatching {
+        Color(android.graphics.Color.parseColor(asset.accentHex.ifBlank { "#7C3AED" }))
+      }.getOrDefault(ToonPrimary)
+    }
+    val catIcon = when (asset.category) {
+      ToonAssetCategory.CHARACTER -> Icons.Filled.Face
+      ToonAssetCategory.BACKGROUND -> Icons.Filled.Landscape
+      ToonAssetCategory.MOVING_PROP -> Icons.Filled.DirectionsCar
+      else -> Icons.Filled.Park
+    }
+    val badgeText = when (asset.category) {
+      ToonAssetCategory.CHARACTER -> "AI RIG"
+      ToonAssetCategory.BACKGROUND -> "3D SET"
+      else -> "AI 3D"
+    }
+    Box(
+      modifier = modifier
+        .fillMaxSize()
+        .background(
+          Brush.linearGradient(listOf(parsedColor.copy(alpha = 0.85f), Color(0xFF131126))),
+        ),
+      contentAlignment = Alignment.Center,
+    ) {
+      Icon(
+        imageVector = catIcon,
+        contentDescription = asset.name,
+        tint = Color.White,
+        modifier = Modifier.size(28.dp),
+      )
+      Text(
+        text = badgeText,
+        color = Color.White,
+        fontSize = 8.sp,
+        fontWeight = FontWeight.Bold,
+        modifier = Modifier
+          .align(Alignment.BottomStart)
+          .padding(4.dp)
+          .clip(RoundedCornerShape(4.dp))
+          .background(Color.Black.copy(alpha = 0.55f))
+          .padding(horizontal = 4.dp, vertical = 1.dp),
+      )
+    }
+    return
+  }
+
   when {
     asset.drawableResName == "img_mascot_creature_1796972703706" -> {
       Image(

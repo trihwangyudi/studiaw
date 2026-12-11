@@ -60,7 +60,7 @@ enum class BottomNavTab(val label: String) {
   PROJECTS("Projects"),
   CREATE("Create"),
   ASSETS("Assets"),
-  EXPORT("Export"),
+  EXPORT("Render"),
 }
 
 data class StudioUiState(
@@ -91,6 +91,12 @@ data class StudioUiState(
   val geminiModelName: String = GeminiAnimationService.DEFAULT_MODEL,
   val isAiBusy: Boolean = false,
   val aiBusyLabel: String = "",
+  val sceneRefImageName: String = "",
+  val assetGenCategory: ToonAssetCategory = ToonAssetCategory.CHARACTER,
+  val assetGenName: String = "",
+  val assetGenPrompt: String = "",
+  val assetGenRefImageName: String = "",
+  val isAssetGenBusy: Boolean = false,
   val systemVoices: List<SystemVoiceInfo> = emptyList(),
   val selectedSystemVoiceName: String = "",
   val ttsSpeechText: String = "Halo, aku siap berpetualang di hutan ajaib!",
@@ -136,6 +142,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   private val _uiState = MutableStateFlow(StudioUiState())
   val uiState: StateFlow<StudioUiState> = _uiState.asStateFlow()
 
+  private var sceneRefBytes: ByteArray? = null
+  private var sceneRefMime: String = "image/jpeg"
+  private var assetGenRefBytes: ByteArray? = null
+  private var assetGenRefMime: String = "image/jpeg"
+
   init {
     val initialSource = repo.loadSourceType()
     val initialSpec = repo.loadToonScene()
@@ -151,13 +162,15 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     val syncedSpec = syncKeyframesToDuration(initialSpec, dur)
+    val allAssets = repo.getAllAssets()
+    engineHost.setCustomAssetsCatalogJson(repo.buildCustomCatalogJson(allAssets))
     _uiState.value = StudioUiState(
       sourceType = initialSource,
       sceneSpec = syncedSpec,
       threeJsScript = initialScript,
       lottieJson = initialLottie,
       lottieMeta = initialMeta,
-      assets = repo.getAllAssets(),
+      assets = allAssets,
       savedProjects = repo.getSavedScripts(),
       timelineClips = buildTimelineFromSpec(syncedSpec, dur, null),
       durationText = dur.toString(),
@@ -230,7 +243,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun updatePrompt(text: String) {
-    val clamped = text.take(300)
+    val clamped = text.take(ToonSceneSpec.MAX_PROMPT_LENGTH)
     _uiState.update {
       it.copy(
         sceneSpec = it.sceneSpec.copy(prompt = clamped),
@@ -450,11 +463,16 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     when (asset.category) {
       ToonAssetCategory.CHARACTER -> {
         val isSprite = asset.isPngCutout && asset.assetUrl.isNotBlank()
+        val isCustomDna = asset.customSpecJson.isNotBlank()
         _uiState.update {
           val updated = it.sceneSpec.copy(
             characterAssetId = asset.id,
             characterUrl = asset.assetUrl,
-            characterMode = if (isSprite) "sprite" else "procedural",
+            characterMode = when {
+              isSprite -> "sprite"
+              isCustomDna -> "custom_dna"
+              else -> "procedural"
+            },
           )
           repo.saveToonScene(updated)
           it.copy(
@@ -485,7 +503,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         runScene()
       }
       ToonAssetCategory.MOVING_PROP -> {
-        val propKey = asset.fxType.ifBlank { "scooter" }
+        val propKey = if (asset.customSpecJson.isNotBlank()) asset.id else asset.fxType.ifBlank { "scooter" }
         _uiState.update {
           val nextProp = if (it.sceneSpec.movingPropId == propKey) "" else propKey
           val updated = it.sceneSpec.copy(movingPropId = nextProp)
@@ -500,7 +518,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         runScene()
       }
       ToonAssetCategory.STATIC_PROP -> {
-        val propKey = asset.fxType.ifBlank { "oak_tree" }
+        val propKey = if (asset.customSpecJson.isNotBlank()) asset.id else asset.fxType.ifBlank { "oak_tree" }
         _uiState.update {
           val nextProp = if (it.sceneSpec.staticPropId == propKey) "" else propKey
           val updated = it.sceneSpec.copy(staticPropId = nextProp)
@@ -608,7 +626,117 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
   fun deleteUserAsset(id: String) {
     val updated = repo.deleteUserAsset(id)
+    engineHost.setCustomAssetsCatalogJson(repo.buildCustomCatalogJson(updated))
     _uiState.update { it.copy(assets = updated, toastMessage = "Asset removed.") }
+  }
+
+  // --- AI Asset Studio Actions (Dedicated Assets Tab) ---
+  fun selectAssetGenCategory(cat: ToonAssetCategory) {
+    _uiState.update { it.copy(assetGenCategory = cat) }
+  }
+
+  fun updateAssetGenName(name: String) {
+    _uiState.update { it.copy(assetGenName = name.take(32)) }
+  }
+
+  fun updateAssetGenPrompt(prompt: String) {
+    _uiState.update { it.copy(assetGenPrompt = prompt.take(ToonSceneSpec.MAX_PROMPT_LENGTH)) }
+  }
+
+  fun attachAssetRefImage(uri: Uri) {
+    viewModelScope.launch {
+      try {
+        val (bytes, mime, name) = withContext(Dispatchers.IO) { repo.readCompressedReferenceImage(uri) }
+        assetGenRefBytes = bytes
+        assetGenRefMime = mime
+        _uiState.update { it.copy(assetGenRefImageName = name, toastMessage = "Gambar referensi aset siap: $name") }
+      } catch (e: Exception) {
+        showMessage("Gagal memuat gambar: ${e.message}")
+      }
+    }
+  }
+
+  fun clearAssetRefImage() {
+    assetGenRefBytes = null
+    _uiState.update { it.copy(assetGenRefImageName = "") }
+  }
+
+  fun attachSceneRefImage(uri: Uri) {
+    viewModelScope.launch {
+      try {
+        val (bytes, mime, name) = withContext(Dispatchers.IO) { repo.readCompressedReferenceImage(uri) }
+        sceneRefBytes = bytes
+        sceneRefMime = mime
+        _uiState.update { it.copy(sceneRefImageName = name, toastMessage = "Gambar referensi prompt siap: $name") }
+      } catch (e: Exception) {
+        showMessage("Gagal memuat gambar: ${e.message}")
+      }
+    }
+  }
+
+  fun clearSceneRefImage() {
+    sceneRefBytes = null
+    _uiState.update { it.copy(sceneRefImageName = "") }
+  }
+
+  fun generateCustomAssetWithAi() {
+    val s = _uiState.value
+    if (s.isAssetGenBusy) return
+    if (s.geminiApiKey.isBlank()) {
+      _uiState.update {
+        it.copy(
+          bottomTab = BottomNavTab.CREATE,
+          topTab = TopStudioTab.SETTINGS,
+          toastMessage = "Masukkan Gemini API Key di Settings terlebih dahulu.",
+        )
+      }
+      return
+    }
+    viewModelScope.launch {
+      _uiState.update { it.copy(isAssetGenBusy = true) }
+      try {
+        val res = GeminiAnimationService.generateAssetFromReference(
+          apiKey = s.geminiApiKey,
+          modelInput = s.geminiModelName,
+          category = s.assetGenCategory,
+          prompt = s.assetGenPrompt,
+          customName = s.assetGenName,
+          referenceImageBytes = assetGenRefBytes,
+          referenceImageMime = assetGenRefMime,
+        )
+        val slug = res.name.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9]+"), "_").trim('_').ifBlank { "asset" }
+        val uniqueId = "custom_${slug}_${UUID.randomUUID().toString().take(4)}"
+        val callHint = when (res.category) {
+          ToonAssetCategory.CHARACTER -> """ToonAssets.createCharacter("$uniqueId")"""
+          ToonAssetCategory.BACKGROUND -> """ToonAssets.createSet("$uniqueId")"""
+          ToonAssetCategory.MOVING_PROP -> """ToonAssets.createMovingProp("$uniqueId")"""
+          else -> """ToonAssets.createStaticProp("$uniqueId")"""
+        }
+        val item = ToonAssetItem(
+          id = uniqueId,
+          name = res.name,
+          category = res.category,
+          isStarter = false,
+          codeCallHint = callHint,
+          customSpecJson = res.customSpecJson,
+          accentHex = res.accentHex,
+        )
+        val allAssets = repo.saveCustomAssetItem(item)
+        engineHost.setCustomAssetsCatalogJson(repo.buildCustomCatalogJson(allAssets))
+        _uiState.update {
+          it.copy(
+            assets = allAssets,
+            selectedAssetCategoryFilter = res.category,
+            assetGenName = "",
+            assetGenPrompt = "",
+            isAssetGenBusy = false,
+            toastMessage = "${res.summary} (Tap kartu untuk pakai)",
+          )
+        }
+      } catch (e: Exception) {
+        _uiState.update { it.copy(isAssetGenBusy = false, toastMessage = e.message ?: "Gagal membuat aset AI.") }
+      }
+    }
   }
 
   // --- Timeline Actions ---
@@ -698,6 +826,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
       val preferScript = s.sourceType == AnimationSourceType.THREEJS_SCRIPT
       _uiState.update { it.copy(isAiBusy = true, aiBusyLabel = if (preferScript) "Writing GhibliEngine…" else "Generating scene…") }
       try {
+        val customHint = s.assets
+          .filter { it.customSpecJson.isNotBlank() }
+          .take(8)
+          .joinToString(", ") { "${it.id} (${it.category.label}: ${it.name})" }
         val res = GeminiAnimationService.generateScene(
           apiKey = s.geminiApiKey,
           modelInput = s.geminiModelName,
@@ -706,6 +838,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
           motion = s.selectedMotion,
           currentSpec = s.sceneSpec,
           preferScriptEngine = preferScript,
+          referenceImageBytes = sceneRefBytes,
+          referenceImageMime = sceneRefMime,
+          customAssetsHint = customHint,
         )
         val newScript = res.threeJsScript
         val nextType = if (!newScript.isNullOrBlank()) AnimationSourceType.THREEJS_SCRIPT else AnimationSourceType.THREEJS_2D
@@ -936,7 +1071,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
   }
 
-  fun importAnyFileFromUri(uri: Uri) {
+  fun importAnyFileFromUri(uri: Uri, stayOnRenderTab: Boolean = false) {
     viewModelScope.launch {
       try {
         val (bytes, displayName) = withContext(Dispatchers.IO) { repo.readBytesAndNameFromUri(uri) }
@@ -961,7 +1096,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val proj = ToonProjectFile.fromJsonString(text)
         if (proj != null) {
           withContext(Dispatchers.IO) { repo.restoreCustomPngsFromProject(proj) }
-          applyImportedToonProject(proj)
+          applyImportedToonProject(proj, stayOnRenderTab = stayOnRenderTab)
           return@launch
         }
 
@@ -1022,7 +1157,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
   }
 
-  private fun applyImportedToonProject(proj: ToonProjectFile) {
+  private fun applyImportedToonProject(proj: ToonProjectFile, stayOnRenderTab: Boolean = false) {
     val res = VideoResolution.entries.firstOrNull { it.name == proj.resolutionCode } ?: _uiState.value.resolution
     val fps = FpsOption.entries.firstOrNull { it.fps == proj.fps } ?: _uiState.value.fpsOption
     val lottieBg = LottieBgOption.entries.firstOrNull { it.hex.equals(proj.lottieBgHex, ignoreCase = true) } ?: _uiState.value.lottieBg
@@ -1041,9 +1176,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
     val updatedProjects = repo.saveScriptToLibrary(proj.title, savedCode, proj.engineMode)
 
+    val allAssets = repo.getAllAssets()
+    engineHost.setCustomAssetsCatalogJson(repo.buildCustomCatalogJson(allAssets))
+
     _uiState.update {
       it.copy(
-        bottomTab = BottomNavTab.CREATE,
+        bottomTab = if (stayOnRenderTab) BottomNavTab.EXPORT else BottomNavTab.CREATE,
         topTab = TopStudioTab.CREATE,
         sourceType = proj.engineMode,
         sceneSpec = syncedSpec,
@@ -1053,6 +1191,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         lottieBg = lottieBg,
         resolution = res,
         fpsOption = fps,
+        assets = allAssets,
         savedProjects = updatedProjects,
         durationText = proj.durationSec.toString(),
         timelineClips = buildTimelineFromSpec(syncedSpec, proj.durationSec, it.audioConfig.displayName.ifBlank { null }),

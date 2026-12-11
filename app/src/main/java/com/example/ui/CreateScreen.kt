@@ -36,8 +36,10 @@ import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DirectionsRun
 import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Landscape
 import androidx.compose.material.icons.filled.Layers
@@ -147,6 +149,8 @@ fun CreateScreen(
   onImportLottie: () -> Unit,
   onSynthesizeTts: () -> Unit,
   onUpdateTtsText: (String) -> Unit,
+  onAttachSceneRefImage: () -> Unit,
+  onClearSceneRefImage: () -> Unit,
 ) {
   var showDurationDialog by remember { mutableStateOf(false) }
   var showAddClipDialog by remember { mutableStateOf(false) }
@@ -179,12 +183,15 @@ fun CreateScreen(
         ) {
           AiPromptCard(
             prompt = uiState.sceneSpec.prompt,
+            refImageName = uiState.sceneRefImageName,
             selectedStyle = uiState.selectedStyle,
             selectedMotion = uiState.selectedMotion,
             isAiBusy = uiState.isAiBusy,
             aiBusyLabel = uiState.aiBusyLabel,
             onPromptChange = onPromptChange,
             onEnhancePrompt = onEnhancePrompt,
+            onAttachRefImage = onAttachSceneRefImage,
+            onClearRefImage = onClearSceneRefImage,
             onSelectStyle = onSelectStyle,
             onSelectMotion = onSelectMotion,
             onGenerateAnimation = onGenerateAnimation,
@@ -393,12 +400,15 @@ fun CreateScreen(
 @Composable
 private fun AiPromptCard(
   prompt: String,
+  refImageName: String,
   selectedStyle: ToonStyle,
   selectedMotion: ToonMotion,
   isAiBusy: Boolean,
   aiBusyLabel: String,
   onPromptChange: (String) -> Unit,
   onEnhancePrompt: () -> Unit,
+  onAttachRefImage: () -> Unit,
+  onClearRefImage: () -> Unit,
   onSelectStyle: (ToonStyle) -> Unit,
   onSelectMotion: (ToonMotion) -> Unit,
   onGenerateAnimation: () -> Unit,
@@ -468,7 +478,7 @@ private fun AiPromptCard(
       Box(
         modifier = Modifier
           .fillMaxWidth()
-          .heightIn(min = 86.dp)
+          .heightIn(min = 92.dp, max = 160.dp)
           .clip(RoundedCornerShape(12.dp))
           .background(Color(0xFF0D0C18))
           .border(1.dp, ToonOutline, RoundedCornerShape(12.dp))
@@ -485,15 +495,45 @@ private fun AiPromptCard(
           cursorBrush = SolidColor(ToonPrimaryLight),
           modifier = Modifier
             .fillMaxWidth()
-            .padding(bottom = 16.dp)
+            .verticalScroll(rememberScrollState())
+            .padding(bottom = 18.dp)
             .testTag("ai_prompt_input"),
         )
         Text(
-          text = "${prompt.length} / 300",
+          text = "${prompt.length} / ${com.example.render.ToonSceneSpec.MAX_PROMPT_LENGTH}",
           color = ToonTextMuted,
-          fontSize = 10.sp,
+          fontSize = 9.5.sp,
           modifier = Modifier.align(Alignment.BottomEnd),
         )
+      }
+
+      // Compact Reference Image Pill (optional Image + Prompt for AI)
+      Surface(
+        onClick = { if (refImageName.isBlank()) onAttachRefImage() else onClearRefImage() },
+        shape = RoundedCornerShape(9.dp),
+        color = if (refImageName.isBlank()) ToonSurfaceVariant else Color(0xFF172C3D),
+        border = BorderStroke(1.dp, if (refImageName.isBlank()) ToonOutline else ToonCyan.copy(alpha = 0.6f)),
+        modifier = Modifier.fillMaxWidth().testTag("btn_scene_ref_image"),
+      ) {
+        Row(
+          modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Icon(
+            imageVector = if (refImageName.isBlank()) Icons.Filled.Image else Icons.Filled.Close,
+            contentDescription = "Reference Image",
+            tint = if (refImageName.isBlank()) ToonTextMuted else ToonCyan,
+            modifier = Modifier.size(13.dp),
+          )
+          Spacer(modifier = Modifier.width(5.dp))
+          Text(
+            text = if (refImageName.isBlank()) "+ Ref Image (Opsional)" else "Ref: $refImageName (Tap hapus)",
+            color = if (refImageName.isBlank()) ToonTextMuted else ToonCyan,
+            fontSize = 10.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
       }
 
       Row(

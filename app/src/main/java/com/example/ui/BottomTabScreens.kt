@@ -325,12 +325,28 @@ fun AssetsScreen(
   onSelectAsset: (ToonAssetItem) -> Unit,
   onDeleteAsset: (String) -> Unit,
   onOpenImportTab: () -> Unit,
+  onSelectGenCategory: (ToonAssetCategory) -> Unit,
+  onGenNameChange: (String) -> Unit,
+  onGenPromptChange: (String) -> Unit,
+  onAttachRefImage: () -> Unit,
+  onClearRefImage: () -> Unit,
+  onGenerateAiAsset: () -> Unit,
+  onImportCharacterPng: () -> Unit,
+  onImportBackgroundPng: () -> Unit,
 ) {
   val scrollState = rememberScrollState()
   val filtered = if (uiState.selectedAssetCategoryFilter == null) {
     uiState.assets
   } else {
     uiState.assets.filter { it.category == uiState.selectedAssetCategoryFilter }
+  }
+  val aiAssetCategories = remember {
+    listOf(
+      ToonAssetCategory.CHARACTER,
+      ToonAssetCategory.BACKGROUND,
+      ToonAssetCategory.MOVING_PROP,
+      ToonAssetCategory.STATIC_PROP,
+    )
   }
 
   Column(
@@ -341,31 +357,176 @@ fun AssetsScreen(
       .padding(12.dp),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
-    // Quick pointer to Tab 2 File Importer
+    // AI Asset Studio Card (Image + Prompt -> Organic Rig Character / 3D Location Set / Prop)
     Surface(
       shape = RoundedCornerShape(16.dp),
       color = ToonSurface,
-      border = BorderStroke(1.dp, ToonOutline),
+      border = BorderStroke(1.dp, ToonPrimary.copy(alpha = 0.45f)),
       modifier = Modifier.fillMaxWidth(),
     ) {
-      Row(
-        modifier = Modifier.padding(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-      ) {
-        Column(modifier = Modifier.weight(1f)) {
-          Text("Modular Studio Assets", color = ToonText, style = MaterialTheme.typography.titleSmall)
+      Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = "AI Asset Studio (Gambar + Prompt)",
+              color = ToonText,
+              style = MaterialTheme.typography.titleMedium,
+            )
+            Text(
+              text = "Unggah gambar referensi + deskripsi detail untuk membuat Karakter Rig Organik, Set Lokasi 3D, atau Objek.",
+              color = ToonTextMuted,
+              fontSize = 11.sp,
+            )
+          }
+        }
+
+        // Category selector for AI asset generation
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+          aiAssetCategories.forEach { cat ->
+            FilterChip(
+              selected = uiState.assetGenCategory == cat,
+              onClick = { onSelectGenCategory(cat) },
+              label = { Text(cat.label, fontSize = 11.5.sp) },
+              colors = FilterChipDefaults.filterChipColors(
+                selectedContainerColor = ToonPrimary,
+                selectedLabelColor = Color.White,
+              ),
+              modifier = Modifier.testTag("asset_gen_cat_${cat.name.lowercase()}"),
+            )
+          }
+        }
+
+        OutlinedTextField(
+          value = uiState.assetGenName,
+          onValueChange = onGenNameChange,
+          label = { Text("Nama Aset (Opsional)") },
+          placeholder = { Text("Misal: Kucing Petualang / Pasar Malam") },
+          singleLine = true,
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("asset_gen_name_input"),
+        )
+
+        // Attach Reference Image Row
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          OutlinedButton(
+            onClick = onAttachRefImage,
+            modifier = Modifier
+              .weight(1f)
+              .height(48.dp)
+              .testTag("btn_asset_ref_image"),
+          ) {
+            Icon(Icons.Filled.FileOpen, contentDescription = null, tint = ToonCyan, modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+              text = if (uiState.assetGenRefImageName.isBlank()) {
+                "Lampirkan Gambar Referensi"
+              } else {
+                "Ref: ${uiState.assetGenRefImageName}"
+              },
+              color = ToonCyan,
+              fontSize = 12.sp,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+          if (uiState.assetGenRefImageName.isNotBlank()) {
+            IconButton(
+              onClick = onClearRefImage,
+              modifier = Modifier
+                .size(48.dp)
+                .testTag("btn_clear_asset_ref"),
+            ) {
+              Icon(Icons.Filled.Close, contentDescription = "Hapus Gambar Referensi", tint = ToonPink)
+            }
+          }
+        }
+
+        // Detailed Prompt Box (max 3000 chars)
+        OutlinedTextField(
+          value = uiState.assetGenPrompt,
+          onValueChange = onGenPromptChange,
+          label = { Text("Detail Bentuk, Gerak, Mimik / Suasana (${uiState.assetGenPrompt.length} / 3000)") },
+          placeholder = {
+            Text(
+              "Contoh: Anak bertopi merah dengan syal biru, berkedip, keringat ketakutan saat berlari; atau set jalan setapak desa menuju kota senja...",
+              fontSize = 12.sp,
+            )
+          },
+          minLines = 3,
+          maxLines = 6,
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("asset_gen_prompt_input"),
+        )
+
+        Button(
+          onClick = onGenerateAiAsset,
+          enabled = !uiState.isAssetGenBusy && (uiState.assetGenPrompt.isNotBlank() || uiState.assetGenRefImageName.isNotBlank()),
+          colors = ButtonDefaults.buttonColors(containerColor = ToonPrimary),
+          shape = RoundedCornerShape(12.dp),
+          modifier = Modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .testTag("btn_generate_ai_asset"),
+        ) {
           Text(
-            text = "Characters, Location Sets, Moving Objects (Motor/Mobil) & Static Props.",
-            color = ToonTextMuted,
-            fontSize = 11.sp,
+            text = if (uiState.isAssetGenBusy) "Generating AI Asset…" else "Generate Asset (AI Vision)",
+            color = Color.White,
+            fontWeight = FontWeight.Bold,
           )
         }
-        Spacer(modifier = Modifier.width(8.dp))
-        OutlinedButton(onClick = onOpenImportTab, modifier = Modifier.height(44.dp)) {
-          Icon(Icons.Filled.FileOpen, contentDescription = null, tint = ToonCyan, modifier = Modifier.size(16.dp))
-          Spacer(modifier = Modifier.width(4.dp))
-          Text("Import (Tab 2)", color = ToonCyan, fontSize = 11.5.sp)
+
+        if (uiState.isAssetGenBusy) {
+          LinearProgressIndicator(
+            color = ToonPrimaryLight,
+            trackColor = ToonOutline,
+            modifier = Modifier.fillMaxWidth(),
+          )
+        }
+
+        HorizontalDivider(color = ToonOutline)
+
+        // Quick PNG & Nodes Imports
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          OutlinedButton(
+            onClick = onImportCharacterPng,
+            modifier = Modifier
+              .weight(1f)
+              .height(48.dp)
+              .testTag("btn_assets_import_char_png"),
+          ) {
+            Text("Char PNG", color = ToonText, fontSize = 11.5.sp, maxLines = 1)
+          }
+          OutlinedButton(
+            onClick = onImportBackgroundPng,
+            modifier = Modifier
+              .weight(1f)
+              .height(48.dp)
+              .testTag("btn_assets_import_bg_png"),
+          ) {
+            Text("BG PNG", color = ToonText, fontSize = 11.5.sp, maxLines = 1)
+          }
+          OutlinedButton(
+            onClick = onOpenImportTab,
+            modifier = Modifier
+              .weight(1f)
+              .height(48.dp)
+              .testTag("btn_assets_open_nodes"),
+          ) {
+            Text("Nodes", color = ToonCyan, fontSize = 11.5.sp, maxLines = 1)
+          }
         }
       }
     }
@@ -414,9 +575,9 @@ fun AssetsScreen(
                   if (!asset.isStarter) {
                     IconButton(
                       onClick = { onDeleteAsset(asset.id) },
-                      modifier = Modifier.align(Alignment.TopEnd).size(28.dp),
+                      modifier = Modifier.align(Alignment.TopEnd).size(36.dp),
                     ) {
-                      Icon(Icons.Filled.Close, contentDescription = "Delete Asset", tint = Color.White, modifier = Modifier.size(15.dp))
+                      Icon(Icons.Filled.Close, contentDescription = "Delete Asset", tint = Color.White, modifier = Modifier.size(16.dp))
                     }
                   }
                 }
@@ -446,6 +607,7 @@ fun AssetsScreen(
   }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ExportScreen(
   uiState: StudioUiState,
@@ -459,6 +621,17 @@ fun ExportScreen(
   onSaveToMovies: (Uri, String) -> Unit,
   onImportAudio: () -> Unit,
   onClearAudio: () -> Unit,
+  onImportFileForRender: () -> Unit,
+  onExportToonProj: () -> Unit,
+  onExportJson: () -> Unit,
+  onSelectSourceType: (AnimationSourceType) -> Unit,
+  onSelectResolution: (com.example.render.VideoResolution) -> Unit,
+  onSelectFps: (com.example.render.FpsOption) -> Unit,
+  onSelectRenderMode: (com.example.render.RenderMode) -> Unit,
+  onSelectSsaa: (com.example.render.SsaaOption) -> Unit,
+  onDurationChanged: (String) -> Unit,
+  onDurationCommit: () -> Unit,
+  onSelectLottieBg: (com.example.render.LottieBgOption) -> Unit,
 ) {
   val scrollState = rememberScrollState()
   val isRendering = renderPhase is RenderPhase.Preparing ||
@@ -474,6 +647,198 @@ fun ExportScreen(
       .padding(12.dp),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
+    // Card 1: Direct File Import for Rendering + Audio Track
+    Surface(
+      shape = RoundedCornerShape(16.dp),
+      color = ToonSurface,
+      border = BorderStroke(1.dp, ToonPrimary.copy(alpha = 0.45f)),
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          Icon(Icons.Filled.FileOpen, contentDescription = null, tint = ToonCyan, modifier = Modifier.size(20.dp))
+          Spacer(modifier = Modifier.width(8.dp))
+          Column(modifier = Modifier.weight(1f)) {
+            Text("Import File untuk Render", color = ToonText, style = MaterialTheme.typography.titleMedium)
+            Text(
+              text = "Mendukung .toonproj, skrip Three.js (.js), Lottie (.json), dan PNG.",
+              color = ToonTextMuted,
+              fontSize = 11.sp,
+            )
+          }
+        }
+
+        Button(
+          onClick = onImportFileForRender,
+          colors = ButtonDefaults.buttonColors(containerColor = ToonSurfaceVariant),
+          border = BorderStroke(1.dp, ToonCyan.copy(alpha = 0.65f)),
+          shape = RoundedCornerShape(12.dp),
+          modifier = Modifier
+            .fillMaxWidth()
+            .height(50.dp)
+            .testTag("btn_render_import_file"),
+        ) {
+          Icon(Icons.Filled.FileOpen, contentDescription = null, tint = ToonCyan, modifier = Modifier.size(18.dp))
+          Spacer(modifier = Modifier.width(8.dp))
+          Text("Import File (.toonproj / .js / Lottie / JSON)", color = ToonCyan, fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp)
+        }
+
+        Text("Engine Target:", color = ToonTextMuted, fontSize = 11.5.sp)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+          AnimationSourceType.entries.forEach { src ->
+            FilterChip(
+              selected = uiState.sourceType == src,
+              onClick = { onSelectSourceType(src) },
+              label = { Text(src.label, fontSize = 11.sp) },
+              colors = FilterChipDefaults.filterChipColors(
+                selectedContainerColor = ToonPrimary,
+                selectedLabelColor = Color.White,
+              ),
+              modifier = Modifier.testTag("render_engine_chip_${src.name.lowercase()}"),
+            )
+          }
+        }
+
+        HorizontalDivider(color = ToonOutline)
+
+        ExportSpecRow(
+          "Audio Track",
+          if (uiState.audioConfig.uri != null) uiState.audioConfig.displayName else "Silent (No Audio)",
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          OutlinedButton(
+            onClick = onImportAudio,
+            modifier = Modifier
+              .weight(1f)
+              .height(48.dp)
+              .testTag("btn_render_attach_audio"),
+          ) {
+            Text("Attach Audio", color = ToonCyan)
+          }
+          if (uiState.audioConfig.uri != null) {
+            OutlinedButton(
+              onClick = onClearAudio,
+              modifier = Modifier
+                .height(48.dp)
+                .testTag("btn_render_clear_audio"),
+            ) {
+              Text("Clear Audio", color = ToonPink)
+            }
+          }
+        }
+      }
+    }
+
+    // Card 2: Inline Render Settings
+    Surface(
+      shape = RoundedCornerShape(16.dp),
+      color = ToonSurface,
+      border = BorderStroke(1.dp, ToonOutline),
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("Konfigurasi Render Video", color = ToonText, style = MaterialTheme.typography.titleSmall)
+
+        Text("Resolusi & Aspek", color = ToonTextMuted, fontSize = 11.5.sp)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+          com.example.render.VideoResolution.entries.forEach { res ->
+            FilterChip(
+              selected = uiState.resolution == res,
+              onClick = { onSelectResolution(res) },
+              label = { Text(res.shortLabel + " • " + res.aspectLabel, fontSize = 11.sp) },
+              colors = FilterChipDefaults.filterChipColors(
+                selectedContainerColor = ToonPrimary,
+                selectedLabelColor = Color.White,
+              ),
+            )
+          }
+        }
+
+        Text("Framerate (FPS)", color = ToonTextMuted, fontSize = 11.5.sp)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+          com.example.render.FpsOption.entries.forEach { fpsOpt ->
+            FilterChip(
+              selected = uiState.fpsOption == fpsOpt,
+              onClick = { onSelectFps(fpsOpt) },
+              label = { Text("${fpsOpt.fps} FPS", fontSize = 11.sp) },
+              colors = FilterChipDefaults.filterChipColors(
+                selectedContainerColor = ToonPrimary,
+                selectedLabelColor = Color.White,
+              ),
+            )
+          }
+        }
+
+        Text("Mode & Anti-Aliasing (SSAA)", color = ToonTextMuted, fontSize = 11.5.sp)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+          com.example.render.RenderMode.entries.forEach { mode ->
+            FilterChip(
+              selected = uiState.renderMode == mode,
+              onClick = { onSelectRenderMode(mode) },
+              label = { Text(mode.label, fontSize = 11.sp) },
+              colors = FilterChipDefaults.filterChipColors(
+                selectedContainerColor = ToonPrimary,
+                selectedLabelColor = Color.White,
+              ),
+            )
+          }
+          com.example.render.SsaaOption.entries.forEach { ssaa ->
+            FilterChip(
+              selected = uiState.ssaaOption == ssaa,
+              onClick = { onSelectSsaa(ssaa) },
+              label = { Text("SSAA ${ssaa.value}x", fontSize = 11.sp) },
+              colors = FilterChipDefaults.filterChipColors(
+                selectedContainerColor = ToonEmerald.copy(alpha = 0.25f),
+                selectedLabelColor = ToonEmerald,
+              ),
+            )
+          }
+        }
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          OutlinedTextField(
+            value = uiState.durationText,
+            onValueChange = onDurationChanged,
+            label = { Text("Durasi (detik, 3–180)") },
+            singleLine = true,
+            modifier = Modifier
+              .weight(1f)
+              .testTag("render_duration_input"),
+          )
+          OutlinedButton(
+            onClick = onDurationCommit,
+            modifier = Modifier
+              .height(52.dp)
+              .testTag("btn_apply_render_duration"),
+          ) {
+            Text("Terapkan", color = ToonCyan)
+          }
+        }
+
+        if (uiState.sourceType == AnimationSourceType.LOTTIE) {
+          Text("Latar Belakang Lottie", color = ToonTextMuted, fontSize = 11.5.sp)
+          FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            com.example.render.LottieBgOption.entries.forEach { bgOpt ->
+              FilterChip(
+                selected = uiState.lottieBg == bgOpt,
+                onClick = { onSelectLottieBg(bgOpt) },
+                label = { Text(bgOpt.label, fontSize = 11.sp) },
+                colors = FilterChipDefaults.filterChipColors(
+                  selectedContainerColor = ToonPrimary,
+                  selectedLabelColor = Color.White,
+                ),
+              )
+            }
+          }
+        }
+      }
+    }
+
+    // Card 3: MP4 Video Render & Project Bundle Export
     Surface(
       shape = RoundedCornerShape(16.dp),
       color = ToonSurface,
@@ -484,30 +849,15 @@ fun ExportScreen(
         Row(verticalAlignment = Alignment.CenterVertically) {
           Icon(Icons.Filled.VideoFile, contentDescription = null, tint = ToonPrimaryLight, modifier = Modifier.size(20.dp))
           Spacer(modifier = Modifier.width(8.dp))
-          Text("MP4 Video Export", color = ToonText, style = MaterialTheme.typography.titleMedium)
+          Text("Ekspor MP4 & File Proyek", color = ToonText, style = MaterialTheme.typography.titleMedium)
         }
         HorizontalDivider(color = ToonOutline)
         ExportSpecRow("Project", uiState.sceneSpec.title)
         ExportSpecRow("Engine", uiState.sourceType.label)
         ExportSpecRow("Resolution", uiState.resolution.label)
         ExportSpecRow("Framerate", uiState.fpsOption.label)
-        ExportSpecRow("Duration", "${uiState.durationSec} seconds (${uiState.durationSec * uiState.fpsOption.fps} frames)")
-        ExportSpecRow("Mode", uiState.renderMode.label)
-        ExportSpecRow(
-          "Audio Track",
-          if (uiState.audioConfig.uri != null) uiState.audioConfig.displayName else "Silent (No Audio)",
-        )
-
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          OutlinedButton(onClick = onImportAudio, modifier = Modifier.weight(1f).height(48.dp)) {
-            Text("Attach Audio", color = ToonCyan)
-          }
-          if (uiState.audioConfig.uri != null) {
-            OutlinedButton(onClick = onClearAudio, modifier = Modifier.height(48.dp)) {
-              Text("Clear Audio", color = ToonPink)
-            }
-          }
-        }
+        ExportSpecRow("Duration", "${uiState.durationSec} detik (${uiState.durationSec * uiState.fpsOption.fps} frames)")
+        ExportSpecRow("Mode / SSAA", "${uiState.renderMode.label} • ${uiState.ssaaOption.value}x")
 
         if (!isRendering) {
           Button(
@@ -527,6 +877,35 @@ fun ExportScreen(
             modifier = Modifier.fillMaxWidth().height(48.dp).testTag("btn_cancel_export"),
           ) {
             Text("Cancel Render", color = ToonError)
+          }
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          OutlinedButton(
+            onClick = onExportToonProj,
+            modifier = Modifier
+              .weight(1f)
+              .height(48.dp)
+              .testTag("btn_render_export_toonproj"),
+          ) {
+            Icon(Icons.Filled.IosShare, contentDescription = null, tint = ToonEmerald, modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.width(5.dp))
+            Text("Export .toonproj", color = ToonEmerald, fontSize = 12.sp)
+          }
+          OutlinedButton(
+            onClick = onExportJson,
+            modifier = Modifier
+              .weight(1f)
+              .height(48.dp)
+              .testTag("btn_render_export_json"),
+          ) {
+            Icon(Icons.Filled.Code, contentDescription = null, tint = ToonAmber, modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.width(5.dp))
+            Text(
+              text = if (uiState.sourceType == AnimationSourceType.THREEJS_SCRIPT) "Export .js" else "Export JSON",
+              color = ToonAmber,
+              fontSize = 12.sp,
+            )
           }
         }
       }

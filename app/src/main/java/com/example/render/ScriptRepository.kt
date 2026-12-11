@@ -1,6 +1,8 @@
 package com.example.render
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -8,6 +10,7 @@ import android.util.Base64
 import com.example.tts.WavAudioUtils
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.UUID
 
@@ -268,6 +271,8 @@ class ScriptRepository(private val context: Context) {
               fxType = obj.optString("fxType", ""),
               lottieJson = obj.optString("lottieJson", ""),
               codeCallHint = obj.optString("codeCallHint", ""),
+              customSpecJson = obj.optString("customSpecJson", ""),
+              accentHex = obj.optString("accentHex", ""),
             )
           )
         }
@@ -332,10 +337,30 @@ class ScriptRepository(private val context: Context) {
           put("fxType", item.fxType)
           put("lottieJson", item.lottieJson)
           put("codeCallHint", item.codeCallHint)
+          put("customSpecJson", item.customSpecJson)
+          put("accentHex", item.accentHex)
         }
       )
     }
     assetsMetaFile.writeText(arr.toString())
+  }
+
+  fun buildCustomCatalogJson(assets: List<ToonAssetItem> = getUserAssets()): String {
+    val arr = JSONArray()
+    assets.filter { it.customSpecJson.isNotBlank() }.forEach { item ->
+      runCatching {
+        val specObj = JSONObject(item.customSpecJson)
+        arr.put(
+          JSONObject().apply {
+            put("id", item.id)
+            put("name", item.name)
+            put("category", item.category.name)
+            put("spec", specObj)
+          }
+        )
+      }
+    }
+    return arr.toString()
   }
 
   fun exportToonProjectBundle(project: ToonProjectFile): String {
@@ -351,7 +376,10 @@ class ScriptRepository(private val context: Context) {
         }
       }
     }
-    return project.copy(customPngAssetsBase64 = pngMap).toJsonString()
+    return project.copy(
+      customPngAssetsBase64 = pngMap,
+      customAssetCatalogJson = buildCustomCatalogJson(),
+    ).toJsonString()
   }
 
   fun restoreCustomPngsFromProject(project: ToonProjectFile) {
@@ -360,6 +388,36 @@ class ScriptRepository(private val context: Context) {
         runCatching {
           val bytes = Base64.decode(b64, Base64.DEFAULT)
           File(userAssetsDir, fileName).writeBytes(bytes)
+        }
+      }
+    }
+    if (project.customAssetCatalogJson.isNotBlank()) {
+      runCatching {
+        val arr = JSONArray(project.customAssetCatalogJson)
+        for (i in 0 until arr.length()) {
+          val obj = arr.getJSONObject(i)
+          val id = obj.optString("id")
+          val name = obj.optString("name")
+          val cat = ToonAssetCategory.entries.firstOrNull { it.name == obj.optString("category") }
+            ?: ToonAssetCategory.CHARACTER
+          val spec = obj.optJSONObject("spec")?.toString().orEmpty()
+          if (id.isNotBlank() && spec.isNotBlank()) {
+            saveCustomAssetItem(
+              ToonAssetItem(
+                id = id,
+                name = name.ifBlank { id },
+                category = cat,
+                isStarter = false,
+                codeCallHint = when (cat) {
+                  ToonAssetCategory.CHARACTER -> """ToonAssets.createCharacter("$id")"""
+                  ToonAssetCategory.BACKGROUND -> """ToonAssets.createSet("$id")"""
+                  ToonAssetCategory.MOVING_PROP -> """ToonAssets.createMovingProp("$id")"""
+                  else -> """ToonAssets.createStaticProp("$id")"""
+                },
+                customSpecJson = spec,
+              ),
+            )
+          }
         }
       }
     }
@@ -517,6 +575,38 @@ class ScriptRepository(private val context: Context) {
     val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
       ?: throw IllegalStateException("Tidak dapat membaca file yang dipilih.")
     return bytes to displayName
+  }
+
+  fun readCompressedReferenceImage(uri: Uri, maxDim: Int = 1024): Triple<ByteArray, String, String> {
+    val (rawBytes, rawName) = readBytesAndNameFromUri(uri)
+    val label = rawName?.ifBlank { "Reference Image" } ?: "Reference Image"
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+      throw IllegalStateException("File gambar tidak dapat dibaca. Gunakan PNG, JPG, atau WebP.")
+    }
+    var sample = 1
+    while (bounds.outWidth / sample > maxDim * 2 || bounds.outHeight / sample > maxDim * 2) {
+      sample *= 2
+    }
+    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+    val decoded = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, opts)
+      ?: throw IllegalStateException("Gagal memproses gambar referensi.")
+    val maxSide = maxOf(decoded.width, decoded.height)
+    val scaled = if (maxSide > maxDim) {
+      val ratio = maxDim.toFloat() / maxSide.toFloat()
+      val w = (decoded.width * ratio).toInt().coerceAtLeast(1)
+      val h = (decoded.height * ratio).toInt().coerceAtLeast(1)
+      Bitmap.createScaledBitmap(decoded, w, h, true).also {
+        if (it !== decoded) decoded.recycle()
+      }
+    } else {
+      decoded
+    }
+    val out = ByteArrayOutputStream()
+    scaled.compress(Bitmap.CompressFormat.JPEG, 86, out)
+    scaled.recycle()
+    return Triple(out.toByteArray(), "image/jpeg", label)
   }
 
   fun writeTextToUri(uri: Uri, text: String) {

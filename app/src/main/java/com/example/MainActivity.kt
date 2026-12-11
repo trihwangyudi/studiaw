@@ -126,9 +126,21 @@ private fun ToonForgeApp(viewModel: StudioViewModel) {
     contract = ActivityResultContracts.PickVisualMedia(),
   ) { uri -> uri?.let { viewModel.importPngFromUri(it, asBackground = true) } }
 
+  val pickSceneRefLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.PickVisualMedia(),
+  ) { uri -> uri?.let { viewModel.attachSceneRefImage(it) } }
+
+  val pickAssetRefLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.PickVisualMedia(),
+  ) { uri -> uri?.let { viewModel.attachAssetRefImage(it) } }
+
   val importAnyFileLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.OpenDocument(),
   ) { uri -> uri?.let { viewModel.importAnyFileFromUri(it) } }
+
+  val importRenderFileLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocument(),
+  ) { uri -> uri?.let { viewModel.importAnyFileFromUri(it, stayOnRenderTab = true) } }
 
   val importLottieLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.OpenDocument(),
@@ -260,6 +272,26 @@ private fun ToonForgeApp(viewModel: StudioViewModel) {
           },
           onDeleteAsset = { viewModel.deleteUserAsset(it) },
           onOpenImportTab = { viewModel.selectTopTab(TopStudioTab.NODES) },
+          onSelectGenCategory = { viewModel.selectAssetGenCategory(it) },
+          onGenNameChange = { viewModel.updateAssetGenName(it) },
+          onGenPromptChange = { viewModel.updateAssetGenPrompt(it) },
+          onAttachRefImage = {
+            pickAssetRefLauncher.launch(
+              PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+            )
+          },
+          onClearRefImage = { viewModel.clearAssetRefImage() },
+          onGenerateAiAsset = { viewModel.generateCustomAssetWithAi() },
+          onImportCharacterPng = {
+            pickCharacterPngLauncher.launch(
+              PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+            )
+          },
+          onImportBackgroundPng = {
+            pickBackgroundPngLauncher.launch(
+              PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+            )
+          },
         )
         BottomNavTab.EXPORT -> ExportScreen(
           uiState = uiState,
@@ -296,6 +328,24 @@ private fun ToonForgeApp(viewModel: StudioViewModel) {
           onSaveToMovies = { uri, name -> viewModel.saveVideoToMovies(uri, name) },
           onImportAudio = { importAudioLauncher.launch(arrayOf("audio/*")) },
           onClearAudio = { viewModel.clearAudio() },
+          onImportFileForRender = { importRenderFileLauncher.launch(arrayOf("*/*")) },
+          onExportToonProj = launchExportToonProj,
+          onExportJson = {
+            val fname = when (uiState.sourceType) {
+              AnimationSourceType.LOTTIE -> "animasi_lottie.json"
+              AnimationSourceType.THREEJS_SCRIPT -> "ghibli_scene.js"
+              AnimationSourceType.THREEJS_2D -> "toonforge_scene.json"
+            }
+            exportJsonLauncher.launch(fname)
+          },
+          onSelectSourceType = { viewModel.setSourceType(it) },
+          onSelectResolution = { viewModel.setResolution(it) },
+          onSelectFps = { viewModel.setFps(it) },
+          onSelectRenderMode = { viewModel.setRenderMode(it) },
+          onSelectSsaa = { viewModel.setSsaa(it) },
+          onDurationChanged = { viewModel.setDurationText(it) },
+          onDurationCommit = { viewModel.commitDurationAndRun() },
+          onSelectLottieBg = { viewModel.setLottieBg(it) },
         )
         BottomNavTab.CREATE -> when (uiState.topTab) {
           TopStudioTab.CREATE -> CreateScreen(
@@ -329,6 +379,12 @@ private fun ToonForgeApp(viewModel: StudioViewModel) {
             onImportLottie = { importLottieLauncher.launch(arrayOf("application/json", "text/*", "*/*")) },
             onSynthesizeTts = { viewModel.synthesizeTtsToTimeline() },
             onUpdateTtsText = { viewModel.updateTtsSpeechParams(text = it) },
+            onAttachSceneRefImage = {
+              pickSceneRefLauncher.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+              )
+            },
+            onClearSceneRefImage = { viewModel.clearSceneRefImage() },
           )
           TopStudioTab.NODES -> NodesScreen(
             uiState = uiState,

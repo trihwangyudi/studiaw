@@ -442,6 +442,14 @@
   }
 
   window.AndroidStudio = {
+    registerCustomAssets(catalogJson) {
+      try {
+        if (window.ToonAssets && window.ToonAssets.registerCustomAssets) {
+          window.ToonAssets.registerCustomAssets(catalogJson);
+        }
+      } catch (e) {}
+    },
+
     loadAndRunScript(code, w, h, ssaa, dur, fps, isPreview) {
       if (!initRenderer()) return false;
       playing = false;
@@ -544,20 +552,22 @@
         scene.add(hemi, sun);
 
         const bgId = String(spec.backgroundAssetId || "");
-        const use3dSet = bgId.includes("city") || bgId.includes("hill") || bgId.includes("set_") || bgId.includes("3d");
+        const hasCustomSet = !!(window.ToonAssets && window.ToonAssets.hasCustomAsset && window.ToonAssets.hasCustomAsset(bgId));
+        const use3dSet = hasCustomSet || bgId.includes("city") || bgId.includes("hill") || bgId.includes("set_") || bgId.includes("3d");
         let activeSet = null;
         const bgGroup = new THREE.Group();
         let bgMesh = null;
         let bgMat = null;
 
         if (use3dSet && window.ToonAssets) {
+          activeSet = window.ToonAssets.createSet(bgId);
           if (window.GhibliEngine) {
-            window.GhibliEngine.createSkyDome(scene, {
+            const sc = activeSet && activeSet.skyConfig;
+            window.GhibliEngine.createSkyDome(scene, sc || {
               zenithColor: bgId.includes("city") ? 0x1e293b : 0x2682c4,
               horizonColor: bgId.includes("city") ? 0xf59e0b : 0x9ad6ec
             });
           }
-          activeSet = window.ToonAssets.createSet(bgId);
           activeSet.group.position.set(0, -1.15, -0.4);
           scene.add(activeSet.group);
         } else {
@@ -593,11 +603,12 @@
         shadowMesh.position.set(0, -1.16, -0.3);
         scene.add(shadowMesh);
 
-        // 2. Character Layer (PNG Sprite OR Hero Boy / Spirit Girl 3D Rig OR Wolf Rig)
+        // 2. Character Layer (PNG Sprite OR Custom DNA Rig OR Hero Boy / Spirit Girl 3D Rig OR Wolf Rig)
         let customSpriteMesh = null;
         let wolfRig = null;
         let organicCharRig = null;
         const charId = String(spec.characterAssetId || "starter_creature_01");
+        const hasCustomChar = !!(window.ToonAssets && window.ToonAssets.hasCustomAsset && window.ToonAssets.hasCustomAsset(charId));
         const isCustomSprite = spec.characterMode === "sprite" && !!spec.characterUrl;
         if (isCustomSprite) {
           const spTex = loadTextureCached(spec.characterUrl, (loaded) => {
@@ -610,7 +621,7 @@
           customSpriteMesh = new THREE.Mesh(new THREE.PlaneGeometry(2.1, 2.1), spMat);
           customSpriteMesh.position.set(0, -0.22, 0.1);
           scene.add(customSpriteMesh);
-        } else if ((charId.includes("hero") || charId.includes("spirit")) && window.ToonAssets) {
+        } else if ((hasCustomChar || spec.characterMode === "custom_dna" || charId.includes("hero") || charId.includes("spirit")) && window.ToonAssets) {
           organicCharRig = window.ToonAssets.createCharacter(charId);
           organicCharRig.root.position.set(0, -1.15, 0.3);
           organicCharRig.root.scale.setScalar(1.35);

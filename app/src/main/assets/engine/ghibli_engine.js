@@ -657,10 +657,549 @@
     };
   }
 
-  // ---- Modular Callable Assets (Characters, Sets, Moving Props, Static Props) ----
+  // ---- Modular Callable Assets & Dynamic AI DNA Registry ----
+  const customCatalog = new Map();
+
+  function parseHexColor(val, fallback) {
+    if (typeof val === "number" && !isNaN(val)) return val;
+    if (typeof val === "string") {
+      const cleaned = val.trim().replace(/^#/, "").replace(/^0x/i, "");
+      if (/^[0-9a-fA-F]{6}$/.test(cleaned)) {
+        return parseInt(cleaned, 16);
+      }
+    }
+    return fallback;
+  }
+
+  function colorIntToCss(col) {
+    return "#" + ("000000" + (col & 0xffffff).toString(16)).slice(-6);
+  }
+
+  function createCustomCharacter(dnaInput, opts) {
+    const dna = Object.assign({}, dnaInput || {}, opts || {});
+    const pal = dna.palette || {};
+    const prop = dna.proportions || {};
+    const det = dna.details || {};
+
+    const bodyType = String(dna.bodyType || "humanoid").toLowerCase();
+    const primaryCol = parseHexColor(pal.primary, 0x3b82f6);
+    const secondaryCol = parseHexColor(pal.secondary, 0x1e293b);
+    const accentCol = parseHexColor(pal.accent, 0xf59e0b);
+    const skinCol = parseHexColor(pal.skin, 0xf6c59a);
+    const hairCol = parseHexColor(pal.hair, 0x2a211d);
+    const eyeCol = parseHexColor(pal.eyes, 0x1f2937);
+    const outlineCol = parseHexColor(pal.outline, 0x141622);
+
+    const headScale = clamp(Number(prop.headScale || 1.0), 0.7, 1.65);
+    const torsoH = clamp(Number(prop.torsoHeight || 1.0), 0.65, 1.4);
+    const torsoW = clamp(Number(prop.torsoWidth || 1.0), 0.7, 1.5);
+    const earType = String(prop.earType || "human").toLowerCase();
+    const tailType = String(prop.tailType || "none").toLowerCase();
+    const headwear = String(prop.headwear || "none").toLowerCase();
+
+    if (bodyType.includes("quad") || bodyType.includes("animal") || bodyType.includes("wolf") || bodyType.includes("cat_4")) {
+      const root = new THREE.Group();
+      const bodyGroup = new THREE.Group();
+      root.add(bodyGroup);
+      const furMat = createGhibliMaterial({ color: primaryCol });
+      const bellyMat = createGhibliMaterial({ color: secondaryCol });
+      const accentMat = createGhibliMaterial({ color: accentCol });
+      const noseMat = createGhibliMaterial({ color: outlineCol });
+      const eyeWMat = track(new THREE.MeshBasicMaterial({ color: 0xffffff }));
+      const pupilMat = track(new THREE.MeshBasicMaterial({ color: eyeCol }));
+      const sweatMat = track(new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
+
+      const torso = new THREE.Mesh(track(new THREE.SphereGeometry(0.32, 14, 12)), furMat);
+      torso.scale.set(0.92 * torsoW, 0.85 * torsoH, 1.35);
+      torso.position.set(0, 0.42, 0);
+      addInkOutline(torso, 0.022, outlineCol);
+
+      const ruff = new THREE.Mesh(track(new THREE.SphereGeometry(0.23, 12, 10)), bellyMat);
+      ruff.position.set(0, 0.44, 0.28);
+      ruff.scale.set(1.05, 0.92, 0.85);
+
+      const tailGroup = new THREE.Group();
+      tailGroup.position.set(0, 0.52, -0.38);
+      if (tailType !== "none") {
+        const tailBase = new THREE.Mesh(track(new THREE.ConeGeometry(0.13, 0.48, 10)), furMat);
+        tailBase.rotation.x = -0.65;
+        tailBase.position.set(0, 0.16, -0.14);
+        const tailTip = new THREE.Mesh(track(new THREE.SphereGeometry(0.12, 10, 8)), bellyMat);
+        tailTip.position.set(0, 0.34, -0.28);
+        tailGroup.add(tailBase, tailTip);
+      }
+
+      const legGeo = track(new THREE.CylinderGeometry(0.075, 0.06, 0.34, 8));
+      legGeo.translate(0, -0.17, 0);
+      function mkLeg(x, z) {
+        const g = new THREE.Group();
+        g.position.set(x, 0.36, z);
+        g.add(new THREE.Mesh(legGeo, furMat));
+        const paw = new THREE.Mesh(track(new THREE.SphereGeometry(0.075, 8, 8)), bellyMat);
+        paw.position.set(0, -0.33, 0.03);
+        g.add(paw);
+        return g;
+      }
+      const legFL = mkLeg(-0.15, 0.24), legFR = mkLeg(0.15, 0.24);
+      const legBL = mkLeg(-0.15, -0.22), legBR = mkLeg(0.15, -0.22);
+
+      const head = new THREE.Group();
+      head.position.set(0, 0.72, 0.32);
+      head.scale.setScalar(headScale);
+      const skull = new THREE.Mesh(track(new THREE.SphereGeometry(0.27, 16, 14)), furMat);
+      addInkOutline(skull, 0.02, outlineCol);
+      const snout = new THREE.Mesh(track(new THREE.SphereGeometry(0.15, 12, 10)), bellyMat);
+      snout.position.set(0, -0.06, 0.18);
+      snout.scale.set(1.15, 0.85, 1.0);
+      const nose = new THREE.Mesh(track(new THREE.SphereGeometry(0.04, 8, 8)), noseMat);
+      nose.position.set(0, -0.02, 0.31);
+
+      const earLen = earType.includes("bunny") ? 0.38 : 0.24;
+      const earGeo = track(new THREE.ConeGeometry(0.09, earLen, 8));
+      const lEar = new THREE.Mesh(earGeo, furMat); lEar.position.set(-0.14, 0.24 + earLen * 0.2, -0.02); lEar.rotation.z = 0.22;
+      const rEar = new THREE.Mesh(earGeo, furMat); rEar.position.set(0.14, 0.24 + earLen * 0.2, -0.02); rEar.rotation.z = -0.22;
+
+      const eGeo = track(new THREE.SphereGeometry(0.056, 10, 8));
+      const pGeo = track(new THREE.SphereGeometry(0.034, 8, 8));
+      const lEye = new THREE.Mesh(eGeo, eyeWMat); lEye.position.set(-0.11, 0.04, 0.22);
+      const rEye = new THREE.Mesh(eGeo, eyeWMat); rEye.position.set(0.11, 0.04, 0.22);
+      const lPupil = new THREE.Mesh(pGeo, pupilMat); lPupil.position.set(-0.11, 0.04, 0.265);
+      const rPupil = new THREE.Mesh(pGeo, pupilMat); rPupil.position.set(0.11, 0.04, 0.265);
+
+      const sweat = new THREE.Mesh(track(new THREE.ConeGeometry(0.032, 0.09, 6)), sweatMat);
+      sweat.position.set(-0.22, 0.14, 0.14);
+      sweat.visible = false;
+
+      if (prop.scarf) {
+        const sc = new THREE.Mesh(track(new THREE.TorusGeometry(0.22, 0.045, 8, 16)), accentMat);
+        sc.rotation.x = Math.PI / 2;
+        sc.position.set(0, 0.56, 0.22);
+        bodyGroup.add(sc);
+      }
+      if (headwear.includes("cap") || headwear.includes("hat")) {
+        const cap = new THREE.Mesh(track(new THREE.ConeGeometry(0.18, 0.18, 12)), accentMat);
+        cap.position.set(0, 0.30, 0);
+        head.add(cap);
+      }
+
+      head.add(skull, snout, nose, lEar, rEar, lEye, rEye, lPupil, rPupil, sweat);
+      bodyGroup.add(torso, ruff, tailGroup, legFL, legFR, legBL, legBR, head);
+
+      const headWorld = new THREE.Vector3();
+      return {
+        root,
+        update(t, st) {
+          const s = st || {};
+          const action = s.action || dna.defaultAction || "walk";
+          const em = s.emotion || dna.defaultEmotion || "happy";
+          const speed = action === "run" ? 11.0 : (action === "leap" ? 7.0 : (action === "idle" ? 2.5 : 5.5));
+          const stride = action === "idle" ? 0.05 : (action === "run" ? 0.68 : 0.42);
+          const phase = t * speed;
+          legFL.rotation.x = Math.sin(phase) * stride;
+          legBR.rotation.x = Math.sin(phase) * stride;
+          legFR.rotation.x = -Math.sin(phase) * stride;
+          legBL.rotation.x = -Math.sin(phase) * stride;
+          if (action === "leap") {
+            const hop = Math.max(0, Math.sin(phase * 0.7));
+            bodyGroup.position.y = hop * 0.45;
+            bodyGroup.rotation.x = -hop * 0.18;
+          } else {
+            bodyGroup.position.y = Math.abs(Math.sin(phase)) * 0.07;
+            bodyGroup.rotation.x = Math.sin(phase * 2) * 0.04;
+          }
+          tailGroup.rotation.y = Math.sin(t * 6.5) * 0.35;
+          head.rotation.y = s.headYaw || Math.sin(t * 1.4) * 0.12;
+          head.rotation.x = s.headPitch || Math.sin(t * 2.1) * 0.05;
+          const blink = ((t % 3.6) > 3.45) ? 0.15 : 1.0;
+          lEye.scale.y = rEye.scale.y = blink;
+          lPupil.scale.y = rPupil.scale.y = blink;
+          sweat.visible = em === "scared";
+          if (sweat.visible) sweat.position.y = 0.14 - ((t * 0.7) % 0.08);
+        },
+        getHeadWorldPosition(out) {
+          head.getWorldPosition(headWorld);
+          if (out) out.copy(headWorld);
+          return headWorld;
+        }
+      };
+    }
+
+    // Humanoid or Chibi / Creature Biped Rig with full articulation & facial expressions
+    const isChibi = bodyType.includes("chibi") || bodyType.includes("spirit") || bodyType.includes("creature");
+    const root = new THREE.Group();
+    const bodyPivot = new THREE.Group();
+    root.add(bodyPivot);
+
+    const skinMat = createGhibliMaterial({ color: skinCol });
+    const hairMat = createGhibliMaterial({ color: hairCol });
+    const shirtMat = createGhibliMaterial({ color: primaryCol });
+    const pantsMat = createGhibliMaterial({ color: secondaryCol });
+    const accentMat = createGhibliMaterial({ color: accentCol });
+    const shoeMat = createGhibliMaterial({ color: outlineCol });
+    const eyeWhiteMat = track(new THREE.MeshBasicMaterial({ color: 0xffffff }));
+    const eyePupilMat = track(new THREE.MeshBasicMaterial({ color: eyeCol }));
+    const blushMat = track(new THREE.MeshBasicMaterial({ color: 0xf472b6, transparent: true, opacity: 0.45 }));
+    const sweatMat = track(new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.92 }));
+
+    const legLen = isChibi ? 0.28 : 0.44;
+    const legGeo = track(new THREE.CylinderGeometry(0.062, 0.052, legLen, 10));
+    legGeo.translate(0, -legLen * 0.5, 0);
+    const shoeGeo = track(new THREE.BoxGeometry(0.11, 0.08, 0.18));
+
+    const leftLeg = new THREE.Group();
+    leftLeg.position.set(-0.09, legLen + 0.02, 0);
+    leftLeg.add(new THREE.Mesh(legGeo, pantsMat));
+    const lShoe = new THREE.Mesh(shoeGeo, shoeMat); lShoe.position.set(0, -legLen, 0.03);
+    leftLeg.add(lShoe);
+
+    const rightLeg = new THREE.Group();
+    rightLeg.position.set(0.09, legLen + 0.02, 0);
+    rightLeg.add(new THREE.Mesh(legGeo, pantsMat));
+    const rShoe = new THREE.Mesh(shoeGeo, shoeMat); rShoe.position.set(0, -legLen, 0.03);
+    rightLeg.add(rShoe);
+
+    const actualTorsoH = (isChibi ? 0.34 : 0.44) * torsoH;
+    const torsoY = legLen + actualTorsoH * 0.5;
+    const torso = new THREE.Mesh(
+      track(new THREE.CylinderGeometry(0.14 * torsoW, 0.165 * torsoW, actualTorsoH, 12)),
+      shirtMat
+    );
+    torso.position.set(0, torsoY, 0);
+    addInkOutline(torso, 0.02, outlineCol);
+
+    let scarfTail = null;
+    if (prop.scarf || tailType === "cape") {
+      const scarf = new THREE.Mesh(track(new THREE.TorusGeometry(0.135 * torsoW, 0.04, 8, 16)), accentMat);
+      scarf.rotation.x = Math.PI / 2;
+      scarf.position.set(0, legLen + actualTorsoH, 0);
+      scarfTail = new THREE.Mesh(track(new THREE.BoxGeometry(0.09, 0.36, 0.03)), accentMat);
+      scarfTail.position.set(0, -0.16, -0.15);
+      scarf.add(scarfTail);
+      bodyPivot.add(scarf);
+    }
+
+    if (prop.backpack) {
+      const pack = new THREE.Mesh(track(new THREE.BoxGeometry(0.22, 0.26, 0.13)), accentMat);
+      pack.position.set(0, torsoY + 0.02, -0.17);
+      addInkOutline(pack, 0.015, outlineCol);
+      bodyPivot.add(pack);
+    }
+
+    let tailGroup = null;
+    if (tailType === "fluffy" || tailType === "thin") {
+      tailGroup = new THREE.Group();
+      tailGroup.position.set(0, legLen + 0.06, -0.14);
+      const tMesh = new THREE.Mesh(
+        track(new THREE.ConeGeometry(tailType === "fluffy" ? 0.09 : 0.04, 0.38, 8)),
+        shirtMat
+      );
+      tMesh.rotation.x = -0.9;
+      tMesh.position.set(0, 0.08, -0.15);
+      tailGroup.add(tMesh);
+      bodyPivot.add(tailGroup);
+    }
+
+    const armLen = isChibi ? 0.26 : 0.36;
+    const armGeo = track(new THREE.CylinderGeometry(0.045, 0.038, armLen, 8));
+    armGeo.translate(0, -armLen * 0.45, 0);
+    const shoulderY = legLen + actualTorsoH - 0.04;
+    const armX = 0.185 * torsoW;
+
+    const leftArm = new THREE.Group();
+    leftArm.position.set(-armX, shoulderY, 0);
+    leftArm.add(new THREE.Mesh(armGeo, shirtMat));
+    const lHand = new THREE.Mesh(track(new THREE.SphereGeometry(0.05, 8, 8)), skinMat);
+    lHand.position.set(0, -armLen + 0.02, 0);
+    leftArm.add(lHand);
+
+    const rightArm = new THREE.Group();
+    rightArm.position.set(armX, shoulderY, 0);
+    rightArm.add(new THREE.Mesh(armGeo, shirtMat));
+    const rHand = new THREE.Mesh(track(new THREE.SphereGeometry(0.05, 8, 8)), skinMat);
+    rHand.position.set(0, -armLen + 0.02, 0);
+    rightArm.add(rHand);
+
+    const headGroup = new THREE.Group();
+    const headBaseRadius = isChibi ? 0.22 : 0.195;
+    headGroup.position.set(0, legLen + actualTorsoH + headBaseRadius * headScale * 0.88, 0);
+    headGroup.scale.setScalar(headScale);
+
+    const headMesh = new THREE.Mesh(track(new THREE.SphereGeometry(headBaseRadius, 16, 14)), skinMat);
+    addInkOutline(headMesh, 0.02, outlineCol);
+    const hairDome = new THREE.Mesh(
+      track(new THREE.SphereGeometry(headBaseRadius * 1.07, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.64)),
+      hairMat
+    );
+    hairDome.position.set(0, 0.02, -0.015);
+
+    const eyeSize = det.eyeStyle === "round" ? 0.042 : 0.036;
+    const eyeGeo = track(new THREE.SphereGeometry(eyeSize, 8, 8));
+    const pupilGeo = track(new THREE.SphereGeometry(eyeSize * 0.58, 8, 8));
+    const lEye = new THREE.Mesh(eyeGeo, eyeWhiteMat); lEye.position.set(-0.07, 0.01, headBaseRadius * 0.84);
+    const rEye = new THREE.Mesh(eyeGeo, eyeWhiteMat); rEye.position.set(0.07, 0.01, headBaseRadius * 0.84);
+    const lPupil = new THREE.Mesh(pupilGeo, eyePupilMat); lPupil.position.set(-0.07, 0.01, headBaseRadius * 0.97);
+    const rPupil = new THREE.Mesh(pupilGeo, eyePupilMat); rPupil.position.set(0.07, 0.01, headBaseRadius * 0.97);
+
+    const browGeo = track(new THREE.BoxGeometry(0.07, 0.015, 0.015));
+    const lBrow = new THREE.Mesh(browGeo, hairMat); lBrow.position.set(-0.07, 0.068, headBaseRadius * 0.94);
+    const rBrow = new THREE.Mesh(browGeo, hairMat); rBrow.position.set(0.07, 0.068, headBaseRadius * 0.94);
+
+    const mouthMesh = new THREE.Mesh(track(new THREE.SphereGeometry(0.028, 8, 6)), track(new THREE.MeshBasicMaterial({ color: 0x993333 })));
+    mouthMesh.position.set(0, -0.068, headBaseRadius * 0.91);
+    mouthMesh.scale.set(1.2, 0.4, 0.5);
+
+    const blushL = new THREE.Mesh(track(new THREE.SphereGeometry(0.03, 6, 6)), blushMat); blushL.position.set(-0.11, -0.035, headBaseRadius * 0.82);
+    const blushR = new THREE.Mesh(track(new THREE.SphereGeometry(0.03, 6, 6)), blushMat); blushR.position.set(0.11, -0.035, headBaseRadius * 0.82);
+
+    const sweatDrop = new THREE.Mesh(track(new THREE.ConeGeometry(0.026, 0.075, 6)), sweatMat);
+    sweatDrop.position.set(0.17, 0.08, 0.14);
+    sweatDrop.visible = false;
+
+    if (earType.includes("cat") || earType.includes("wolf") || earType.includes("bunny")) {
+      const eh = earType.includes("bunny") ? 0.28 : 0.16;
+      const eCone = track(new THREE.ConeGeometry(0.065, eh, 8));
+      const le = new THREE.Mesh(eCone, hairMat); le.position.set(-0.12, headBaseRadius + eh * 0.25, 0); le.rotation.z = 0.22;
+      const re = new THREE.Mesh(eCone, hairMat); re.position.set(0.12, headBaseRadius + eh * 0.25, 0); re.rotation.z = -0.22;
+      headGroup.add(le, re);
+    }
+
+    if (headwear.includes("cap") || headwear.includes("hat")) {
+      const brim = new THREE.Mesh(track(new THREE.CylinderGeometry(headBaseRadius * 1.15, headBaseRadius * 1.15, 0.025, 16)), accentMat);
+      brim.position.set(0, headBaseRadius * 0.65, 0.04);
+      const dome = new THREE.Mesh(track(new THREE.SphereGeometry(headBaseRadius * 0.92, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.5)), accentMat);
+      dome.position.set(0, headBaseRadius * 0.65, 0);
+      headGroup.add(brim, dome);
+    } else if (headwear.includes("halo")) {
+      const halo = new THREE.Mesh(track(new THREE.TorusGeometry(0.16, 0.02, 8, 20)), track(new THREE.MeshBasicMaterial({ color: 0xfef08a })));
+      halo.rotation.x = Math.PI / 2;
+      halo.position.set(0, headBaseRadius + 0.14, 0);
+      headGroup.add(halo);
+    } else if (headwear.includes("horn")) {
+      const hGeo = track(new THREE.ConeGeometry(0.045, 0.16, 8));
+      const lh = new THREE.Mesh(hGeo, accentMat); lh.position.set(-0.11, headBaseRadius + 0.05, 0.02); lh.rotation.z = 0.25;
+      const rh = new THREE.Mesh(hGeo, accentMat); rh.position.set(0.11, headBaseRadius + 0.05, 0.02); rh.rotation.z = -0.25;
+      headGroup.add(lh, rh);
+    }
+
+    if (prop.glasses) {
+      const rimMat = track(new THREE.MeshBasicMaterial({ color: outlineCol }));
+      const gL = new THREE.Mesh(track(new THREE.TorusGeometry(0.046, 0.008, 6, 14)), rimMat);
+      gL.position.set(-0.07, 0.01, headBaseRadius * 0.99);
+      const gR = new THREE.Mesh(track(new THREE.TorusGeometry(0.046, 0.008, 6, 14)), rimMat);
+      gR.position.set(0.07, 0.01, headBaseRadius * 0.99);
+      headGroup.add(gL, gR);
+    }
+
+    headGroup.add(headMesh, hairDome, lEye, rEye, lPupil, rPupil, lBrow, rBrow, mouthMesh, blushL, blushR, sweatDrop);
+    bodyPivot.add(leftLeg, rightLeg, torso, leftArm, rightArm, headGroup);
+
+    const headWorld = new THREE.Vector3();
+    return {
+      root,
+      update(t, st) {
+        const s = st || {};
+        const em = s.emotion || dna.defaultEmotion || "happy";
+        const action = s.action || dna.defaultAction || "walk";
+        const walkSpd = s.walkSpeed != null ? s.walkSpeed : (action === "run" ? 9.5 : (action === "walk" ? 5.0 : (action === "leap" ? 6.5 : 0)));
+        const blink = s.blink != null ? s.blink : ((t % 3.5 > 3.35) ? 1 : 0);
+        const wind = s.windStrength != null ? s.windStrength : 1.0;
+
+        if (action === "float") {
+          bodyPivot.position.y = 0.24 + Math.sin(t * 2.5) * 0.14;
+          leftLeg.rotation.x = 0.12 + Math.sin(t * 2.0) * 0.08;
+          rightLeg.rotation.x = -0.08 - Math.sin(t * 2.0) * 0.08;
+          leftArm.rotation.x = Math.sin(t * 1.8) * 0.18;
+          rightArm.rotation.x = -Math.sin(t * 1.8) * 0.18;
+        } else if (walkSpd > 0.1) {
+          const swing = Math.sin(t * walkSpd) * (action === "run" ? 0.72 : 0.44);
+          leftLeg.rotation.x = swing;
+          rightLeg.rotation.x = -swing;
+          leftArm.rotation.x = -swing * 0.8;
+          rightArm.rotation.x = swing * 0.8;
+          bodyPivot.position.y = action === "leap"
+            ? Math.max(0, Math.sin(t * walkSpd)) * 0.35
+            : Math.abs(Math.sin(t * walkSpd)) * (action === "run" ? 0.09 : 0.04);
+        } else {
+          bodyPivot.position.y = Math.sin(t * 2.2) * 0.015;
+          leftLeg.rotation.x = 0; rightLeg.rotation.x = 0;
+          leftArm.rotation.x = Math.sin(t * 1.6) * 0.06;
+          rightArm.rotation.x = -Math.sin(t * 1.6) * 0.06;
+        }
+
+        headGroup.rotation.y = s.headYaw || Math.sin(t * 0.9) * 0.1;
+        headGroup.rotation.x = s.headPitch || 0;
+        if (scarfTail) scarfTail.rotation.x = 0.28 + Math.sin(t * 4.5 * wind) * 0.22;
+        if (tailGroup) tailGroup.rotation.y = Math.sin(t * 5.2) * 0.32;
+
+        const eyeScaleY = Math.max(0.1, 1 - blink * 0.9);
+        lEye.scale.y = rEye.scale.y = eyeScaleY;
+        lPupil.scale.y = rPupil.scale.y = eyeScaleY;
+        sweatDrop.visible = em === "scared";
+
+        if (em === "angry") {
+          lBrow.rotation.z = -0.35; rBrow.rotation.z = 0.35;
+          mouthMesh.scale.set(1.4, 0.7, 0.5);
+        } else if (em === "scared") {
+          lBrow.rotation.z = 0.35; rBrow.rotation.z = -0.35;
+          mouthMesh.scale.set(0.95, 1.45, 0.5);
+          sweatDrop.position.y = 0.08 - ((t * 0.8) % 0.08);
+        } else if (em === "happy" || em === "wonder") {
+          lBrow.rotation.z = 0.14; rBrow.rotation.z = -0.14;
+          mouthMesh.scale.set(1.3, 0.9, 0.5);
+        } else {
+          lBrow.rotation.z = 0; rBrow.rotation.z = 0;
+          mouthMesh.scale.set(1.0, 0.35, 0.5);
+        }
+      },
+      getHeadWorldPosition(outVec) {
+        headGroup.getWorldPosition(headWorld);
+        if (outVec) outVec.copy(headWorld);
+        return headWorld;
+      }
+    };
+  }
+
+  function createCustomSet(dnaInput, opts) {
+    const dna = Object.assign({}, dnaInput || {}, opts || {});
+    const sky = dna.sky || {};
+    const gnd = dna.ground || {};
+    const el = dna.elements || {};
+
+    const group = new THREE.Group();
+    const updaters = [];
+
+    const zenithCol = parseHexColor(sky.zenithHex, 0x2682c4);
+    const horizonCol = parseHexColor(sky.horizonHex, 0x9ad6ec);
+    const sunCol = parseHexColor(sky.sunHex, 0xfff5d6);
+    const baseHex = parseHexColor(gnd.baseHex, 0x4f8333);
+    const midHex = parseHexColor(gnd.secondaryHex, 0x6ea246);
+    const pathHex = parseHexColor(gnd.pathHex, 0x9ca3af);
+    const pathType = String(gnd.pathType || "stone").toLowerCase();
+
+    const groundTex = createGouacheTerrainTex({
+      topColor: colorIntToCss(baseHex),
+      midColor: colorIntToCss(midHex),
+      rockColor: colorIntToCss(pathHex)
+    });
+    const ground = new THREE.Mesh(
+      track(new THREE.PlaneGeometry(42, 34)),
+      createGhibliMaterial({ map: groundTex, roughness: 0.9 })
+    );
+    ground.rotation.x = -Math.PI / 2;
+    group.add(ground);
+
+    if (pathType === "asphalt") {
+      const road = new THREE.Mesh(track(new THREE.BoxGeometry(34, 0.14, 5.4)), createGhibliMaterial({ color: pathHex }));
+      road.position.y = -0.05;
+      group.add(road);
+      const dashMat = track(new THREE.MeshBasicMaterial({ color: 0xfef08a }));
+      for (let i = -5; i <= 5; i++) {
+        const dash = new THREE.Mesh(track(new THREE.BoxGeometry(1.1, 0.02, 0.16)), dashMat);
+        dash.position.set(i * 2.5, 0.03, 0);
+        group.add(dash);
+      }
+    } else if (pathType !== "none") {
+      const stMat = createGhibliMaterial({ color: pathHex });
+      for (let i = -8; i <= 8; i++) {
+        const st = new THREE.Mesh(track(new THREE.CylinderGeometry(0.45, 0.55, 0.08, 7)), stMat);
+        st.position.set(i * 1.15, 0.03, Math.sin(i * 0.45) * 0.45);
+        group.add(st);
+      }
+    }
+
+    const treeCount = clamp(Number(el.treeCount != null ? el.treeCount : 6), 0, 14);
+    const treeHex = parseHexColor(el.treeHex, 0x3f8f3d);
+    for (let i = 0; i < treeCount; i++) {
+      const trunk = new THREE.Mesh(track(new THREE.CylinderGeometry(0.16, 0.24, 1.4, 8)), createGhibliMaterial({ color: 0x6b4423 }));
+      const leafMat = createGhibliMaterial({ color: treeHex });
+      const c1 = new THREE.Mesh(track(new THREE.SphereGeometry(0.85, 10, 8)), leafMat); c1.position.y = 1.65;
+      const c2 = new THREE.Mesh(track(new THREE.SphereGeometry(0.62, 8, 8)), leafMat); c2.position.set(-0.45, 1.35, 0.12);
+      const tGrp = new THREE.Group();
+      trunk.position.y = 0.7;
+      tGrp.add(trunk, c1, c2);
+      const tx = -12 + (i / Math.max(1, treeCount - 1)) * 24;
+      const tz = -3.8 - (i % 3) * 1.8;
+      tGrp.position.set(tx, 0, tz);
+      tGrp.scale.setScalar(0.85 + (i % 3) * 0.2);
+      group.add(tGrp);
+    }
+
+    const bldgCount = clamp(Number(el.buildingCount != null ? el.buildingCount : 0), 0, 10);
+    const bldgHex = parseHexColor(el.buildingHex, 0x475569);
+    for (let i = 0; i < bldgCount; i++) {
+      const bh = 2.8 + (i % 3) * 1.35;
+      const b = new THREE.Mesh(track(new THREE.BoxGeometry(2.6, bh, 2.4)), createGhibliMaterial({ color: bldgHex }));
+      const bx = -11 + (i / Math.max(1, bldgCount - 1)) * 22;
+      b.position.set(bx, bh / 2, -7.2);
+      addInkOutline(b, 0.015, 0x141622);
+      group.add(b);
+      if (sky.isNight) {
+        const wm = track(new THREE.MeshBasicMaterial({ color: 0xfde68a }));
+        const w = new THREE.Mesh(track(new THREE.BoxGeometry(0.9, 0.6, 0.06)), wm);
+        w.position.set(bx, bh * 0.55, -5.97);
+        group.add(w);
+      }
+    }
+
+    const lampCount = clamp(Number(el.lampCount != null ? el.lampCount : 0), 0, 8);
+    for (let i = 0; i < lampCount; i++) {
+      const lamp = ToonAssets.createStaticProp("street_lamp");
+      lamp.group.position.set(-8 + i * (16 / Math.max(1, lampCount - 1)), 0, -2.5);
+      group.add(lamp.group);
+    }
+
+    if (el.waterPond) {
+      const sea = createWaterSurface({ size: 800, baseColor: parseHexColor(el.waterHex, 0x2277b3) });
+      sea.mesh.position.set(0, -0.45, -220);
+      group.add(sea.mesh);
+      updaters.push((t, w) => sea.update(t, (w || 1) * 0.25));
+    }
+
+    if (el.mountainBg) {
+      const mHex = parseHexColor(el.mountainHex, 0x334155);
+      for (let m = -2; m <= 2; m++) {
+        const mt = new THREE.Mesh(track(new THREE.ConeGeometry(4.5 + Math.abs(m), 5.5 + (m % 2) * 1.4, 7)), createGhibliMaterial({ color: mHex }));
+        mt.position.set(m * 6.5, 2.4, -14.5);
+        group.add(mt);
+      }
+    }
+
+    return {
+      group,
+      skyConfig: { zenithColor: zenithCol, horizonColor: horizonCol, sunColor: sunCol, isNight: !!sky.isNight },
+      update(t, wind) {
+        for (let i = 0; i < updaters.length; i++) updaters[i](t, wind || 1.0);
+      }
+    };
+  }
+
   const ToonAssets = {
+    registerCustomAssets(catalog) {
+      customCatalog.clear();
+      const arr = typeof catalog === "string" ? JSON.parse(catalog) : (Array.isArray(catalog) ? catalog : []);
+      for (let i = 0; i < arr.length; i++) {
+        const entry = arr[i];
+        if (!entry || !entry.id || !entry.spec) continue;
+        customCatalog.set(String(entry.id).toLowerCase(), entry);
+        if (entry.name) {
+          customCatalog.set(String(entry.name).toLowerCase(), entry);
+        }
+      }
+    },
+
+    hasCustomAsset(id) {
+      return customCatalog.has(String(id || "").toLowerCase());
+    },
+
+    createCustomCharacter,
+    createCustomSet,
+
     createCharacter(id, opts) {
       const key = String(id || "wolf_cub").toLowerCase();
+      const custom = customCatalog.get(key);
+      if (custom && custom.category === "CHARACTER") {
+        return createCustomCharacter(custom.spec, opts);
+      }
       if (key.includes("hero") || key.includes("boy")) {
         return createGhibliCharacter(opts);
       }
@@ -677,6 +1216,10 @@
 
     createSet(id, opts) {
       const key = String(id || "forest_path").toLowerCase();
+      const custom = customCatalog.get(key);
+      if (custom && custom.category === "BACKGROUND") {
+        return createCustomSet(custom.spec, opts);
+      }
       const group = new THREE.Group();
       const updaters = [];
 
@@ -780,11 +1323,16 @@
     },
 
     createMovingProp(id, opts) {
-      const o = opts || {};
+      const o = Object.assign({}, opts || {});
       const key = String(id || "scooter").toLowerCase();
+      const custom = customCatalog.get(key);
+      if (custom && custom.spec) {
+        if (custom.spec.color) o.color = parseHexColor(custom.spec.color, 0x22d3ee);
+      }
+      const shapeKind = custom && custom.spec && custom.spec.kind ? String(custom.spec.kind).toLowerCase() : key;
       const group = new THREE.Group();
 
-      if (key.includes("car") || key.includes("mobil")) {
+      if (shapeKind.includes("car") || shapeKind.includes("mobil")) {
         const bodyColor = o.color || 0xef4444;
         const chassis = new THREE.Mesh(track(new THREE.BoxGeometry(1.9, 0.52, 0.98)), createGhibliMaterial({ color: bodyColor }));
         chassis.position.y = 0.44;
@@ -825,7 +1373,7 @@
         };
       }
 
-      if (key.includes("boulder") || key.includes("bola")) {
+      if (shapeKind.includes("boulder") || shapeKind.includes("bola")) {
         const rock = new THREE.Mesh(
           track(new THREE.DodecahedronGeometry(0.95, 1)),
           createGhibliMaterial({ color: o.color || 0x7c4a2d, roughness: 0.95 })
@@ -842,7 +1390,7 @@
         };
       }
 
-      if (key.includes("drone") || key.includes("lantern")) {
+      if (shapeKind.includes("drone") || shapeKind.includes("lantern")) {
         const core = new THREE.Mesh(
           track(new THREE.SphereGeometry(0.22, 12, 10)),
           track(new THREE.MeshBasicMaterial({ color: o.color || 0x22d3ee }))
@@ -897,30 +1445,35 @@
     },
 
     createStaticProp(id, opts) {
-      const o = opts || {};
+      const o = Object.assign({}, opts || {});
       const key = String(id || "oak_tree").toLowerCase();
+      const custom = customCatalog.get(key);
+      if (custom && custom.spec && custom.spec.color) {
+        o.color = parseHexColor(custom.spec.color, 0x3f8f3d);
+      }
+      const shapeKind = custom && custom.spec && custom.spec.kind ? String(custom.spec.kind).toLowerCase() : key;
       const group = new THREE.Group();
 
-      if (key.includes("lamp")) {
+      if (shapeKind.includes("lamp")) {
         const post = new THREE.Mesh(track(new THREE.CylinderGeometry(0.05, 0.07, 2.4, 8)), createGhibliMaterial({ color: 0x334155 }));
         post.position.y = 1.2;
-        const bulb = new THREE.Mesh(track(new THREE.SphereGeometry(0.16, 10, 8)), track(new THREE.MeshBasicMaterial({ color: 0xfef08a })));
+        const bulb = new THREE.Mesh(track(new THREE.SphereGeometry(0.16, 10, 8)), track(new THREE.MeshBasicMaterial({ color: o.color || 0xfef08a })));
         bulb.position.y = 2.45;
         group.add(post, bulb);
-      } else if (key.includes("bench")) {
-        const seat = new THREE.Mesh(track(new THREE.BoxGeometry(1.4, 0.1, 0.48)), createGhibliMaterial({ color: 0x92400e }));
+      } else if (shapeKind.includes("bench")) {
+        const seat = new THREE.Mesh(track(new THREE.BoxGeometry(1.4, 0.1, 0.48)), createGhibliMaterial({ color: o.color || 0x92400e }));
         seat.position.y = 0.42;
         const back = new THREE.Mesh(track(new THREE.BoxGeometry(1.4, 0.45, 0.08)), createGhibliMaterial({ color: 0x78350f }));
         back.position.set(0, 0.72, -0.20);
         group.add(seat, back);
-      } else if (key.includes("sign")) {
+      } else if (shapeKind.includes("sign")) {
         const pole = new THREE.Mesh(track(new THREE.CylinderGeometry(0.04, 0.04, 1.5, 6)), createGhibliMaterial({ color: 0x78350f }));
         pole.position.y = 0.75;
-        const board = new THREE.Mesh(track(new THREE.BoxGeometry(0.75, 0.32, 0.06)), createGhibliMaterial({ color: 0xd97706 }));
+        const board = new THREE.Mesh(track(new THREE.BoxGeometry(0.75, 0.32, 0.06)), createGhibliMaterial({ color: o.color || 0xd97706 }));
         board.position.set(0, 1.25, 0);
         group.add(pole, board);
-      } else if (key.includes("rock")) {
-        const r1 = new THREE.Mesh(track(new THREE.DodecahedronGeometry(0.45, 0)), createGhibliMaterial({ color: 0x64748b }));
+      } else if (shapeKind.includes("rock")) {
+        const r1 = new THREE.Mesh(track(new THREE.DodecahedronGeometry(0.45, 0)), createGhibliMaterial({ color: o.color || 0x64748b }));
         r1.position.set(0, 0.25, 0);
         const r2 = new THREE.Mesh(track(new THREE.DodecahedronGeometry(0.28, 0)), createGhibliMaterial({ color: 0x475569 }));
         r2.position.set(0.36, 0.16, 0.14);
@@ -929,7 +1482,7 @@
         // Lush Oak Tree
         const trunk = new THREE.Mesh(track(new THREE.CylinderGeometry(0.16, 0.24, 1.4, 8)), createGhibliMaterial({ color: 0x6b4423 }));
         trunk.position.y = 0.7;
-        const leafColor = o.twilight ? 0x1e40af : 0x3f8f3d;
+        const leafColor = o.color || (o.twilight ? 0x1e40af : 0x3f8f3d);
         const leafMat = createGhibliMaterial({ color: leafColor });
         const c1 = new THREE.Mesh(track(new THREE.SphereGeometry(0.85, 12, 10)), leafMat);
         c1.position.set(0, 1.85, 0);
@@ -964,7 +1517,9 @@
     createAtmosphereParticles,
     createCameraRig,
     createGhibliCharacter,
-    createWolfCubCharacter
+    createWolfCubCharacter,
+    createCustomCharacter,
+    createCustomSet
   };
 
   global.GhibliEngine = GhibliEngine;

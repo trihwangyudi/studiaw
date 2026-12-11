@@ -3,6 +3,7 @@ package com.example
 import com.example.render.AnimationSourceType
 import com.example.render.GeminiAnimationService
 import com.example.render.ToonAssetCategory
+import com.example.render.ToonAssetItem
 import com.example.render.ToonProjectFile
 import com.example.render.ToonMotion
 import com.example.render.ToonNodeGraph
@@ -82,6 +83,11 @@ class ExampleUnitTest {
     assertTrue(ghibli.contains("createSet"))
     assertTrue(ghibli.contains("createMovingProp"))
     assertTrue(ghibli.contains("createStaticProp"))
+    assertTrue(ghibli.contains("registerCustomAssets"))
+    assertTrue(ghibli.contains("createCustomCharacter"))
+    assertTrue(ghibli.contains("createCustomSet"))
+    assertTrue(html.contains("registerCustomAssets"))
+    assertTrue(html.contains("custom_dna"))
 
     val types = AnimationSourceType.entries
     assertEquals(3, types.size)
@@ -91,8 +97,38 @@ class ExampleUnitTest {
 
     assertTrue(ToonAssetCategory.entries.contains(ToonAssetCategory.MOVING_PROP))
     assertTrue(ToonAssetCategory.entries.contains(ToonAssetCategory.STATIC_PROP))
+    assertEquals(3000, ToonSceneSpec.MAX_PROMPT_LENGTH)
     assertEquals(".toonproj", ToonProjectFile.PROJECT_EXTENSION)
     assertEquals("toonforge-project/v1", ToonProjectFile.PROJECT_FORMAT_VERSION)
+  }
+
+  @Test
+  fun toonProjectFile_preservesCustomAssetCatalogJsonAndAccentHex() {
+    val customItem = ToonAssetItem(
+      id = "custom_fox_01",
+      name = "Rubah Syal",
+      category = ToonAssetCategory.CHARACTER,
+      isStarter = false,
+      codeCallHint = """ToonAssets.createCharacter("custom_fox_01")""",
+      customSpecJson = """{"archetype":"quadruped","primaryHex":"#EA580C"}""",
+      accentHex = "#EA580C",
+    )
+    assertEquals("#EA580C", customItem.accentHex)
+    assertTrue(customItem.customSpecJson.contains("quadruped"))
+
+    val bundle = ToonProjectFile(
+      title = "Petualangan Rubah",
+      customAssetCatalogJson = """[{"id":"custom_fox_01","name":"Rubah Syal","category":"CHARACTER","accentHex":"#EA580C","spec":{"archetype":"quadruped"}}]""",
+    )
+    assertEquals("Petualangan Rubah", bundle.title)
+    assertTrue(bundle.customAssetCatalogJson.contains("custom_fox_01"))
+
+    val renderState = File("src/main/java/com/example/render/RenderState.kt").readText()
+    assertTrue(renderState.contains("customAssetCatalogJson"))
+    assertTrue(renderState.contains("customSpecJson"))
+    val repoSrc = File("src/main/java/com/example/render/ScriptRepository.kt").readText()
+    assertTrue(repoSrc.contains("buildCustomCatalogJson"))
+    assertTrue(repoSrc.contains("readCompressedReferenceImage"))
   }
 
   @Test
