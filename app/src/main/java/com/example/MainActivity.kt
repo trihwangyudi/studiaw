@@ -96,7 +96,6 @@ private fun ToonForgeApp(viewModel: StudioViewModel) {
   val snackbarHostState = remember { SnackbarHostState() }
   var pendingExportVideoUri by remember { mutableStateOf<Uri?>(null) }
 
-  // Handle system back cleanly across secondary bottom/top tabs
   BackHandler(enabled = uiState.bottomTab != BottomNavTab.CREATE || uiState.topTab != TopStudioTab.CREATE) {
     if (uiState.bottomTab != BottomNavTab.CREATE) {
       viewModel.selectBottomTab(BottomNavTab.CREATE)
@@ -119,7 +118,6 @@ private fun ToonForgeApp(viewModel: StudioViewModel) {
     notificationsGranted = granted
   }
 
-  // Zero-permission Photo Picker for Character/Background PNG sprites
   val pickCharacterPngLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.PickVisualMedia(),
   ) { uri -> uri?.let { viewModel.importPngFromUri(it, asBackground = false) } }
@@ -128,6 +126,10 @@ private fun ToonForgeApp(viewModel: StudioViewModel) {
     contract = ActivityResultContracts.PickVisualMedia(),
   ) { uri -> uri?.let { viewModel.importPngFromUri(it, asBackground = true) } }
 
+  val importAnyFileLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocument(),
+  ) { uri -> uri?.let { viewModel.importAnyFileFromUri(it) } }
+
   val importLottieLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.OpenDocument(),
   ) { uri -> uri?.let { viewModel.importLottieFromUri(it) } }
@@ -135,6 +137,10 @@ private fun ToonForgeApp(viewModel: StudioViewModel) {
   val importAudioLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.OpenDocument(),
   ) { uri -> uri?.let { viewModel.importAudioFromUri(it) } }
+
+  val exportToonProjLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.CreateDocument("application/octet-stream"),
+  ) { uri -> uri?.let { viewModel.exportCurrentToonProjToUri(it) } }
 
   val exportJsonLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.CreateDocument("application/json"),
@@ -148,6 +154,16 @@ private fun ToonForgeApp(viewModel: StudioViewModel) {
       viewModel.exportCompletedVideoToUri(src, destUri)
     }
     pendingExportVideoUri = null
+  }
+
+  val launchExportToonProj = {
+    val slug = uiState.sceneSpec.title
+      .trim()
+      .lowercase()
+      .replace(Regex("[^a-z0-9]+"), "_")
+      .trim('_')
+      .ifBlank { "project" }
+    exportToonProjLauncher.launch("$slug.toonproj")
   }
 
   val activity = context as? Activity
@@ -184,21 +200,21 @@ private fun ToonForgeApp(viewModel: StudioViewModel) {
           sceneStatus = sceneStatus,
           onSaveCloudClick = { viewModel.saveCurrentProject(uiState.sceneSpec.title) },
           onShowStatusInfo = { viewModel.showMessage(sceneStatus) },
-          onImportLottie = { importLottieLauncher.launch(arrayOf("application/json", "text/*", "*/*")) },
-          onImportAudio = { importAudioLauncher.launch(arrayOf("audio/*")) },
+          onOpenImportTab = { viewModel.selectTopTab(TopStudioTab.NODES) },
+          onExportToonProj = launchExportToonProj,
           onExportJson = {
-            val fname = if (uiState.sourceType == AnimationSourceType.LOTTIE) {
-              "animasi_lottie.json"
-            } else {
-              "toonforge_scene.json"
+            val fname = when (uiState.sourceType) {
+              AnimationSourceType.LOTTIE -> "animasi_lottie.json"
+              AnimationSourceType.THREEJS_SCRIPT -> "ghibli_scene.js"
+              AnimationSourceType.THREEJS_2D -> "toonforge_scene.json"
             }
             exportJsonLauncher.launch(fname)
           },
           onToggleSourceType = {
-            val next = if (uiState.sourceType == AnimationSourceType.THREEJS_2D) {
-              AnimationSourceType.LOTTIE
-            } else {
-              AnimationSourceType.THREEJS_2D
+            val next = when (uiState.sourceType) {
+              AnimationSourceType.THREEJS_2D -> AnimationSourceType.THREEJS_SCRIPT
+              AnimationSourceType.THREEJS_SCRIPT -> AnimationSourceType.LOTTIE
+              AnimationSourceType.LOTTIE -> AnimationSourceType.THREEJS_2D
             }
             viewModel.setSourceType(next)
           },
@@ -228,9 +244,12 @@ private fun ToonForgeApp(viewModel: StudioViewModel) {
       when (uiState.bottomTab) {
         BottomNavTab.PROJECTS -> ProjectsScreen(
           uiState = uiState,
+          onCreateNewProject = { title, mode -> viewModel.createNewProject(title, mode) },
           onSaveProject = { viewModel.saveCurrentProject(it) },
           onLoadProject = { viewModel.loadProject(it) },
           onDeleteProject = { viewModel.deleteProject(it) },
+          onImportToonProj = { importAnyFileLauncher.launch(arrayOf("*/*")) },
+          onExportToonProj = launchExportToonProj,
         )
         BottomNavTab.ASSETS -> AssetsScreen(
           uiState = uiState,
@@ -240,18 +259,7 @@ private fun ToonForgeApp(viewModel: StudioViewModel) {
             viewModel.selectBottomTab(BottomNavTab.CREATE)
           },
           onDeleteAsset = { viewModel.deleteUserAsset(it) },
-          onImportCharacterPng = {
-            pickCharacterPngLauncher.launch(
-              PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-            )
-          },
-          onImportBackgroundPng = {
-            pickBackgroundPngLauncher.launch(
-              PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-            )
-          },
-          onImportLottie = { importLottieLauncher.launch(arrayOf("application/json", "text/*", "*/*")) },
-          onImportAudio = { importAudioLauncher.launch(arrayOf("audio/*")) },
+          onOpenImportTab = { viewModel.selectTopTab(TopStudioTab.NODES) },
         )
         BottomNavTab.EXPORT -> ExportScreen(
           uiState = uiState,
@@ -302,11 +310,7 @@ private fun ToonForgeApp(viewModel: StudioViewModel) {
             onSelectStyle = { viewModel.selectStyle(it) },
             onSelectMotion = { viewModel.selectMotion(it) },
             onGenerateAnimation = { viewModel.generateAnimationWithAi() },
-            onImportPng = {
-              pickCharacterPngLauncher.launch(
-                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-              )
-            },
+            onOpenNodesTab = { viewModel.selectTopTab(TopStudioTab.NODES) },
             onSaveAsset = { viewModel.saveCurrentAssetSnapshot() },
             onSeeAllAssets = { viewModel.selectBottomTab(BottomNavTab.ASSETS) },
             onSelectAsset = { viewModel.applyAsset(it) },
@@ -328,6 +332,25 @@ private fun ToonForgeApp(viewModel: StudioViewModel) {
           )
           TopStudioTab.NODES -> NodesScreen(
             uiState = uiState,
+            onImportAnyFile = { importAnyFileLauncher.launch(arrayOf("*/*")) },
+            onImportCharacterPng = {
+              pickCharacterPngLauncher.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+              )
+            },
+            onImportBackgroundPng = {
+              pickBackgroundPngLauncher.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+              )
+            },
+            onImportLottie = { importLottieLauncher.launch(arrayOf("application/json", "text/*", "*/*")) },
+            onImportAudio = { importAudioLauncher.launch(arrayOf("audio/*")) },
+            onExportToonProj = launchExportToonProj,
+            onSelectSourceType = { viewModel.setSourceType(it) },
+            onScriptChange = { viewModel.updateThreeJsScript(it) },
+            onRunScript = { viewModel.runThreeJsScript(it) },
+            onLoadGhibliPreset = { viewModel.loadGhibliDefaultPreset() },
+            onInsertSnippet = { viewModel.insertSnippetIntoScript(it) },
             onUpdateNodeGraph = { viewModel.updateNodeGraph(it) },
             onPreviewInCreate = { viewModel.selectTopTab(TopStudioTab.CREATE) },
           )

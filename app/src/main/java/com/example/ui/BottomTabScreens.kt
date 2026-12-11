@@ -22,18 +22,21 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Animation
-import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.IosShare
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.VideoFile
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -47,6 +50,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -66,6 +70,7 @@ import com.example.render.RenderPhase
 import com.example.render.SavedScript
 import com.example.render.ToonAssetCategory
 import com.example.render.ToonAssetItem
+import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.ToonAmber
 import com.example.ui.theme.ToonBg
 import com.example.ui.theme.ToonCyan
@@ -83,14 +88,19 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ProjectsScreen(
   uiState: StudioUiState,
+  onCreateNewProject: (String, AnimationSourceType) -> Unit,
   onSaveProject: (String) -> Unit,
   onLoadProject: (SavedScript) -> Unit,
   onDeleteProject: (String) -> Unit,
+  onImportToonProj: () -> Unit,
+  onExportToonProj: () -> Unit,
 ) {
   var titleDraft by remember(uiState.sceneSpec.title) { mutableStateOf(uiState.sceneSpec.title) }
+  var showNewProjectDialog by remember { mutableStateOf(false) }
   val scrollState = rememberScrollState()
   val df = remember { SimpleDateFormat("dd MMM HH:mm", Locale.getDefault()) }
 
@@ -102,6 +112,60 @@ fun ProjectsScreen(
       .padding(12.dp),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
+    // 1. New Project + .toonproj Bundle Actions
+    Surface(
+      shape = RoundedCornerShape(16.dp),
+      color = ToonSurface,
+      border = BorderStroke(1.dp, ToonPrimary.copy(alpha = 0.45f)),
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Column(modifier = Modifier.weight(1f)) {
+            Text("Project Workspace (.toonproj)", color = ToonText, style = MaterialTheme.typography.titleMedium)
+            Text(
+              text = "Berisi judul, engine mode, skrip Three.js, Lottie JSON, scene & aset PNG.",
+              color = ToonTextMuted,
+              fontSize = 11.sp,
+            )
+          }
+          Button(
+            onClick = { showNewProjectDialog = true },
+            colors = ButtonDefaults.buttonColors(containerColor = ToonPrimary),
+            modifier = Modifier.height(44.dp).testTag("btn_new_project"),
+          ) {
+            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.width(4.dp))
+            Text("New Project", fontSize = 12.sp)
+          }
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          OutlinedButton(
+            onClick = onImportToonProj,
+            modifier = Modifier.weight(1f).height(46.dp).testTag("btn_import_toonproj"),
+          ) {
+            Icon(Icons.Filled.FileOpen, contentDescription = null, tint = ToonCyan, modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.width(5.dp))
+            Text("Import .toonproj", color = ToonCyan, fontSize = 12.sp)
+          }
+          OutlinedButton(
+            onClick = onExportToonProj,
+            modifier = Modifier.weight(1f).height(46.dp).testTag("btn_export_toonproj"),
+          ) {
+            Icon(Icons.Filled.IosShare, contentDescription = null, tint = ToonEmerald, modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.width(5.dp))
+            Text("Export .toonproj", color = ToonEmerald, fontSize = 12.sp)
+          }
+        }
+      }
+    }
+
+    // 2. Save Active Scene with Editable Project Title
     Surface(
       shape = RoundedCornerShape(16.dp),
       color = ToonSurface,
@@ -109,14 +173,14 @@ fun ProjectsScreen(
       modifier = Modifier.fillMaxWidth(),
     ) {
       Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Save Current Scene", color = ToonText, style = MaterialTheme.typography.titleMedium)
+        Text("Save Active Project", color = ToonText, style = MaterialTheme.typography.titleSmall)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
           OutlinedTextField(
             value = titleDraft,
             onValueChange = { titleDraft = it },
-            label = { Text("Project Title") },
+            label = { Text("Project Title / Judul") },
             singleLine = true,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).testTag("project_title_input"),
           )
           Button(
             onClick = { onSaveProject(titleDraft) },
@@ -138,6 +202,22 @@ fun ProjectsScreen(
     )
 
     uiState.savedProjects.forEach { proj ->
+      val iconVec = when (proj.sourceType) {
+        AnimationSourceType.LOTTIE -> Icons.Filled.Animation
+        AnimationSourceType.THREEJS_SCRIPT -> Icons.Filled.Code
+        AnimationSourceType.THREEJS_2D -> Icons.Filled.Movie
+      }
+      val iconBg = when (proj.sourceType) {
+        AnimationSourceType.LOTTIE -> Color(0xFF12382B)
+        AnimationSourceType.THREEJS_SCRIPT -> Color(0xFF163547)
+        AnimationSourceType.THREEJS_2D -> Color(0xFF281F54)
+      }
+      val iconTint = when (proj.sourceType) {
+        AnimationSourceType.LOTTIE -> ToonEmerald
+        AnimationSourceType.THREEJS_SCRIPT -> ToonCyan
+        AnimationSourceType.THREEJS_2D -> ToonPrimaryLight
+      }
+
       Surface(
         shape = RoundedCornerShape(14.dp),
         color = ToonSurface,
@@ -154,16 +234,13 @@ fun ProjectsScreen(
             modifier = Modifier
               .size(44.dp)
               .clip(RoundedCornerShape(11.dp))
-              .background(
-                if (proj.sourceType == AnimationSourceType.LOTTIE) Color(0xFF12382B)
-                else Color(0xFF281F54),
-              ),
+              .background(iconBg),
             contentAlignment = Alignment.Center,
           ) {
             Icon(
-              imageVector = if (proj.sourceType == AnimationSourceType.LOTTIE) Icons.Filled.Animation else Icons.Filled.Movie,
+              imageVector = iconVec,
               contentDescription = proj.title,
-              tint = if (proj.sourceType == AnimationSourceType.LOTTIE) ToonEmerald else ToonPrimaryLight,
+              tint = iconTint,
             )
           }
           Spacer(modifier = Modifier.width(12.dp))
@@ -185,6 +262,59 @@ fun ProjectsScreen(
       }
     }
   }
+
+  if (showNewProjectDialog) {
+    var newTitle by remember { mutableStateOf("") }
+    var newMode by remember { mutableStateOf(AnimationSourceType.THREEJS_SCRIPT) }
+
+    AlertDialog(
+      onDismissRequest = { showNewProjectDialog = false },
+      containerColor = ToonSurfaceVariant,
+      title = { Text("Create New Project", color = ToonText, fontWeight = FontWeight.Bold) },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          OutlinedTextField(
+            value = newTitle,
+            onValueChange = { newTitle = it },
+            label = { Text("Judul Project") },
+            placeholder = { Text("Misal: Kejaran Kota 3D") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("new_project_title_field"),
+          )
+          Text("Pilih Engine Awal:", color = ToonTextMuted, fontSize = 12.sp)
+          FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            AnimationSourceType.entries.forEach { mode ->
+              FilterChip(
+                selected = newMode == mode,
+                onClick = { newMode = mode },
+                label = { Text(mode.label, fontSize = 11.5.sp) },
+                colors = FilterChipDefaults.filterChipColors(
+                  selectedContainerColor = ToonPrimary,
+                  selectedLabelColor = Color.White,
+                ),
+              )
+            }
+          }
+        }
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            val finalTitle = newTitle.trim().ifBlank { "Untitled Project" }
+            onCreateNewProject(finalTitle, newMode)
+            showNewProjectDialog = false
+          },
+          colors = ButtonDefaults.buttonColors(containerColor = ToonPrimary),
+          modifier = Modifier.testTag("btn_confirm_new_project"),
+        ) {
+          Text("Create")
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { showNewProjectDialog = false }) { Text("Cancel") }
+      },
+    )
+  }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -194,10 +324,7 @@ fun AssetsScreen(
   onSelectFilter: (ToonAssetCategory?) -> Unit,
   onSelectAsset: (ToonAssetItem) -> Unit,
   onDeleteAsset: (String) -> Unit,
-  onImportCharacterPng: () -> Unit,
-  onImportBackgroundPng: () -> Unit,
-  onImportLottie: () -> Unit,
-  onImportAudio: () -> Unit,
+  onOpenImportTab: () -> Unit,
 ) {
   val scrollState = rememberScrollState()
   val filtered = if (uiState.selectedAssetCategoryFilter == null) {
@@ -214,36 +341,31 @@ fun AssetsScreen(
       .padding(12.dp),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
-    // Import Actions Strip
+    // Quick pointer to Tab 2 File Importer
     Surface(
       shape = RoundedCornerShape(16.dp),
       color = ToonSurface,
       border = BorderStroke(1.dp, ToonOutline),
       modifier = Modifier.fillMaxWidth(),
     ) {
-      Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Import Media & Lottie", color = ToonText, style = MaterialTheme.typography.titleSmall)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          Button(
-            onClick = onImportCharacterPng,
-            colors = ButtonDefaults.buttonColors(containerColor = ToonPrimary),
-            modifier = Modifier.height(48.dp),
-          ) {
-            Icon(Icons.Filled.Image, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(modifier = Modifier.width(6.dp))
-            Text("Character PNG")
-          }
-          OutlinedButton(onClick = onImportBackgroundPng, modifier = Modifier.height(48.dp)) {
-            Text("Background PNG", color = ToonEmerald)
-          }
-          OutlinedButton(onClick = onImportLottie, modifier = Modifier.height(48.dp)) {
-            Text("Lottie (.json)", color = ToonCyan)
-          }
-          OutlinedButton(onClick = onImportAudio, modifier = Modifier.height(48.dp)) {
-            Icon(Icons.Filled.AudioFile, contentDescription = null, tint = ToonPink, modifier = Modifier.size(16.dp))
-            Spacer(modifier = Modifier.width(4.dp))
-            Text("Audio", color = ToonPink)
-          }
+      Row(
+        modifier = Modifier.padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Column(modifier = Modifier.weight(1f)) {
+          Text("Modular Studio Assets", color = ToonText, style = MaterialTheme.typography.titleSmall)
+          Text(
+            text = "Characters, Location Sets, Moving Objects (Motor/Mobil) & Static Props.",
+            color = ToonTextMuted,
+            fontSize = 11.sp,
+          )
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        OutlinedButton(onClick = onOpenImportTab, modifier = Modifier.height(44.dp)) {
+          Icon(Icons.Filled.FileOpen, contentDescription = null, tint = ToonCyan, modifier = Modifier.size(16.dp))
+          Spacer(modifier = Modifier.width(4.dp))
+          Text("Import (Tab 2)", color = ToonCyan, fontSize = 11.5.sp)
         }
       }
     }
@@ -299,8 +421,18 @@ fun AssetsScreen(
                   }
                 }
                 Column(modifier = Modifier.padding(7.dp)) {
-                  Text(asset.name, color = ToonText, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                  Text(asset.category.label, color = ToonTextMuted, fontSize = 9.5.sp, maxLines = 1)
+                  Text(asset.name, color = ToonText, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                  Text(asset.category.label, color = ToonTextMuted, fontSize = 9.sp, maxLines = 1)
+                  if (asset.codeCallHint.isNotBlank()) {
+                    Text(
+                      text = asset.codeCallHint.substringAfter("ToonAssets."),
+                      color = ToonCyan,
+                      fontFamily = JetBrainsMonoFamily,
+                      fontSize = 8.sp,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                  }
                 }
               }
             }
@@ -342,7 +474,6 @@ fun ExportScreen(
       .padding(12.dp),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
-    // Export Summary Card
     Surface(
       shape = RoundedCornerShape(16.dp),
       color = ToonSurface,
@@ -356,6 +487,7 @@ fun ExportScreen(
           Text("MP4 Video Export", color = ToonText, style = MaterialTheme.typography.titleMedium)
         }
         HorizontalDivider(color = ToonOutline)
+        ExportSpecRow("Project", uiState.sceneSpec.title)
         ExportSpecRow("Engine", uiState.sourceType.label)
         ExportSpecRow("Resolution", uiState.resolution.label)
         ExportSpecRow("Framerate", uiState.fpsOption.label)
@@ -400,7 +532,6 @@ fun ExportScreen(
       }
     }
 
-    // Live Render Progress / Result Card
     when (renderPhase) {
       RenderPhase.Idle -> Unit
       is RenderPhase.Preparing -> {

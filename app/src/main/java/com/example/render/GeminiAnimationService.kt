@@ -15,6 +15,7 @@ import java.net.URLEncoder
 
 data class GeminiGenerationResult(
   val sceneSpec: ToonSceneSpec,
+  val threeJsScript: String? = null,
   val modelUsed: String,
   val summary: String,
 )
@@ -105,14 +106,14 @@ object GeminiAnimationService {
     require(key.isNotBlank()) { "Masukkan Gemini API Key di tab Settings terlebih dahulu." }
 
     val sysPrompt = """
-      You are an expert 2D animation prompt enhancer for ToonForge 2D.
-      Rewrite the user's animation idea into ONE vivid, concise English/Indonesian 2D animation prompt (MAX 270 characters).
+      You are an expert 2D/3D anime prompt enhancer for ToonForge 2D (powered by GhibliEngine & ToonAssets).
+      Rewrite the user's animation idea into ONE vivid, concise English/Indonesian animation prompt (MAX 270 characters).
       Style: ${style.label}. Motion: ${motion.label}.
       Return JSON only: {"enhancedPrompt": "..."}
     """.trimIndent()
 
     val userText = rawPrompt.trim().ifBlank {
-      "Cute black and silver fluffy creature walking on forest stone path"
+      "Hero boy walking along scenic path while scooter passes by, cinematic side and 360 orbit camera"
     }
 
     val (jsonText, _) = callGeminiWithFallback(
@@ -138,6 +139,7 @@ object GeminiAnimationService {
     style: ToonStyle,
     motion: ToonMotion,
     currentSpec: ToonSceneSpec,
+    preferScriptEngine: Boolean = false,
     referenceImageBytes: ByteArray? = null,
   ): GeminiGenerationResult {
     val key = apiKey.trim()
@@ -145,27 +147,45 @@ object GeminiAnimationService {
     require(prompt.isNotBlank()) { "Tulis prompt animasi terlebih dahulu." }
 
     val sysPrompt = """
-      You are the AI Director for ToonForge 2D (Three.js 2D WebGL Studio).
-      Convert the user's prompt into a structured 2D animation specification JSON.
-      Allowed values:
+      You are the AI Director & Technical Animator for ToonForge 2D (GhibliEngine Three.js Studio).
+      You can generate BOTH structured scene specs AND executable GhibliEngine Three.js scripts using our built-in modular library `ToonAssets` + `GhibliEngine`.
+
+      Available globals inside `threeJsScript` (function body receiving: THREE, renderer, W, H, AnimeEngine, GhibliEngine, ToonAssets, SSAA, DURATION):
+      1. `ToonAssets.createCharacter(id)` where id is `"wolf_cub"`, `"hero_boy"`, or `"spirit_girl"`.
+         -> returns `{ root, update(t, { action: "walk"|"run"|"leap"|"idle", emotion: "calm"|"happy"|"angry"|"scared"|"wonder", blink, windStrength, headYaw, headPitch }), getHeadWorldPosition(vec) }`.
+      2. `ToonAssets.createSet(id)` where id is `"forest_path"`, `"twilight_clearing"`, `"city_street"`, or `"hill_sea"`.
+         -> returns `{ group, update(t, windStrength) }`.
+      3. `ToonAssets.createMovingProp(id)` where id is `"scooter"` (motor), `"compact_car"` (mobil), `"rolling_boulder"` (bola tanah mengejar), or `"flying_drone"`.
+         -> returns `{ group, update(t, speed) }`.
+      4. `ToonAssets.createStaticProp(id)` where id is `"oak_tree"`, `"street_lamp"`, `"wooden_bench"`, `"signpost"`, or `"rock_cluster"`.
+         -> returns `{ group }`.
+      5. `GhibliEngine`: `createGhibliComposer(renderer, scene, cam, W, H, { ssaa, maxBlur, bloomStrength, vignette })`, `createSkyDome(scene, opts)`, `createCameraRig(shots, { blendDuration })`, `createAtmosphereParticles(opts)`, `math: { sm, smoother, mix, clamp }`.
+      IMPORTANT for `threeJsScript`: MUST be valid ES6 Three.js code compatible with THREE r128, and MUST end with `return (t, i) => { ... composer.render(t, { focusDistance, aperture, warmth, fade }); };` (or `renderer.render(scene, cam)`). Always animate moving vehicles/characters smoothly over `DUR = DURATION` and switch cinematic camera angles (side, top, front, 360 orbit)!
+
+      Allowed values for sceneSpec fields:
       - styleId: "Toon", "Painterly", "Neon", "Chibi"
       - motionId: "Walk Cycle", "Sprint Run", "Idle Bounce", "Action Leap", "Mystic Float"
-      - emotion: "happy", "angry", "scared", "curious", "calm"
+      - emotion: "happy", "angry", "scared", "wonder", "calm"
       - cameraMode: "side_track", "pan_zoom", "orbit_2d", "closeup", "top_angle"
-      - fxTypes: array containing any of "sparkle", "wind", "glow"
-      - backgroundAssetId: "starter_forest_bg" (daylight green forest) or "starter_forest_alt" (twilight glowing forest)
-      - characterAssetId: "starter_creature_01" (standing/walking) or "starter_creature_sit" (sitting cute)
-      - durationSec: integer between 5 and 45
-      - keyframes: array of 3-5 float timestamps in seconds within durationSec
-      - speechLine: optional short Indonesian or English dialogue/narration for TTS voiceover (empty string if none)
+      - fxTypes: array of "sparkle", "wind", "glow"
+      - backgroundAssetId: "starter_forest_bg", "starter_forest_alt", "starter_set_hill_sea", "starter_set_city_street"
+      - characterAssetId: "starter_creature_01", "starter_creature_sit", "starter_hero_boy", "starter_spirit_girl"
+      - movingPropId: "", "scooter", "compact_car", "rolling_boulder", "flying_drone"
+      - staticPropId: "", "oak_tree", "street_lamp", "wooden_bench", "signpost"
+      - durationSec: integer 5..60
+      - keyframes: 3-5 float timestamps within durationSec
+      - speechLine: optional short dialogue line for TTS voiceover
+      - threeJsScript: provide a complete GhibliEngine script string whenever the user asks for multi-shot camera, story sequence, vehicles (motor/mobil), chasing boulder, or cinematic 3D/2.5D scene (or when preferScriptEngine=true). Otherwise set "" if simple 2D card edit suffices.
       - nodeGraph: {"parallaxDepth": 0.0-1.0, "cameraPanZoom": 0.0-1.0, "bounceAmplitude": 0.1-1.4, "particleDensity": 0.1-1.0, "outlineGlow": 0.0-1.0, "cameraFovDeg": 32-55, "enableVignette": bool, "enableSparkles": bool, "enableWindFx": bool, "cameraOrbit360": bool}
-      Return ONLY valid JSON with these keys: title, durationSec, styleId, motionId, emotion, cameraMode, fxTypes, backgroundAssetId, characterAssetId, keyframes, speechLine, summary, nodeGraph.
+
+      Return ONLY valid JSON with keys: title, durationSec, styleId, motionId, emotion, cameraMode, fxTypes, backgroundAssetId, characterAssetId, movingPropId, staticPropId, keyframes, speechLine, threeJsScript, summary, nodeGraph.
     """.trimIndent()
 
     val contextText = """
       User Prompt: $prompt
       Requested Style: ${style.label}
       Requested Motion: ${motion.label}
+      Prefer Full GhibliEngine Script: $preferScriptEngine
       Keep custom PNG sprite if characterMode is "${currentSpec.characterMode}".
     """.trimIndent()
 
@@ -178,7 +198,7 @@ object GeminiAnimationService {
     )
 
     val obj = JSONObject(extractJsonObject(rawJson))
-    val dur = obj.optInt("durationSec", currentSpec.durationSec).coerceIn(4, 45)
+    val dur = obj.optInt("durationSec", currentSpec.durationSec).coerceIn(4, 90)
     val bgId = obj.optString("backgroundAssetId", currentSpec.backgroundAssetId)
     val bgUrl = when {
       currentSpec.backgroundUrl.contains("/user_assets/") -> currentSpec.backgroundUrl
@@ -212,6 +232,11 @@ object GeminiAnimationService {
       obj.optString("characterAssetId", currentSpec.characterAssetId)
     }
 
+    val rawScript = obj.optString("threeJsScript", "").trim()
+    val validScript = rawScript.takeIf {
+      it.length >= 80 && it.contains("return") && (it.contains("THREE") || it.contains("GhibliEngine") || it.contains("ToonAssets"))
+    }
+
     val updatedSpec = currentSpec.copy(
       title = obj.optString("title", currentSpec.title).ifBlank { "AI Animation" },
       prompt = prompt.take(300),
@@ -221,6 +246,8 @@ object GeminiAnimationService {
       characterAssetId = charId,
       backgroundAssetId = if (currentSpec.backgroundUrl.contains("/user_assets/")) currentSpec.backgroundAssetId else bgId,
       backgroundUrl = bgUrl,
+      movingPropId = obj.optString("movingPropId", currentSpec.movingPropId),
+      staticPropId = obj.optString("staticPropId", currentSpec.staticPropId),
       fxTypes = fxList,
       emotion = obj.optString("emotion", "happy"),
       cameraMode = obj.optString("cameraMode", "side_track"),
@@ -232,6 +259,7 @@ object GeminiAnimationService {
     val summary = obj.optString("summary", "Adegan '${updatedSpec.title}' selesai dibuat ($usedModel).")
     return GeminiGenerationResult(
       sceneSpec = updatedSpec,
+      threeJsScript = validScript,
       modelUsed = usedModel,
       summary = summary,
     )

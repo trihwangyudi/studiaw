@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.util.Base64
 import com.example.tts.WavAudioUtils
 import org.json.JSONArray
 import org.json.JSONObject
@@ -18,6 +19,22 @@ class ScriptRepository(private val context: Context) {
 
   fun loadDefaultLottie(): String {
     return context.assets.open("engine/default_lottie.json").bufferedReader().use { it.readText() }
+  }
+
+  fun loadDefaultThreeJsScript(): String {
+    return context.assets.open("engine/default_scene.js").bufferedReader().use { it.readText() }
+  }
+
+  fun loadCurrentThreeJsScript(): String {
+    val saved = prefs.getString("current_threejs_script", null)
+    if (!saved.isNullOrBlank()) return saved
+    val def = runCatching { loadDefaultThreeJsScript() }.getOrDefault("")
+    if (def.isNotBlank()) prefs.edit().putString("current_threejs_script", def).apply()
+    return def
+  }
+
+  fun saveCurrentThreeJsScript(code: String) {
+    prefs.edit().putString("current_threejs_script", code).apply()
   }
 
   fun loadCurrentLottie(): String {
@@ -73,27 +90,28 @@ class ScriptRepository(private val context: Context) {
   fun starterAssets(): List<ToonAssetItem> {
     val defaultLottie = runCatching { loadDefaultLottie() }.getOrDefault("")
     return listOf(
+      // --- Characters (Organic motion + facial expressions) ---
       ToonAssetItem(
         id = "starter_creature_01",
         name = "Creature_01",
         category = ToonAssetCategory.CHARACTER,
         drawableResName = "img_mascot_creature_1796972703706",
         assetUrl = "https://appassets.androidplatform.net/starter/mascot.jpg",
+        codeCallHint = """ToonAssets.createCharacter("wolf_cub")""",
         isStarter = true,
       ),
       ToonAssetItem(
-        id = "starter_forest_bg",
-        name = "Forest_BG",
-        category = ToonAssetCategory.BACKGROUND,
-        drawableResName = "img_forest_bg_1796972703130",
-        assetUrl = "https://appassets.androidplatform.net/starter/forest_bg.jpg",
+        id = "starter_hero_boy",
+        name = "Hero_Boy",
+        category = ToonAssetCategory.CHARACTER,
+        codeCallHint = """ToonAssets.createCharacter("hero_boy")""",
         isStarter = true,
       ),
       ToonAssetItem(
-        id = "starter_sparkle_fx",
-        name = "Sparkle_FX",
-        category = ToonAssetCategory.EFFECT,
-        fxType = "sparkle",
+        id = "starter_spirit_girl",
+        name = "Spirit_Girl",
+        category = ToonAssetCategory.CHARACTER,
+        codeCallHint = """ToonAssets.createCharacter("spirit_girl")""",
         isStarter = true,
       ),
       ToonAssetItem(
@@ -102,6 +120,17 @@ class ScriptRepository(private val context: Context) {
         category = ToonAssetCategory.CHARACTER,
         drawableResName = "img_mascot_creature_1796972703706",
         assetUrl = "https://appassets.androidplatform.net/starter/mascot.jpg",
+        codeCallHint = """ToonAssets.createCharacter("wolf_cub") // isSitting: true""",
+        isStarter = true,
+      ),
+      // --- Shooting Location Sets ---
+      ToonAssetItem(
+        id = "starter_forest_bg",
+        name = "Forest_BG",
+        category = ToonAssetCategory.BACKGROUND,
+        drawableResName = "img_forest_bg_1796972703130",
+        assetUrl = "https://appassets.androidplatform.net/starter/forest_bg.jpg",
+        codeCallHint = """ToonAssets.createSet("forest_path")""",
         isStarter = true,
       ),
       ToonAssetItem(
@@ -110,6 +139,95 @@ class ScriptRepository(private val context: Context) {
         category = ToonAssetCategory.BACKGROUND,
         drawableResName = "img_forest_alt_1796972705025",
         assetUrl = "https://appassets.androidplatform.net/starter/forest_alt.jpg",
+        codeCallHint = """ToonAssets.createSet("twilight_clearing")""",
+        isStarter = true,
+      ),
+      ToonAssetItem(
+        id = "starter_set_hill_sea",
+        name = "Set_HillSea",
+        category = ToonAssetCategory.BACKGROUND,
+        codeCallHint = """ToonAssets.createSet("hill_sea")""",
+        isStarter = true,
+      ),
+      ToonAssetItem(
+        id = "starter_set_city_street",
+        name = "Set_CityStreet",
+        category = ToonAssetCategory.BACKGROUND,
+        codeCallHint = """ToonAssets.createSet("city_street")""",
+        isStarter = true,
+      ),
+      // --- Moving Additional Objects ---
+      ToonAssetItem(
+        id = "starter_prop_scooter",
+        name = "Motor_Scooter",
+        category = ToonAssetCategory.MOVING_PROP,
+        fxType = "scooter",
+        codeCallHint = """ToonAssets.createMovingProp("scooter")""",
+        isStarter = true,
+      ),
+      ToonAssetItem(
+        id = "starter_prop_car",
+        name = "Retro_Car",
+        category = ToonAssetCategory.MOVING_PROP,
+        fxType = "compact_car",
+        codeCallHint = """ToonAssets.createMovingProp("compact_car")""",
+        isStarter = true,
+      ),
+      ToonAssetItem(
+        id = "starter_prop_boulder",
+        name = "Earth_Boulder",
+        category = ToonAssetCategory.MOVING_PROP,
+        fxType = "rolling_boulder",
+        codeCallHint = """ToonAssets.createMovingProp("rolling_boulder")""",
+        isStarter = true,
+      ),
+      ToonAssetItem(
+        id = "starter_prop_drone",
+        name = "Sky_Drone",
+        category = ToonAssetCategory.MOVING_PROP,
+        fxType = "flying_drone",
+        codeCallHint = """ToonAssets.createMovingProp("flying_drone")""",
+        isStarter = true,
+      ),
+      // --- Static Objects ---
+      ToonAssetItem(
+        id = "starter_static_oak",
+        name = "Oak_Tree",
+        category = ToonAssetCategory.STATIC_PROP,
+        fxType = "oak_tree",
+        codeCallHint = """ToonAssets.createStaticProp("oak_tree")""",
+        isStarter = true,
+      ),
+      ToonAssetItem(
+        id = "starter_static_lamp",
+        name = "Street_Lamp",
+        category = ToonAssetCategory.STATIC_PROP,
+        fxType = "street_lamp",
+        codeCallHint = """ToonAssets.createStaticProp("street_lamp")""",
+        isStarter = true,
+      ),
+      ToonAssetItem(
+        id = "starter_static_bench",
+        name = "Wooden_Bench",
+        category = ToonAssetCategory.STATIC_PROP,
+        fxType = "wooden_bench",
+        codeCallHint = """ToonAssets.createStaticProp("wooden_bench")""",
+        isStarter = true,
+      ),
+      ToonAssetItem(
+        id = "starter_static_sign",
+        name = "Wood_Signpost",
+        category = ToonAssetCategory.STATIC_PROP,
+        fxType = "signpost",
+        codeCallHint = """ToonAssets.createStaticProp("signpost")""",
+        isStarter = true,
+      ),
+      // --- Effects & Lottie ---
+      ToonAssetItem(
+        id = "starter_sparkle_fx",
+        name = "Sparkle_FX",
+        category = ToonAssetCategory.EFFECT,
+        fxType = "sparkle",
         isStarter = true,
       ),
       ToonAssetItem(
@@ -149,6 +267,7 @@ class ScriptRepository(private val context: Context) {
               isPngCutout = obj.optBoolean("isPngCutout", false),
               fxType = obj.optString("fxType", ""),
               lottieJson = obj.optString("lottieJson", ""),
+              codeCallHint = obj.optString("codeCallHint", ""),
             )
           )
         }
@@ -212,10 +331,38 @@ class ScriptRepository(private val context: Context) {
           put("isPngCutout", item.isPngCutout)
           put("fxType", item.fxType)
           put("lottieJson", item.lottieJson)
+          put("codeCallHint", item.codeCallHint)
         }
       )
     }
     assetsMetaFile.writeText(arr.toString())
+  }
+
+  fun exportToonProjectBundle(project: ToonProjectFile): String {
+    val pngMap = mutableMapOf<String, String>()
+    listOf(project.sceneSpec.characterUrl, project.sceneSpec.backgroundUrl).forEach { url ->
+      if (url.contains("/user_assets/")) {
+        val fname = url.substringAfterLast("/user_assets/")
+        val file = File(userAssetsDir, fname)
+        if (file.exists() && file.length() <= 3_000_000L) {
+          runCatching {
+            pngMap[fname] = Base64.encodeToString(file.readBytes(), Base64.NO_WRAP)
+          }
+        }
+      }
+    }
+    return project.copy(customPngAssetsBase64 = pngMap).toJsonString()
+  }
+
+  fun restoreCustomPngsFromProject(project: ToonProjectFile) {
+    project.customPngAssetsBase64.forEach { (fileName, b64) ->
+      if (fileName.isNotBlank() && !fileName.contains("..") && !fileName.contains("/") && b64.isNotBlank()) {
+        runCatching {
+          val bytes = Base64.decode(b64, Base64.DEFAULT)
+          File(userAssetsDir, fileName).writeBytes(bytes)
+        }
+      }
+    }
   }
 
   fun parseLottieMeta(jsonStr: String): LottieMeta? {
@@ -269,6 +416,7 @@ class ScriptRepository(private val context: Context) {
     val now = System.currentTimeMillis()
     val forestSpec = ToonSceneSpec()
     val lottieJson = runCatching { loadDefaultLottie() }.getOrDefault("")
+    val ghibliScript = runCatching { loadDefaultThreeJsScript() }.getOrDefault("")
     return listOf(
       SavedScript(
         id = "starter_forest_walk",
@@ -278,15 +426,23 @@ class ScriptRepository(private val context: Context) {
         sourceType = AnimationSourceType.THREEJS_2D,
       ),
       SavedScript(
-        id = "starter_twilight_chase",
-        title = "Twilight Spirit Sprint",
+        id = "starter_ghibli_hill",
+        title = "Bukit Angin Tepi Laut (GhibliEngine 24s)",
+        code = ghibliScript,
+        updatedAt = now - 1_800_000L,
+        sourceType = AnimationSourceType.THREEJS_SCRIPT,
+      ),
+      SavedScript(
+        id = "starter_city_chase",
+        title = "Hero City Chase + Scooter",
         code = forestSpec.copy(
-          title = "Twilight Spirit Sprint",
-          prompt = "Cute forest wolf sprinting fast under glowing twilight fireflies, dynamic camera",
+          title = "Hero City Chase + Scooter",
+          prompt = "Hero boy running along city street with retro scooter passing by",
+          characterAssetId = "starter_hero_boy",
+          backgroundAssetId = "starter_set_city_street",
+          movingPropId = "scooter",
+          staticPropId = "street_lamp",
           motionId = ToonMotion.SPRINT_RUN.id,
-          styleId = ToonStyle.NEON.id,
-          backgroundAssetId = "starter_forest_alt",
-          backgroundUrl = "https://appassets.androidplatform.net/starter/forest_alt.jpg",
           durationSec = 10,
         ).toJsonString(),
         updatedAt = now - 3_600_000L,

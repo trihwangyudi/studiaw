@@ -378,6 +378,10 @@ class EngineHost private constructor(private val appContext: Context) {
             "${JSONObject.quote(code)}, ${JSONObject.quote(lottieBgHex)}, " +
             "$width, $height, $ssaa, $durationSec, $fps, true);"
         }
+        AnimationSourceType.THREEJS_SCRIPT -> {
+          "window.AndroidStudio && window.AndroidStudio.loadAndRunScript(" +
+            "${JSONObject.quote(code)}, $width, $height, $ssaa, $durationSec, $fps, true);"
+        }
         AnimationSourceType.THREEJS_2D -> {
           "window.AndroidStudio && window.AndroidStudio.loadAndRunToonScene(" +
             "${JSONObject.quote(code)}, $width, $height, $ssaa, $durationSec, $fps, true);"

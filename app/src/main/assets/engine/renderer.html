@@ -24,6 +24,7 @@
   }
 </style>
 <script src="lib/three.min.js"></script>
+<script src="ghibli_engine.js"></script>
 <script src="lib/mp4-muxer.js"></script>
 <script src="lib/lottie_engine.js"></script>
 </head>
@@ -441,11 +442,65 @@
   }
 
   window.AndroidStudio = {
+    loadAndRunScript(code, w, h, ssaa, dur, fps, isPreview) {
+      if (!initRenderer()) return false;
+      playing = false;
+      if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+      if (sceneCleanup) { try { sceneCleanup(); } catch (e) {} sceneCleanup = null; }
+
+      activeCanvas = cv;
+      cv.style.display = "block";
+      cvLottie.style.display = "none";
+
+      curDur = Math.max(1, dur || 24);
+      curFps = Math.max(1, fps || 30);
+
+      let runW = w || 1920;
+      let runH = h || 1080;
+      let runSsaa = ssaa || 1.35;
+      if (isPreview) {
+        const maxSide = 960;
+        const scale = Math.min(1, maxSide / Math.max(runW, runH));
+        runW = Math.max(2, Math.round((runW * scale) / 2) * 2);
+        runH = Math.max(2, Math.round((runH * scale) / 2) * 2);
+        runSsaa = 1.0;
+      }
+      curSsaa = runSsaa;
+
+      try {
+        window.GhibliEngine && window.GhibliEngine.cleanup();
+        resizeCanvas(runW, runH);
+        renderer.clear(true, true, true);
+        const fn = new Function(
+          "THREE", "renderer", "W", "H", "AnimeEngine", "GhibliEngine", "ToonAssets", "SSAA", "DURATION",
+          code
+        );
+        frameFn = fn(
+          THREE, renderer, curW, curH,
+          window.AnimeEngine, window.GhibliEngine, window.ToonAssets, curSsaa, curDur
+        );
+        if (typeof frameFn !== "function") {
+          throw new Error("Three.js script must return a frame function (t, i) => {}.");
+        }
+        const initialT = isPreview && curDur > 2 ? Math.min(1.8, curDur * 0.12) : 0;
+        previewTimeOffset = initialT;
+        frameFn(initialT, Math.round(initialT * curFps));
+        reportPreviewTime(initialT);
+        notifyStatus(true, "GhibliEngine Three.js Ready (" + (w || runW) + "x" + (h || runH) + " @ " + curFps + " FPS)");
+        return true;
+      } catch (e) {
+        frameFn = null;
+        notifyStatus(false, "Three.js Script Error: " + e.message);
+        return false;
+      }
+    },
+
     loadAndRunToonScene(specJson, w, h, ssaa, dur, fps, isPreview) {
       if (!initRenderer()) return false;
       playing = false;
       if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
       if (sceneCleanup) { try { sceneCleanup(); } catch (e) {} sceneCleanup = null; }
+      window.GhibliEngine && window.GhibliEngine.cleanup();
 
       activeCanvas = cv;
       cv.style.display = "block";
@@ -482,20 +537,44 @@
         const cam = new THREE.PerspectiveCamera(fov, runW / runH, 0.1, 100);
         cam.position.set(0, 0.05, 5.4);
 
-        // 1. Parallax 2D Background Plane
-        const bgUrl = spec.backgroundUrl || "https://appassets.androidplatform.net/starter/forest_bg.jpg";
-        const bgTex = loadTextureCached(bgUrl);
+        // 1. Lighting + Background Set (Modular 3D Set OR Parallax 2D Image Plane)
+        const hemi = new THREE.HemisphereLight(0xd8f3ff, 0x3b4d34, 0.92);
+        const sun = new THREE.DirectionalLight(0xfff4d6, 1.35);
+        sun.position.set(-10, 16, 12);
+        scene.add(hemi, sun);
+
+        const bgId = String(spec.backgroundAssetId || "");
+        const use3dSet = bgId.includes("city") || bgId.includes("hill") || bgId.includes("set_") || bgId.includes("3d");
+        let activeSet = null;
         const bgGroup = new THREE.Group();
-        const bgMat = new THREE.MeshBasicMaterial({
-          map: bgTex,
-          color: spec.styleId === "Neon" ? 0xc4b5fd : (spec.styleId === "Painterly" ? 0xfff3df : 0xffffff)
-        });
-        const aspect = runW / runH;
-        const bgW = Math.max(9.6, 5.4 * aspect * 1.45);
-        const bgH = bgW * 0.62;
-        const bgMesh = new THREE.Mesh(new THREE.PlaneGeometry(bgW, bgH), bgMat);
-        bgMesh.position.set(0, 0.05, -2.5);
-        bgGroup.add(bgMesh);
+        let bgMesh = null;
+        let bgMat = null;
+
+        if (use3dSet && window.ToonAssets) {
+          if (window.GhibliEngine) {
+            window.GhibliEngine.createSkyDome(scene, {
+              zenithColor: bgId.includes("city") ? 0x1e293b : 0x2682c4,
+              horizonColor: bgId.includes("city") ? 0xf59e0b : 0x9ad6ec
+            });
+          }
+          activeSet = window.ToonAssets.createSet(bgId);
+          activeSet.group.position.set(0, -1.15, -0.4);
+          scene.add(activeSet.group);
+        } else {
+          const bgUrl = spec.backgroundUrl || "https://appassets.androidplatform.net/starter/forest_bg.jpg";
+          const bgTex = loadTextureCached(bgUrl);
+          bgMat = new THREE.MeshBasicMaterial({
+            map: bgTex,
+            color: spec.styleId === "Neon" ? 0xc4b5fd : (spec.styleId === "Painterly" ? 0xfff3df : 0xffffff)
+          });
+          const aspect = runW / runH;
+          const bgW = Math.max(9.6, 5.4 * aspect * 1.45);
+          const bgH = bgW * 0.62;
+          bgMesh = new THREE.Mesh(new THREE.PlaneGeometry(bgW, bgH), bgMat);
+          bgMesh.position.set(0, 0.05, -2.5);
+          bgGroup.add(bgMesh);
+          scene.add(bgGroup);
+        }
 
         // Ground shadow ellipse
         const shadowCanvas = document.createElement("canvas");
@@ -512,13 +591,13 @@
           new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false })
         );
         shadowMesh.position.set(0, -1.16, -0.3);
-
-        scene.add(bgGroup);
         scene.add(shadowMesh);
 
-        // 2. Character Layer (User PNG Cutout OR Procedural 2D Forest Wolf Rig)
+        // 2. Character Layer (PNG Sprite OR Hero Boy / Spirit Girl 3D Rig OR Wolf Rig)
         let customSpriteMesh = null;
         let wolfRig = null;
+        let organicCharRig = null;
+        const charId = String(spec.characterAssetId || "starter_creature_01");
         const isCustomSprite = spec.characterMode === "sprite" && !!spec.characterUrl;
         if (isCustomSprite) {
           const spTex = loadTextureCached(spec.characterUrl, (loaded) => {
@@ -531,11 +610,31 @@
           customSpriteMesh = new THREE.Mesh(new THREE.PlaneGeometry(2.1, 2.1), spMat);
           customSpriteMesh.position.set(0, -0.22, 0.1);
           scene.add(customSpriteMesh);
+        } else if ((charId.includes("hero") || charId.includes("spirit")) && window.ToonAssets) {
+          organicCharRig = window.ToonAssets.createCharacter(charId);
+          organicCharRig.root.position.set(0, -1.15, 0.3);
+          organicCharRig.root.scale.setScalar(1.35);
+          scene.add(organicCharRig.root);
         } else {
           wolfRig = createProceduralWolfRig();
           wolfRig.setEmotion(spec.emotion || "happy");
           wolfRig.root.position.set(-0.1, -0.55, 0.1);
           scene.add(wolfRig.root);
+        }
+
+        // 2b. Optional Modular Moving Prop (Scooter / Car / Boulder / Drone) & Static Prop
+        let movingProp = null;
+        if (spec.movingPropId && window.ToonAssets) {
+          movingProp = window.ToonAssets.createMovingProp(spec.movingPropId);
+          movingProp.group.position.set(1.35, -1.15, -0.15);
+          movingProp.group.scale.setScalar(0.9);
+          scene.add(movingProp.group);
+        }
+        if (spec.staticPropId && window.ToonAssets) {
+          const stProp = window.ToonAssets.createStaticProp(spec.staticPropId);
+          stProp.group.position.set(-1.65, -1.15, -0.45);
+          stProp.group.scale.setScalar(0.85);
+          scene.add(stProp.group);
         }
 
         // 3. Particle Effects (Sparkle_FX / Fireflies + Wind Streaks)
@@ -591,7 +690,7 @@
         }
 
         const keyframes = Array.isArray(spec.keyframes) ? spec.keyframes : [];
-        const isSitting = String(spec.characterAssetId || "").includes("sit");
+        const isSitting = charId.includes("sit");
 
         frameFn = (t, i) => {
           const normT = (t % curDur) / curDur;
@@ -599,12 +698,14 @@
           const panZoom = ng.cameraPanZoom != null ? ng.cameraPanZoom : 0.45;
           const bounceAmp = ng.bounceAmplitude != null ? ng.bounceAmplitude : 0.72;
 
-          // Parallax background scroll
-          const scrollSpeed = (spec.motionId || "").toLowerCase().includes("sprint") ? 0.55 : 0.22;
-          bgGroup.position.x = -Math.sin(normT * Math.PI * 2) * 0.65 * pDepth - ((t * scrollSpeed * pDepth) % 1.2) + 0.5;
-          bgGroup.position.y = Math.cos(normT * Math.PI * 2) * 0.08 * pDepth;
+          if (activeSet) {
+            activeSet.update(t, 1.0);
+          } else {
+            const scrollSpeed = (spec.motionId || "").toLowerCase().includes("sprint") ? 0.55 : 0.22;
+            bgGroup.position.x = -Math.sin(normT * Math.PI * 2) * 0.65 * pDepth - ((t * scrollSpeed * pDepth) % 1.2) + 0.5;
+            bgGroup.position.y = Math.cos(normT * Math.PI * 2) * 0.08 * pDepth;
+          }
 
-          // Keyframe pop factor near ◆ markers
           let kfBoost = 0;
           for (let k = 0; k < keyframes.length; k++) {
             const d = Math.abs(t - keyframes[k]);
@@ -619,6 +720,12 @@
             wolfRig.root.scale.set(sPop, sPop, 1);
             shadowMesh.position.x = wolfRig.root.position.x;
             shadowMesh.scale.setScalar(1.0 - Math.max(0, wolfRig.root.position.y + 0.55) * 0.35);
+          } else if (organicCharRig) {
+            const act = (spec.motionId || "").toLowerCase().includes("sprint") ? "run" : "walk";
+            organicCharRig.update(t, { action: act, emotion: spec.emotion || "happy" });
+            organicCharRig.root.position.x = Math.sin(normT * Math.PI * 2) * 0.65;
+            organicCharRig.root.rotation.y = Math.cos(normT * Math.PI * 2) >= 0 ? 1.2 : -1.2;
+            shadowMesh.position.x = organicCharRig.root.position.x;
           } else if (customSpriteMesh) {
             const spd = (spec.motionId || "").toLowerCase().includes("sprint") ? 10.0 : 5.0;
             const hop = Math.abs(Math.sin(t * spd)) * 0.16 * bounceAmp;
@@ -628,6 +735,11 @@
             const squash = 1 + Math.sin(t * spd * 2) * 0.04 * bounceAmp + kfBoost * 0.08;
             customSpriteMesh.scale.y = squash;
             shadowMesh.position.x = customSpriteMesh.position.x;
+          }
+
+          if (movingProp) {
+            movingProp.update(t, 7.0);
+            movingProp.group.position.x = ((t * 1.45 + 3.5) % 7.0) - 3.5;
           }
 
           if (particles && particleSeeds) {
@@ -649,19 +761,18 @@
             wl.position.y = wl.userData.y0 + Math.sin(t * 3 + idx) * 0.12;
           });
 
-          // Camera mode presets
           const cMode = spec.cameraMode || "side_track";
           if (cMode === "orbit_2d" || ng.cameraOrbit360) {
-            const ang = Math.sin(normT * Math.PI * 2) * 0.42;
-            cam.position.set(Math.sin(ang) * 5.2, 0.25 + Math.cos(normT * Math.PI * 2) * 0.2, Math.cos(ang) * 5.2);
+            const ang = Math.sin(normT * Math.PI * 2) * 0.55;
+            cam.position.set(Math.sin(ang) * 5.2, 0.35 + Math.cos(normT * Math.PI * 2) * 0.2, Math.cos(ang) * 5.2);
           } else if (cMode === "top_angle") {
-            cam.position.set(Math.sin(t * 0.5) * 0.5 * panZoom, 1.35, 5.1);
+            cam.position.set(Math.sin(t * 0.5) * 0.5 * panZoom, 1.45, 5.1);
           } else if (cMode === "closeup") {
             cam.position.set(Math.sin(t * 0.7) * 0.25 * panZoom, 0.18, 3.65);
           } else {
-            cam.position.set(Math.sin(t * 0.6) * 0.35 * panZoom, 0.05 + Math.cos(t * 0.45) * 0.1 * panZoom, 5.4 - Math.sin(normT * Math.PI) * 0.35 * panZoom);
+            cam.position.set(Math.sin(t * 0.6) * 0.35 * panZoom, 0.10 + Math.cos(t * 0.45) * 0.1 * panZoom, 5.4 - Math.sin(normT * Math.PI) * 0.35 * panZoom);
           }
-          cam.lookAt(0, -0.05, 0);
+          cam.lookAt(0, -0.15, 0);
 
           renderer.render(scene, cam);
         };
@@ -670,8 +781,9 @@
           if (wolfRig) wolfRig.dispose();
           shadowTex.dispose();
           if (particles) particles.geometry.dispose();
-          bgMesh.geometry.dispose();
-          bgMat.dispose();
+          if (bgMesh) bgMesh.geometry.dispose();
+          if (bgMat) bgMat.dispose();
+          window.GhibliEngine && window.GhibliEngine.cleanup();
         };
 
         const initialT = isPreview && curDur > 2 ? 1.2 : 0;
@@ -805,6 +917,8 @@
         let ok = false;
         if (sourceType === "LOTTIE") {
           ok = this.loadAndRunLottie(codeOrJson, lottieBg, w, h, ssaa, dur, fps, false);
+        } else if (sourceType === "THREEJS_SCRIPT") {
+          ok = this.loadAndRunScript(codeOrJson, w, h, ssaa, dur, fps, false);
         } else {
           ok = this.loadAndRunToonScene(codeOrJson, w, h, ssaa, dur, fps, false);
         }

@@ -7,7 +7,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -30,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BookmarkAdd
@@ -38,7 +38,6 @@ import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DirectionsRun
 import androidx.compose.material.icons.filled.Fullscreen
-import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Landscape
 import androidx.compose.material.icons.filled.Layers
@@ -82,13 +81,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -116,7 +113,6 @@ import com.example.ui.theme.ToonPink
 import com.example.ui.theme.ToonPrimary
 import com.example.ui.theme.ToonPrimaryLight
 import com.example.ui.theme.ToonSurface
-import com.example.ui.theme.ToonSurfaceElevated
 import com.example.ui.theme.ToonSurfaceVariant
 import com.example.ui.theme.ToonText
 import com.example.ui.theme.ToonTextMuted
@@ -135,7 +131,7 @@ fun CreateScreen(
   onSelectStyle: (ToonStyle) -> Unit,
   onSelectMotion: (ToonMotion) -> Unit,
   onGenerateAnimation: () -> Unit,
-  onImportPng: () -> Unit,
+  onOpenNodesTab: () -> Unit,
   onSaveAsset: () -> Unit,
   onSeeAllAssets: () -> Unit,
   onSelectAsset: (ToonAssetItem) -> Unit,
@@ -166,7 +162,7 @@ fun CreateScreen(
       .padding(horizontal = 10.dp, vertical = 6.dp),
     verticalArrangement = Arrangement.spacedBy(10.dp),
   ) {
-    // Upper 2-Column Split Workspace matching ToonForge 2D layout
+    // Upper 2-Column Split Workspace
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
       val leftWeight = if (maxWidth >= 600.dp) 0.38f else 0.43f
       val rightWeight = 1f - leftWeight
@@ -176,7 +172,7 @@ fun CreateScreen(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.Top,
       ) {
-        // LEFT COLUMN: AI Prompt + Import/Save + Asset Library
+        // LEFT COLUMN: AI Prompt + Save Look / Nodes & Import + Asset Library
         Column(
           modifier = Modifier.weight(leftWeight),
           verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -194,27 +190,23 @@ fun CreateScreen(
             onGenerateAnimation = onGenerateAnimation,
           )
 
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-          ) {
-            QuickActionTile(
-              icon = Icons.Filled.Image,
-              title = "Import PNG",
-              subtitle = "Image file",
-              modifier = Modifier
-                .weight(1f)
-                .testTag("btn_import_png"),
-              onClick = onImportPng,
-            )
-            QuickActionTile(
+          // Clean non-truncated action buttons (File Importer lives in Tab 2)
+          Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            QuickActionBar(
               icon = Icons.Filled.BookmarkAdd,
-              title = "Save Asset",
-              subtitle = "To library",
-              modifier = Modifier
-                .weight(1f)
-                .testTag("btn_save_asset"),
+              title = "Save to Assets",
+              subtitle = "Snapshot preset",
+              accent = ToonPrimaryLight,
+              modifier = Modifier.testTag("btn_save_asset"),
               onClick = onSaveAsset,
+            )
+            QuickActionBar(
+              icon = Icons.Filled.AccountTree,
+              title = "Import & Script",
+              subtitle = "Tab 2 • Nodes",
+              accent = ToonCyan,
+              modifier = Modifier.testTag("btn_open_tab2_import"),
+              onClick = onOpenNodesTab,
             )
           }
 
@@ -222,6 +214,8 @@ fun CreateScreen(
             assets = uiState.assets,
             activeCharacterId = uiState.sceneSpec.characterAssetId,
             activeBackgroundId = uiState.sceneSpec.backgroundAssetId,
+            activeMovingPropId = uiState.sceneSpec.movingPropId,
+            activeStaticPropId = uiState.sceneSpec.staticPropId,
             activeFx = uiState.sceneSpec.fxTypes,
             isLottieActive = uiState.sourceType == AnimationSourceType.LOTTIE,
             onSeeAll = onSeeAllAssets,
@@ -471,7 +465,6 @@ private fun AiPromptCard(
         }
       }
 
-      // Prompt Text Box
       Box(
         modifier = Modifier
           .fillMaxWidth()
@@ -503,7 +496,6 @@ private fun AiPromptCard(
         )
       }
 
-      // Style + Motion Dropdown Chips
       Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -523,7 +515,7 @@ private fun AiPromptCard(
               Icon(Icons.Filled.Brush, contentDescription = null, tint = ToonTextMuted, modifier = Modifier.size(11.dp))
               Spacer(modifier = Modifier.width(3.dp))
               Text(
-                text = "Style: ${selectedStyle.label}",
+                text = selectedStyle.label,
                 color = ToonText,
                 fontSize = 10.sp,
                 maxLines = 1,
@@ -565,7 +557,7 @@ private fun AiPromptCard(
               Icon(Icons.Filled.DirectionsRun, contentDescription = null, tint = ToonTextMuted, modifier = Modifier.size(11.dp))
               Spacer(modifier = Modifier.width(3.dp))
               Text(
-                text = "Motion: ${selectedMotion.label}",
+                text = selectedMotion.label,
                 color = ToonText,
                 fontSize = 10.sp,
                 maxLines = 1,
@@ -593,7 +585,6 @@ private fun AiPromptCard(
         }
       }
 
-      // Generate Animation CTA
       Button(
         onClick = onGenerateAnimation,
         enabled = !isAiBusy,
@@ -644,10 +635,11 @@ private fun AiPromptCard(
 }
 
 @Composable
-private fun QuickActionTile(
+private fun QuickActionBar(
   icon: ImageVector,
   title: String,
   subtitle: String,
+  accent: Color,
   modifier: Modifier = Modifier,
   onClick: () -> Unit,
 ) {
@@ -656,26 +648,28 @@ private fun QuickActionTile(
     shape = RoundedCornerShape(12.dp),
     color = ToonSurface,
     border = BorderStroke(1.dp, ToonOutline),
-    modifier = modifier.height(52.dp),
+    modifier = modifier
+      .fillMaxWidth()
+      .height(48.dp),
   ) {
     Row(
       modifier = Modifier
         .fillMaxSize()
-        .padding(horizontal = 7.dp),
+        .padding(horizontal = 10.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
       Icon(
         imageVector = icon,
         contentDescription = title,
-        tint = ToonPrimaryLight,
-        modifier = Modifier.size(16.dp),
+        tint = accent,
+        modifier = Modifier.size(17.dp),
       )
-      Spacer(modifier = Modifier.width(5.dp))
+      Spacer(modifier = Modifier.width(8.dp))
       Column(modifier = Modifier.weight(1f)) {
         Text(
           text = title,
           color = ToonText,
-          fontSize = 10.5.sp,
+          fontSize = 11.sp,
           fontWeight = FontWeight.SemiBold,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
@@ -683,8 +677,9 @@ private fun QuickActionTile(
         Text(
           text = subtitle,
           color = ToonTextMuted,
-          fontSize = 9.sp,
+          fontSize = 9.5.sp,
           maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
         )
       }
     }
@@ -696,6 +691,8 @@ private fun AssetLibraryMiniCard(
   assets: List<ToonAssetItem>,
   activeCharacterId: String,
   activeBackgroundId: String,
+  activeMovingPropId: String,
+  activeStaticPropId: String,
   activeFx: List<String>,
   isLottieActive: Boolean,
   onSeeAll: () -> Unit,
@@ -718,7 +715,7 @@ private fun AssetLibraryMiniCard(
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Text(
-          text = "Asset Library",
+          text = "Assets",
           color = ToonText,
           fontWeight = FontWeight.SemiBold,
           fontSize = 12.sp,
@@ -748,7 +745,6 @@ private fun AssetLibraryMiniCard(
         )
       }
 
-      // 2 rows x 3 columns grid
       Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         topSix.chunked(3).forEach { rowItems ->
           Row(
@@ -759,6 +755,8 @@ private fun AssetLibraryMiniCard(
               val isSelected = when (asset.category) {
                 ToonAssetCategory.CHARACTER -> !isLottieActive && asset.id == activeCharacterId
                 ToonAssetCategory.BACKGROUND -> !isLottieActive && asset.id == activeBackgroundId
+                ToonAssetCategory.MOVING_PROP -> !isLottieActive && asset.fxType == activeMovingPropId
+                ToonAssetCategory.STATIC_PROP -> !isLottieActive && asset.fxType == activeStaticPropId
                 ToonAssetCategory.EFFECT -> activeFx.contains(asset.fxType)
                 ToonAssetCategory.LOTTIE -> isLottieActive
                 ToonAssetCategory.AUDIO -> false
@@ -806,10 +804,10 @@ private fun AssetLibraryMiniCard(
                 Text(
                   text = asset.name,
                   color = ToonText,
-                  fontSize = 8.5.sp,
+                  fontSize = 8.sp,
                   maxLines = 1,
                   overflow = TextOverflow.Ellipsis,
-                  modifier = Modifier.padding(horizontal = 3.dp, vertical = 3.dp),
+                  modifier = Modifier.padding(horizontal = 2.dp, vertical = 3.dp),
                 )
               }
             }
@@ -847,7 +845,6 @@ private fun RenderPreviewCard(
     modifier = Modifier.fillMaxWidth(),
   ) {
     Column {
-      // Top Preview Bar
       Row(
         modifier = Modifier
           .fillMaxWidth()
@@ -862,7 +859,11 @@ private fun RenderPreviewCard(
         )
         Spacer(modifier = Modifier.width(6.dp))
         Text(
-          text = if (uiState.sourceType == AnimationSourceType.LOTTIE) "Lottie Preview" else "Three.js Render Preview",
+          text = when (uiState.sourceType) {
+            AnimationSourceType.LOTTIE -> "Lottie Preview"
+            AnimationSourceType.THREEJS_SCRIPT -> "GhibliEngine 3D"
+            AnimationSourceType.THREEJS_2D -> "Three.js Preview"
+          },
           color = ToonText,
           fontSize = 11.5.sp,
           fontWeight = FontWeight.SemiBold,
@@ -878,7 +879,7 @@ private fun RenderPreviewCard(
         )
         Spacer(modifier = Modifier.width(3.dp))
         Text(
-          text = if (uiState.sourceType == AnimationSourceType.LOTTIE) "Vector" else "WebGL • Real-time",
+          text = if (uiState.sourceType == AnimationSourceType.LOTTIE) "Vector" else "WebGL",
           color = ToonTextMuted,
           fontSize = 9.5.sp,
           maxLines = 1,
@@ -894,7 +895,6 @@ private fun RenderPreviewCard(
         )
       }
 
-      // Live WebView Canvas Stage
       Box(
         modifier = Modifier
           .fillMaxWidth()
@@ -912,7 +912,6 @@ private fun RenderPreviewCard(
           modifier = Modifier.fillMaxSize(),
         )
 
-        // Top-left Duration Badge (tappable to change duration)
         Surface(
           onClick = onOpenDurationEdit,
           shape = RoundedCornerShape(7.dp),
@@ -930,7 +929,6 @@ private fun RenderPreviewCard(
           )
         }
 
-        // Top-right Resolution + Camera Mode Badge
         Row(
           modifier = Modifier
             .align(Alignment.TopEnd)
@@ -967,7 +965,6 @@ private fun RenderPreviewCard(
         }
       }
 
-      // Playback Scrubber Bar
       Row(
         modifier = Modifier
           .fillMaxWidth()
@@ -1075,7 +1072,7 @@ private fun TelemetryGridRow(
       icon = Icons.Filled.Timer,
       iconTint = ToonCyan,
       value = String.format(Locale.US, "%.1fms", telemetry.renderTimeMs),
-      label = "Render Time",
+      label = "Frame",
       modifier = Modifier.weight(1f),
     )
     TelemetryTile(
@@ -1089,7 +1086,7 @@ private fun TelemetryGridRow(
       icon = Icons.Filled.VideoSettings,
       iconTint = ToonAmber,
       value = resolutionLabel,
-      label = "Resolution",
+      label = "Quality",
       modifier = Modifier.weight(1f),
     )
   }
@@ -1110,7 +1107,7 @@ private fun TelemetryTile(
     modifier = modifier,
   ) {
     Column(
-      modifier = Modifier.padding(horizontal = 4.dp, vertical = 7.dp),
+      modifier = Modifier.padding(horizontal = 3.dp, vertical = 7.dp),
       horizontalAlignment = Alignment.CenterHorizontally,
       verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
@@ -1124,15 +1121,14 @@ private fun TelemetryTile(
         text = value,
         color = ToonText,
         fontWeight = FontWeight.Bold,
-        fontSize = 11.5.sp,
+        fontSize = 11.sp,
         maxLines = 1,
       )
       Text(
         text = label,
         color = ToonTextMuted,
-        fontSize = 8.sp,
+        fontSize = 8.5.sp,
         maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
       )
     }
   }
@@ -1159,9 +1155,9 @@ private fun TimelineSectionCard(
   ) {
     Column(
       modifier = Modifier.padding(10.dp),
-      verticalArrangement = Arrangement.spacedBy(8.dp),
+      verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
-      // Header Bar
+      // Clean Header Bar (no cramped timestamps!)
       Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -1170,24 +1166,22 @@ private fun TimelineSectionCard(
           text = "Timeline",
           color = ToonText,
           fontWeight = FontWeight.SemiBold,
-          fontSize = 13.5.sp,
+          fontSize = 14.sp,
         )
         Spacer(modifier = Modifier.width(8.dp))
-        Row(
-          modifier = Modifier.weight(1f),
-          horizontalArrangement = Arrangement.SpaceBetween,
+        Surface(
+          shape = RoundedCornerShape(6.dp),
+          color = ToonSurfaceVariant,
         ) {
-          for (step in 0..4) {
-            val t = (dur * step) / 4f
-            Text(
-              text = formatMmSs(t),
-              color = ToonTextMuted,
-              fontFamily = JetBrainsMonoFamily,
-              fontSize = 9.5.sp,
-            )
-          }
+          Text(
+            text = "${dur}s",
+            color = ToonCyan,
+            fontFamily = JetBrainsMonoFamily,
+            fontSize = 10.sp,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+          )
         }
-        Spacer(modifier = Modifier.width(6.dp))
+        Spacer(modifier = Modifier.weight(1f))
         IconButton(
           onClick = { onZoomTimeline(-0.2f) },
           modifier = Modifier.size(28.dp),
@@ -1223,6 +1217,25 @@ private fun TimelineSectionCard(
         }
       }
 
+      // Dedicated Time Ruler aligned cleanly over the track lanes
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(start = 106.dp, end = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        for (step in 0..4) {
+          val t = (dur * step) / 4f
+          Text(
+            text = formatMmSs(t),
+            color = ToonTextMuted,
+            fontFamily = JetBrainsMonoFamily,
+            fontSize = 9.5.sp,
+            maxLines = 1,
+          )
+        }
+      }
+
       // 4-Track Lanes with Playhead Overlay
       Box(modifier = Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1233,6 +1246,11 @@ private fun TimelineSectionCard(
             iconTint = ToonEmerald,
             label = "Background",
           ) {
+            val setLabel = when {
+              uiState.sourceType == AnimationSourceType.LOTTIE -> uiState.lottieMeta?.name ?: "Lottie"
+              uiState.sourceType == AnimationSourceType.THREEJS_SCRIPT -> "GhibliEngine Set"
+              else -> uiState.sceneSpec.backgroundAssetId.removePrefix("starter_") + " • Parallax"
+            }
             Box(
               modifier = Modifier
                 .fillMaxSize()
@@ -1245,20 +1263,23 @@ private fun TimelineSectionCard(
               contentAlignment = Alignment.CenterStart,
             ) {
               Text(
-                text = uiState.sceneSpec.backgroundAssetId.removePrefix("starter_") + " • Parallax",
+                text = setLabel,
                 color = Color(0xFFD1FAE5),
                 fontSize = 10.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = 8.dp),
               )
             }
           }
 
-          // 2. Character Track with ◆ Keyframes
+          // 2. Character Track with non-overlapping ◆ Keyframes along bottom rail
           TimelineTrackRow(
             icon = Icons.Filled.Pets,
             iconBg = Color(0xFF3D2A0D),
             iconTint = ToonAmber,
             label = "Character",
+            rowHeightDp = 38,
           ) {
             Box(
               modifier = Modifier
@@ -1267,13 +1288,28 @@ private fun TimelineSectionCard(
                 .background(Color(0xFF261D4C))
                 .border(1.dp, ToonPrimary.copy(alpha = 0.7f), RoundedCornerShape(8.dp)),
             ) {
-              Canvas(modifier = Modifier.fillMaxSize()) {
+              Text(
+                text = "${uiState.selectedMotion.label} (${uiState.sceneSpec.keyframes.size} ◆)",
+                color = Color(0xFFEDE9FE),
+                fontSize = 9.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                  .align(Alignment.TopStart)
+                  .padding(horizontal = 8.dp, vertical = 3.dp),
+              )
+              Canvas(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .height(14.dp)
+                  .align(Alignment.BottomCenter),
+              ) {
                 val kfs = uiState.sceneSpec.keyframes
                 kfs.forEach { kf ->
-                  val fx = (kf / dur.toFloat()).coerceIn(0.04f, 0.96f) * size.width
-                  val cy = size.height / 2f
-                  val r = 7.dp.toPx()
-                  val path = androidx.compose.ui.graphics.Path().apply {
+                  val fx = (kf / dur.toFloat()).coerceIn(0.05f, 0.95f) * size.width
+                  val cy = size.height * 0.52f
+                  val r = 4.5.dp.toPx()
+                  val path = Path().apply {
                     moveTo(fx, cy - r)
                     lineTo(fx + r, cy)
                     lineTo(fx, cy + r)
@@ -1283,14 +1319,6 @@ private fun TimelineSectionCard(
                   drawPath(path, color = Color(0xFFC4B5FD))
                 }
               }
-              Text(
-                text = "${uiState.selectedMotion.label} (${uiState.sceneSpec.keyframes.size} ◆)",
-                color = Color(0xFFEDE9FE),
-                fontSize = 10.sp,
-                modifier = Modifier
-                  .align(Alignment.CenterStart)
-                  .padding(horizontal = 8.dp),
-              )
             }
           }
 
@@ -1305,7 +1333,10 @@ private fun TimelineSectionCard(
               modifier = Modifier.fillMaxSize(),
               horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-              val fxNames = uiState.sceneSpec.fxTypes.ifEmpty { listOf("None") }
+              val fxNames = buildList {
+                addAll(uiState.sceneSpec.fxTypes)
+                if (uiState.sceneSpec.movingPropId.isNotBlank()) add(uiState.sceneSpec.movingPropId)
+              }.ifEmpty { listOf("None") }
               fxNames.forEach { fx ->
                 Box(
                   modifier = Modifier
@@ -1317,10 +1348,11 @@ private fun TimelineSectionCard(
                   contentAlignment = Alignment.Center,
                 ) {
                   Text(
-                    text = "✦ ${fx.replaceFirstChar { it.uppercase() }}",
+                    text = "✦ ${fx.replace('_', ' ').replaceFirstChar { it.uppercase() }}",
                     color = Color(0xFFCFFAFE),
-                    fontSize = 10.sp,
+                    fontSize = 9.5.sp,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                   )
                 }
               }
@@ -1373,7 +1405,7 @@ private fun TimelineSectionCard(
           }
         }
 
-        // Playhead Line Overlay aligned with right 74% track lanes
+        // Playhead Line Overlay aligned with track lanes
         Canvas(
           modifier = Modifier
             .matchParentSize()
@@ -1394,7 +1426,6 @@ private fun TimelineSectionCard(
         }
       }
 
-      // Timeline Footer: Snap pill
       Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.End,
@@ -1437,12 +1468,13 @@ private fun TimelineTrackRow(
   iconBg: Color,
   iconTint: Color,
   label: String,
+  rowHeightDp: Int = 34,
   content: @Composable () -> Unit,
 ) {
   Row(
     modifier = Modifier
       .fillMaxWidth()
-      .height(34.dp),
+      .height(rowHeightDp.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
     Row(

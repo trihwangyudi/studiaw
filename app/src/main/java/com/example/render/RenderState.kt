@@ -26,7 +26,7 @@ enum class FpsOption(val fps: Int, val label: String) {
 
 enum class SsaaOption(val value: Float, val label: String) {
   FAST_1X(1.0f, "1.0x (Fast & Low RAM)"),
-  SMOOTH_135X(1.35f, "1.35x (Crisp 2D Anti-Alias)"),
+  SMOOTH_135X(1.35f, "1.35x (Crisp Anti-Alias)"),
 }
 
 enum class RenderMode(val code: String, val label: String) {
@@ -35,7 +35,8 @@ enum class RenderMode(val code: String, val label: String) {
 }
 
 enum class AnimationSourceType(val code: String, val label: String) {
-  THREEJS_2D("THREEJS_2D", "Three.js 2D"),
+  THREEJS_2D("THREEJS_2D", "Three.js Scene"),
+  THREEJS_SCRIPT("THREEJS_SCRIPT", "Three.js Script (GhibliEngine)"),
   LOTTIE("LOTTIE", "Lottie (.json)"),
 }
 
@@ -87,7 +88,9 @@ enum class ToonMotion(val id: String, val label: String) {
 
 enum class ToonAssetCategory(val label: String) {
   CHARACTER("Characters"),
-  BACKGROUND("Backgrounds"),
+  BACKGROUND("Location Sets"),
+  MOVING_PROP("Moving"),
+  STATIC_PROP("Static"),
   EFFECT("Effects"),
   LOTTIE("Lottie"),
   AUDIO("Audio"),
@@ -103,6 +106,7 @@ data class ToonAssetItem(
   val isPngCutout: Boolean = false,
   val fxType: String = "",
   val lottieJson: String = "",
+  val codeCallHint: String = "",
 )
 
 enum class TimelineTrackType(val label: String) {
@@ -178,6 +182,8 @@ data class ToonSceneSpec(
   val characterMode: String = "procedural",
   val backgroundAssetId: String = "starter_forest_bg",
   val backgroundUrl: String = "https://appassets.androidplatform.net/starter/forest_bg.jpg",
+  val movingPropId: String = "",
+  val staticPropId: String = "",
   val fxTypes: List<String> = listOf("sparkle", "wind"),
   val emotion: String = "happy",
   val cameraMode: String = "side_track",
@@ -197,6 +203,8 @@ data class ToonSceneSpec(
       put("characterMode", characterMode)
       put("backgroundAssetId", backgroundAssetId)
       put("backgroundUrl", backgroundUrl)
+      put("movingPropId", movingPropId)
+      put("staticPropId", staticPropId)
       put("fxTypes", JSONArray(fxTypes))
       put("emotion", emotion)
       put("cameraMode", cameraMode)
@@ -232,7 +240,7 @@ data class ToonSceneSpec(
         ToonSceneSpec(
           title = obj.optString("title", "Forest Walk 2D"),
           prompt = obj.optString("prompt", ""),
-          durationSec = obj.optInt("durationSec", 8).coerceIn(3, 120),
+          durationSec = obj.optInt("durationSec", 8).coerceIn(3, 180),
           styleId = obj.optString("styleId", ToonStyle.TOON.id),
           motionId = obj.optString("motionId", ToonMotion.WALK_CYCLE.id),
           characterAssetId = obj.optString("characterAssetId", "starter_creature_01"),
@@ -240,12 +248,97 @@ data class ToonSceneSpec(
           characterMode = obj.optString("characterMode", "procedural"),
           backgroundAssetId = obj.optString("backgroundAssetId", "starter_forest_bg"),
           backgroundUrl = obj.optString("backgroundUrl", "https://appassets.androidplatform.net/starter/forest_bg.jpg"),
+          movingPropId = obj.optString("movingPropId", ""),
+          staticPropId = obj.optString("staticPropId", ""),
           fxTypes = fx,
           emotion = obj.optString("emotion", "happy"),
           cameraMode = obj.optString("cameraMode", "side_track"),
           speechLine = obj.optString("speechLine", ""),
           keyframes = kfs,
           nodeGraph = ToonNodeGraph.fromJson(obj.optJSONObject("nodeGraph")),
+        )
+      } catch (_: Exception) {
+        null
+      }
+    }
+  }
+}
+
+/**
+ * Portable ToonForge Studio Project File (.toonproj)
+ * Stores project title, active engine mode, scene spec, custom GhibliEngine Three.js script,
+ * Lottie JSON, render configuration, and embedded custom PNG sprite assets.
+ */
+data class ToonProjectFile(
+  val format: String = PROJECT_FORMAT_VERSION,
+  val title: String,
+  val engineMode: AnimationSourceType = AnimationSourceType.THREEJS_2D,
+  val updatedAt: Long = System.currentTimeMillis(),
+  val durationSec: Int = 8,
+  val resolutionCode: String = VideoResolution.FHD_1080.name,
+  val fps: Int = 60,
+  val lottieBgHex: String = LottieBgOption.DARK.hex,
+  val sceneSpec: ToonSceneSpec = ToonSceneSpec(),
+  val threeJsScript: String = "",
+  val lottieJson: String = "",
+  val customPngAssetsBase64: Map<String, String> = emptyMap(),
+) {
+  fun toJsonString(): String {
+    val assetsObj = JSONObject()
+    customPngAssetsBase64.forEach { (k, v) -> assetsObj.put(k, v) }
+    return JSONObject().apply {
+      put("format", format)
+      put("title", title)
+      put("engineMode", engineMode.code)
+      put("updatedAt", updatedAt)
+      put("durationSec", durationSec)
+      put("resolutionCode", resolutionCode)
+      put("fps", fps)
+      put("lottieBgHex", lottieBgHex)
+      put("sceneSpec", JSONObject(sceneSpec.toJsonString()))
+      put("threeJsScript", threeJsScript)
+      put("lottieJson", lottieJson)
+      put("customPngAssetsBase64", assetsObj)
+    }.toString(2)
+  }
+
+  companion object {
+    const val PROJECT_EXTENSION = ".toonproj"
+    const val PROJECT_FORMAT_VERSION = "toonforge-project/v1"
+
+    fun fromJsonString(raw: String): ToonProjectFile? {
+      return try {
+        val obj = JSONObject(raw)
+        if (!obj.has("format") && !obj.has("sceneSpec")) return null
+        val modeCode = obj.optString("engineMode", AnimationSourceType.THREEJS_2D.code)
+        val engine = AnimationSourceType.entries.firstOrNull { it.code == modeCode }
+          ?: AnimationSourceType.THREEJS_2D
+        val specObj = obj.optJSONObject("sceneSpec")
+        val spec = specObj?.let { ToonSceneSpec.fromJsonString(it.toString()) } ?: ToonSceneSpec(
+          title = obj.optString("title", "Imported Project"),
+        )
+        val assetsMap = mutableMapOf<String, String>()
+        val assetsObj = obj.optJSONObject("customPngAssetsBase64")
+        if (assetsObj != null) {
+          val keys = assetsObj.keys()
+          while (keys.hasNext()) {
+            val k = keys.next()
+            assetsMap[k] = assetsObj.optString(k, "")
+          }
+        }
+        ToonProjectFile(
+          format = obj.optString("format", PROJECT_FORMAT_VERSION),
+          title = obj.optString("title", spec.title).ifBlank { "Imported Project" },
+          engineMode = engine,
+          updatedAt = obj.optLong("updatedAt", System.currentTimeMillis()),
+          durationSec = obj.optInt("durationSec", spec.durationSec).coerceIn(3, 180),
+          resolutionCode = obj.optString("resolutionCode", VideoResolution.FHD_1080.name),
+          fps = obj.optInt("fps", 60),
+          lottieBgHex = obj.optString("lottieBgHex", LottieBgOption.DARK.hex),
+          sceneSpec = spec,
+          threeJsScript = obj.optString("threeJsScript", ""),
+          lottieJson = obj.optString("lottieJson", ""),
+          customPngAssetsBase64 = assetsMap,
         )
       } catch (_: Exception) {
         null

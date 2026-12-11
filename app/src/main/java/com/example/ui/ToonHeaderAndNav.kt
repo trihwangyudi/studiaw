@@ -30,12 +30,21 @@ import androidx.compose.material.icons.filled.Animation
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.IosShare
+import androidx.compose.material.icons.filled.Landscape
+import androidx.compose.material.icons.filled.Lightbulb
+import androidx.compose.material.icons.filled.LocationCity
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Park
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Signpost
+import androidx.compose.material.icons.filled.TwoWheeler
+import androidx.compose.material.icons.filled.Weekend
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.IosShare
@@ -79,6 +88,7 @@ import com.example.ui.theme.ToonBg
 import com.example.ui.theme.ToonCyan
 import com.example.ui.theme.ToonEmerald
 import com.example.ui.theme.ToonOutline
+import com.example.ui.theme.ToonPink
 import com.example.ui.theme.ToonPrimary
 import com.example.ui.theme.ToonPrimaryLight
 import com.example.ui.theme.ToonSurface
@@ -94,8 +104,8 @@ fun ToonStudioHeader(
   sceneStatus: String,
   onSaveCloudClick: () -> Unit,
   onShowStatusInfo: () -> Unit,
-  onImportLottie: () -> Unit,
-  onImportAudio: () -> Unit,
+  onOpenImportTab: () -> Unit,
+  onExportToonProj: () -> Unit,
   onExportJson: () -> Unit,
   onToggleSourceType: () -> Unit,
   onResetScene: () -> Unit,
@@ -109,7 +119,6 @@ fun ToonStudioHeader(
       .padding(horizontal = 12.dp, vertical = 8.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
-    // Glowing 'T' Brand Badge
     Box(
       modifier = Modifier
         .size(38.dp)
@@ -145,7 +154,11 @@ fun ToonStudioHeader(
         overflow = TextOverflow.Ellipsis,
       )
       Text(
-        text = if (sourceType == AnimationSourceType.LOTTIE) "LOTTIE VECTOR STUDIO" else "2D ANIMATION STUDIO",
+        text = when (sourceType) {
+          AnimationSourceType.LOTTIE -> "LOTTIE VECTOR STUDIO"
+          AnimationSourceType.THREEJS_SCRIPT -> "GHIBLI THREE.JS ENGINE"
+          AnimationSourceType.THREEJS_2D -> "2D ANIMATION STUDIO"
+        },
         color = ToonTextMuted,
         fontSize = 9.sp,
         letterSpacing = 1.4.sp,
@@ -153,7 +166,6 @@ fun ToonStudioHeader(
       )
     }
 
-    // Save/Cloud Pill
     Surface(
       onClick = onSaveCloudClick,
       shape = RoundedCornerShape(12.dp),
@@ -191,10 +203,9 @@ fun ToonStudioHeader(
 
     Spacer(modifier = Modifier.width(2.dp))
 
-    // Mascot Avatar
     Image(
       painter = painterResource(id = R.drawable.img_mascot_creature_1796972703706),
-      contentDescription = "Mascot Avatar",
+      contentDescription = "Switch Engine Mode",
       contentScale = ContentScale.Crop,
       modifier = Modifier
         .size(36.dp)
@@ -222,34 +233,28 @@ fun ToonStudioHeader(
         containerColor = ToonSurfaceVariant,
       ) {
         DropdownMenuItem(
-          text = {
-            Text(
-              if (sourceType == AnimationSourceType.THREEJS_2D) "Switch to Lottie (.json)"
-              else "Switch to Three.js 2D",
-              color = ToonText,
-            )
-          },
+          text = { Text("Cycle Engine (2D / Script / Lottie)", color = ToonText) },
           onClick = {
             menuOpen = false
             onToggleSourceType()
           },
         )
         DropdownMenuItem(
-          text = { Text("Import Lottie (.json)", color = ToonText) },
+          text = { Text("Import File (Tab 2 • Nodes)", color = ToonCyan) },
           onClick = {
             menuOpen = false
-            onImportLottie()
+            onOpenImportTab()
           },
         )
         DropdownMenuItem(
-          text = { Text("Import Audio (MP3/WAV)", color = ToonText) },
+          text = { Text("Export Project (.toonproj)", color = ToonEmerald) },
           onClick = {
             menuOpen = false
-            onImportAudio()
+            onExportToonProj()
           },
         )
         DropdownMenuItem(
-          text = { Text("Export Scene/Lottie JSON", color = ToonText) },
+          text = { Text("Export Scene/Script/Lottie JSON", color = ToonText) },
           onClick = {
             menuOpen = false
             onExportJson()
@@ -321,11 +326,12 @@ fun ToonTopModeTabs(
           )
           Spacer(modifier = Modifier.width(6.dp))
           Text(
-            text = tab.label,
+            text = if (tab == TopStudioTab.NODES) "Nodes & Import" else tab.label,
             color = if (selected) Color.White else ToonTextMuted,
             style = MaterialTheme.typography.labelLarge,
-            fontSize = 13.sp,
+            fontSize = 12.sp,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
           )
         }
       }
@@ -477,6 +483,89 @@ fun AssetThumbnailArt(
         modifier = modifier.fillMaxSize(),
       )
     }
+    asset.category == ToonAssetCategory.CHARACTER -> {
+      val isSpirit = asset.id.contains("spirit")
+      Box(
+        modifier = modifier
+          .fillMaxSize()
+          .background(
+            Brush.linearGradient(
+              if (isSpirit) listOf(Color(0xFF581C87), Color(0xFF1E1B4B))
+              else listOf(Color(0xFF92400E), Color(0xFF1F2937)),
+            ),
+          ),
+        contentAlignment = Alignment.Center,
+      ) {
+        Icon(
+          imageVector = Icons.Filled.Face,
+          contentDescription = asset.name,
+          tint = if (isSpirit) Color(0xFFF472B6) else ToonAmber,
+          modifier = Modifier.size(26.dp),
+        )
+      }
+    }
+    asset.category == ToonAssetCategory.BACKGROUND -> {
+      val isCity = asset.id.contains("city")
+      Box(
+        modifier = modifier
+          .fillMaxSize()
+          .background(
+            Brush.linearGradient(
+              if (isCity) listOf(Color(0xFF1E293B), Color(0xFF0F172A))
+              else listOf(Color(0xFF0369A1), Color(0xFF15803D)),
+            ),
+          ),
+        contentAlignment = Alignment.Center,
+      ) {
+        Icon(
+          imageVector = if (isCity) Icons.Filled.LocationCity else Icons.Filled.Landscape,
+          contentDescription = asset.name,
+          tint = if (isCity) ToonAmber else ToonCyan,
+          modifier = Modifier.size(26.dp),
+        )
+      }
+    }
+    asset.category == ToonAssetCategory.MOVING_PROP -> {
+      val propIcon = when {
+        asset.fxType.contains("car") -> Icons.Filled.DirectionsCar
+        asset.fxType.contains("scooter") -> Icons.Filled.TwoWheeler
+        else -> Icons.Filled.AutoAwesome
+      }
+      Box(
+        modifier = modifier
+          .fillMaxSize()
+          .background(Brush.linearGradient(listOf(Color(0xFF155E75), Color(0xFF1E1B4B)))),
+        contentAlignment = Alignment.Center,
+      ) {
+        Icon(
+          imageVector = propIcon,
+          contentDescription = asset.name,
+          tint = ToonCyan,
+          modifier = Modifier.size(26.dp),
+        )
+      }
+    }
+    asset.category == ToonAssetCategory.STATIC_PROP -> {
+      val stIcon = when {
+        asset.fxType.contains("lamp") -> Icons.Filled.Lightbulb
+        asset.fxType.contains("bench") -> Icons.Filled.Weekend
+        asset.fxType.contains("sign") -> Icons.Filled.Signpost
+        else -> Icons.Filled.Park
+      }
+      Box(
+        modifier = modifier
+          .fillMaxSize()
+          .background(Brush.linearGradient(listOf(Color(0xFF14532D), Color(0xFF1E293B)))),
+        contentAlignment = Alignment.Center,
+      ) {
+        Icon(
+          imageVector = stIcon,
+          contentDescription = asset.name,
+          tint = ToonEmerald,
+          modifier = Modifier.size(24.dp),
+        )
+      }
+    }
     asset.category == ToonAssetCategory.EFFECT -> {
       val isWind = asset.fxType == "wind"
       Box(
@@ -540,7 +629,7 @@ fun AssetThumbnailArt(
         Icon(
           imageVector = Icons.Filled.AutoAwesome,
           contentDescription = asset.name,
-          tint = ToonPrimaryLight,
+          tint = ToonPink,
         )
       }
     }

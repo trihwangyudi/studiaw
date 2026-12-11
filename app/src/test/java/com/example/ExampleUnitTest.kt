@@ -2,6 +2,8 @@ package com.example
 
 import com.example.render.AnimationSourceType
 import com.example.render.GeminiAnimationService
+import com.example.render.ToonAssetCategory
+import com.example.render.ToonProjectFile
 import com.example.render.ToonMotion
 import com.example.render.ToonNodeGraph
 import com.example.render.ToonSceneSpec
@@ -53,31 +55,44 @@ class ExampleUnitTest {
   }
 
   @Test
-  fun engineAssets_areLeanThreeJsAndLottieOnly() {
+  fun engineAssets_includeGhibliEngineToonAssetsAndLottie() {
     val renderer = File("src/main/assets/engine/renderer.html")
+    val ghibliEngine = File("src/main/assets/engine/ghibli_engine.js")
+    val defaultScene = File("src/main/assets/engine/default_scene.js")
     val lottieEngine = File("src/main/assets/engine/lib/lottie_engine.js")
     val threeMin = File("src/main/assets/engine/lib/three.min.js")
     val mp4Muxer = File("src/main/assets/engine/lib/mp4-muxer.js")
 
     assertTrue(renderer.exists())
+    assertTrue(ghibliEngine.exists())
+    assertTrue(defaultScene.exists())
     assertTrue(lottieEngine.exists())
     assertTrue(threeMin.exists())
     assertTrue(mp4Muxer.exists())
 
     val html = renderer.readText()
     assertTrue(html.contains("loadAndRunToonScene"))
+    assertTrue(html.contains("loadAndRunScript"))
     assertTrue(html.contains("loadAndRunLottie"))
-    assertTrue(html.contains("createProceduralWolfRig"))
+    assertTrue(html.contains("ghibli_engine.js"))
     assertFalse(html.contains("godot_runner.html"))
-    assertFalse(html.contains("ghibli_engine.js"))
 
-    val godotDir = File("src/main/assets/godot_web")
-    assertTrue("godot_web should have no bloated runtime files", !godotDir.exists() || godotDir.listFiles().isNullOrEmpty())
+    val ghibli = ghibliEngine.readText()
+    assertTrue(ghibli.contains("createCharacter"))
+    assertTrue(ghibli.contains("createSet"))
+    assertTrue(ghibli.contains("createMovingProp"))
+    assertTrue(ghibli.contains("createStaticProp"))
 
     val types = AnimationSourceType.entries
-    assertEquals(2, types.size)
+    assertEquals(3, types.size)
     assertTrue(types.contains(AnimationSourceType.THREEJS_2D))
+    assertTrue(types.contains(AnimationSourceType.THREEJS_SCRIPT))
     assertTrue(types.contains(AnimationSourceType.LOTTIE))
+
+    assertTrue(ToonAssetCategory.entries.contains(ToonAssetCategory.MOVING_PROP))
+    assertTrue(ToonAssetCategory.entries.contains(ToonAssetCategory.STATIC_PROP))
+    assertEquals(".toonproj", ToonProjectFile.PROJECT_EXTENSION)
+    assertEquals("toonforge-project/v1", ToonProjectFile.PROJECT_FORMAT_VERSION)
   }
 
   @Test

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,14 +23,21 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountTree
+import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.FileOpen
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.IosShare
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -58,6 +66,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -72,6 +81,7 @@ import com.example.render.RenderMode
 import com.example.render.SsaaOption
 import com.example.render.ToonNodeGraph
 import com.example.render.VideoResolution
+import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.ToonAmber
 import com.example.ui.theme.ToonBg
 import com.example.ui.theme.ToonCyan
@@ -86,14 +96,27 @@ import com.example.ui.theme.ToonText
 import com.example.ui.theme.ToonTextMuted
 import java.util.Locale
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun NodesScreen(
   uiState: StudioUiState,
+  onImportAnyFile: () -> Unit,
+  onImportCharacterPng: () -> Unit,
+  onImportBackgroundPng: () -> Unit,
+  onImportLottie: () -> Unit,
+  onImportAudio: () -> Unit,
+  onExportToonProj: () -> Unit,
+  onSelectSourceType: (AnimationSourceType) -> Unit,
+  onScriptChange: (String) -> Unit,
+  onRunScript: (String) -> Unit,
+  onLoadGhibliPreset: () -> Unit,
+  onInsertSnippet: (String) -> Unit,
   onUpdateNodeGraph: ((ToonNodeGraph) -> ToonNodeGraph) -> Unit,
   onPreviewInCreate: () -> Unit,
 ) {
   val ng = uiState.sceneSpec.nodeGraph
   val scrollState = rememberScrollState()
+  var scriptExpanded by remember { mutableStateOf(uiState.sourceType == AnimationSourceType.THREEJS_SCRIPT) }
 
   Column(
     modifier = Modifier
@@ -103,7 +126,182 @@ fun NodesScreen(
       .padding(12.dp),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
-    // Visual Node Pipeline Graph Preview Card
+    // 1. TAB 2 UNIFIED FILE IMPORTER HUB
+    Surface(
+      shape = RoundedCornerShape(16.dp),
+      color = ToonSurface,
+      border = BorderStroke(1.dp, ToonCyan.copy(alpha = 0.45f)),
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          Icon(Icons.Filled.FileOpen, contentDescription = null, tint = ToonCyan, modifier = Modifier.size(19.dp))
+          Spacer(modifier = Modifier.width(8.dp))
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = "Import File & Asset Studio",
+              color = ToonText,
+              style = MaterialTheme.typography.titleMedium,
+            )
+            Text(
+              text = "Buka proyek .toonproj, skrip Three.js (.js), Lottie (.json), PNG, atau Audio.",
+              color = ToonTextMuted,
+              fontSize = 11.5.sp,
+            )
+          }
+        }
+
+        Button(
+          onClick = onImportAnyFile,
+          colors = ButtonDefaults.buttonColors(containerColor = ToonPrimary),
+          shape = RoundedCornerShape(12.dp),
+          modifier = Modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .testTag("btn_tab2_import_any"),
+        ) {
+          Icon(Icons.Filled.FileOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(modifier = Modifier.width(8.dp))
+          Text("Import File (.toonproj / .js / .json / Audio)", fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp)
+        }
+
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          OutlinedButton(
+            onClick = onImportCharacterPng,
+            modifier = Modifier.height(44.dp).testTag("btn_tab2_import_char_png"),
+          ) {
+            Icon(Icons.Filled.Image, contentDescription = null, tint = ToonPrimaryLight, modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.width(5.dp))
+            Text("Character PNG", fontSize = 12.sp, color = ToonText)
+          }
+          OutlinedButton(
+            onClick = onImportBackgroundPng,
+            modifier = Modifier.height(44.dp),
+          ) {
+            Text("Background PNG", fontSize = 12.sp, color = ToonEmerald)
+          }
+          OutlinedButton(
+            onClick = onImportLottie,
+            modifier = Modifier.height(44.dp),
+          ) {
+            Text("Lottie (.json)", fontSize = 12.sp, color = ToonCyan)
+          }
+          OutlinedButton(
+            onClick = onImportAudio,
+            modifier = Modifier.height(44.dp),
+          ) {
+            Icon(Icons.Filled.AudioFile, contentDescription = null, tint = ToonPink, modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.width(4.dp))
+            Text("Audio", fontSize = 12.sp, color = ToonPink)
+          }
+          OutlinedButton(
+            onClick = onExportToonProj,
+            modifier = Modifier.height(44.dp).testTag("btn_tab2_export_toonproj"),
+          ) {
+            Icon(Icons.Filled.IosShare, contentDescription = null, tint = ToonAmber, modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.width(4.dp))
+            Text("Export .toonproj", fontSize = 12.sp, color = ToonAmber)
+          }
+        }
+      }
+    }
+
+    // 2. GHIBLIENGINE THREE.JS & TOONASSETS CODE STUDIO
+    Surface(
+      shape = RoundedCornerShape(16.dp),
+      color = ToonSurface,
+      border = BorderStroke(1.dp, ToonOutline),
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.Code, contentDescription = null, tint = ToonEmerald, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("GhibliEngine & ToonAssets", color = ToonText, style = MaterialTheme.typography.titleMedium)
+          }
+          OutlinedButton(onClick = { scriptExpanded = !scriptExpanded }) {
+            Text(if (scriptExpanded) "Hide Code" else "Edit Code", fontSize = 11.5.sp)
+          }
+        }
+
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+          AnimationSourceType.entries.forEach { src ->
+            FilterChip(
+              selected = uiState.sourceType == src,
+              onClick = { onSelectSourceType(src) },
+              label = { Text(src.label, fontSize = 11.5.sp) },
+              colors = FilterChipDefaults.filterChipColors(
+                selectedContainerColor = ToonPrimary,
+                selectedLabelColor = Color.White,
+              ),
+            )
+          }
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          Button(
+            onClick = onLoadGhibliPreset,
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF134E4A)),
+            modifier = Modifier.weight(1f).height(44.dp).testTag("btn_load_ghibli_preset"),
+          ) {
+            Text("Ghibli Hill Preset", fontSize = 12.sp, color = Color.White)
+          }
+          Button(
+            onClick = {
+              onRunScript(uiState.threeJsScript)
+              onPreviewInCreate()
+            },
+            colors = ButtonDefaults.buttonColors(containerColor = ToonPrimary),
+            modifier = Modifier.weight(1f).height(44.dp).testTag("btn_run_threejs_script"),
+          ) {
+            Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.width(4.dp))
+            Text("Run Script", fontSize = 12.sp)
+          }
+        }
+
+        if (scriptExpanded) {
+          Text("Quick Call Snippets (ToonAssets)", color = ToonTextMuted, fontSize = 11.sp)
+          FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            listOf(
+              "Char: Hero_Boy" to """const hero = ToonAssets.createCharacter("hero_boy");""",
+              "Char: Spirit_Girl" to """const girl = ToonAssets.createCharacter("spirit_girl");""",
+              "Char: Wolf_Cub" to """const wolf = ToonAssets.createCharacter("wolf_cub");""",
+              "Set: CityStreet" to """const set = ToonAssets.createSet("city_street");""",
+              "Set: HillSea" to """const set = ToonAssets.createSet("hill_sea");""",
+              "Move: Motor" to """const motor = ToonAssets.createMovingProp("scooter");""",
+              "Move: Mobil" to """const car = ToonAssets.createMovingProp("compact_car");""",
+              "Move: Bola" to """const boulder = ToonAssets.createMovingProp("rolling_boulder");""",
+              "Static: Oak" to """const tree = ToonAssets.createStaticProp("oak_tree");""",
+              "Static: Lamp" to """const lamp = ToonAssets.createStaticProp("street_lamp");""",
+            ).forEach { (label, code) ->
+              AssistChip(
+                onClick = { onInsertSnippet(code) },
+                label = { Text(label, fontSize = 10.5.sp, color = ToonCyan) },
+              )
+            }
+          }
+
+          OutlinedTextField(
+            value = uiState.threeJsScript,
+            onValueChange = onScriptChange,
+            label = { Text("Three.js GhibliEngine Script") },
+            textStyle = TextStyle(fontFamily = JetBrainsMonoFamily, fontSize = 11.sp, color = ToonText),
+            modifier = Modifier
+              .fillMaxWidth()
+              .heightIn(min = 180.dp, max = 320.dp)
+              .testTag("threejs_script_editor"),
+          )
+        }
+      }
+    }
+
+    // 3. Visual Node Pipeline Graph Preview Card
     Surface(
       shape = RoundedCornerShape(16.dp),
       color = ToonSurface,
@@ -115,7 +313,7 @@ fun NodesScreen(
           Icon(Icons.Filled.AccountTree, contentDescription = null, tint = ToonCyan, modifier = Modifier.size(18.dp))
           Spacer(modifier = Modifier.width(8.dp))
           Text(
-            text = "2D Animation Node Pipeline",
+            text = "Animation Node Pipeline",
             color = ToonText,
             style = MaterialTheme.typography.titleMedium,
           )
@@ -125,7 +323,6 @@ fun NodesScreen(
           }
         }
 
-        // Visual connected nodes diagram
         Box(
           modifier = Modifier
             .fillMaxWidth()
@@ -163,13 +360,13 @@ fun NodesScreen(
             modifier = Modifier.align(Alignment.TopStart),
           )
           NodePill(
-            title = "2D Rig & Bounce",
+            title = "Rig & Motion",
             subtitle = uiState.selectedMotion.label,
             dotColor = ToonEmerald,
             modifier = Modifier.align(Alignment.TopCenter),
           )
           NodePill(
-            title = "Parallax & FX",
+            title = "Sets & FX",
             subtitle = "${(ng.parallaxDepth * 100).toInt()}% • ${uiState.sceneSpec.fxTypes.size} FX",
             dotColor = ToonCyan,
             modifier = Modifier.align(Alignment.BottomCenter),
@@ -184,7 +381,7 @@ fun NodesScreen(
       }
     }
 
-    // Sliders & Switches for Node Parameters
+    // 4. Sliders & Switches for Node Parameters
     Surface(
       shape = RoundedCornerShape(16.dp),
       color = ToonSurface,
@@ -354,7 +551,6 @@ fun SettingsScreen(
       .padding(12.dp),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
-    // 1. Gemini AI Key & Model Card
     Surface(
       shape = RoundedCornerShape(16.dp),
       color = ToonSurface,
@@ -425,7 +621,6 @@ fun SettingsScreen(
       }
     }
 
-    // 2. Render & Engine Settings
     Surface(
       shape = RoundedCornerShape(16.dp),
       color = ToonSurface,
@@ -440,7 +635,7 @@ fun SettingsScreen(
         }
 
         Text("Active Engine", color = ToonTextMuted, fontSize = 12.sp)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           AnimationSourceType.entries.forEach { src ->
             FilterChip(
               selected = uiState.sourceType == src,
@@ -542,7 +737,6 @@ fun SettingsScreen(
       }
     }
 
-    // 3. Lightweight Android System TTS Voiceover Card
     Surface(
       shape = RoundedCornerShape(16.dp),
       color = ToonSurface,
