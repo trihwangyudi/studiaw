@@ -17,13 +17,17 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import com.example.R
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import java.io.File
 import java.io.RandomAccessFile
 import java.util.Locale
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 data class PreviewTelemetry(
   val liveFps: Int = 60,
@@ -77,6 +81,8 @@ class EngineHost private constructor(private val appContext: Context) {
   private var queuedRenderJob: PendingRenderJob? = null
   @Volatile
   private var customAssetsCatalogJson: String = "[]"
+  private val pendingSvgTasks = ConcurrentHashMap<String, CompletableDeferred<ByteArray>>()
+  private val queuedSvgCalls = mutableListOf<() -> Unit>()
 
   @Volatile
   var pendingRenderJob: PendingRenderJob? = null
@@ -189,6 +195,7 @@ class EngineHost private constructor(private val appContext: Context) {
             val mime = when {
               lower.endsWith(".jpg") || lower.endsWith(".jpeg") -> "image/jpeg"
               lower.endsWith(".webp") -> "image/webp"
+              lower.endsWith(".svg") -> "image/svg+xml"
               else -> "image/png"
             }
             return runCatching {
@@ -359,6 +366,39 @@ class EngineHost private constructor(private val appContext: Context) {
     }
   }
 
+  suspend fun rasterizeSvgToPng(svgBytes: ByteArray, maxDim: Int = 1024): ByteArray {
+    val reqId = UUID.randomUUID().toString()
+    val deferred = CompletableDeferred<ByteArray>()
+    pendingSvgTasks[reqId] = deferred
+    val b64 = Base64.encodeToString(svgBytes, Base64.NO_WRAP)
+
+    mainHandler.post {
+      val wv = ensureWebView()
+      wv.onResume()
+      wv.resumeTimers()
+      if (!_engineReady.value) {
+        ensureHostLoaded(wv)
+      }
+      val call = {
+        wv.evaluateJavascript(
+          "window.AndroidStudio && window.AndroidStudio.rasterizeSvg(${JSONObject.quote(reqId)}, ${JSONObject.quote(b64)}, $maxDim);",
+          null,
+        )
+      }
+      if (_engineReady.value) {
+        call()
+      } else {
+        queuedSvgCalls.add(call)
+      }
+    }
+
+    return try {
+      withTimeout(12_000L) { deferred.await() }
+    } finally {
+      pendingSvgTasks.remove(reqId)
+    }
+  }
+
   fun runScene(
     sourceType: AnimationSourceType,
     code: String,
@@ -490,6 +530,11 @@ class EngineHost private constructor(private val appContext: Context) {
           "window.AndroidStudio && window.AndroidStudio.registerCustomAssets(${JSONObject.quote(customAssetsCatalogJson)});",
           null,
         )
+        if (queuedSvgCalls.isNotEmpty()) {
+          val tasks = queuedSvgCalls.toList()
+          queuedSvgCalls.clear()
+          tasks.forEach { it.invoke() }
+        }
         val renderJob = queuedRenderJob
         if (renderJob != null) {
           queuedRenderJob = null
@@ -508,6 +553,18 @@ class EngineHost private constructor(private val appContext: Context) {
             fps = p.fps,
           )
         }
+      }
+    }
+
+    @JavascriptInterface
+    fun onSvgRasterized(requestId: String, pngBase64: String, error: String) {
+      val task = pendingSvgTasks.remove(requestId) ?: return
+      if (error.isNotBlank() || pngBase64.isBlank()) {
+        task.completeExceptionally(IllegalStateException(error.ifBlank { "Gagal merasterisasi SVG." }))
+      } else {
+        runCatching { Base64.decode(pngBase64, Base64.DEFAULT) }
+          .onSuccess { task.complete(it) }
+          .onFailure { task.completeExceptionally(it) }
       }
     }
 

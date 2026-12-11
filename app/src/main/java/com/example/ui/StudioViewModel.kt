@@ -591,12 +591,18 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     viewModelScope.launch {
       try {
         val cat = if (asBackground) ToonAssetCategory.BACKGROUND else ToonAssetCategory.CHARACTER
-        val item = withContext(Dispatchers.IO) { repo.importPngAssetFromUri(uri, cat) }
+        val item = withContext(Dispatchers.IO) {
+          repo.importPngAssetFromUri(
+            uri = uri,
+            targetCategory = cat,
+            svgRasterizer = { bytes -> engineHost.rasterizeSvgToPng(bytes, 1024) },
+          )
+        }
         val allAssets = repo.getAllAssets()
         _uiState.update { it.copy(assets = allAssets) }
         applyAsset(item)
       } catch (e: Exception) {
-        showMessage("Failed to import PNG: ${e.message}")
+        showMessage("Gagal mengimpor gambar: ${e.message}")
       }
     }
   }
@@ -646,7 +652,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   fun attachAssetRefImage(uri: Uri) {
     viewModelScope.launch {
       try {
-        val (bytes, mime, name) = withContext(Dispatchers.IO) { repo.readCompressedReferenceImage(uri) }
+        val (bytes, mime, name) = withContext(Dispatchers.IO) {
+          repo.readCompressedReferenceImage(
+            uri = uri,
+            svgRasterizer = { svg -> engineHost.rasterizeSvgToPng(svg, 1024) },
+          )
+        }
         assetGenRefBytes = bytes
         assetGenRefMime = mime
         _uiState.update { it.copy(assetGenRefImageName = name, toastMessage = "Gambar referensi aset siap: $name") }
@@ -664,7 +675,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   fun attachSceneRefImage(uri: Uri) {
     viewModelScope.launch {
       try {
-        val (bytes, mime, name) = withContext(Dispatchers.IO) { repo.readCompressedReferenceImage(uri) }
+        val (bytes, mime, name) = withContext(Dispatchers.IO) {
+          repo.readCompressedReferenceImage(
+            uri = uri,
+            svgRasterizer = { svg -> engineHost.rasterizeSvgToPng(svg, 1024) },
+          )
+        }
         sceneRefBytes = bytes
         sceneRefMime = mime
         _uiState.update { it.copy(sceneRefImageName = name, toastMessage = "Gambar referensi prompt siap: $name") }
@@ -1077,8 +1093,18 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val (bytes, displayName) = withContext(Dispatchers.IO) { repo.readBytesAndNameFromUri(uri) }
         val lower = displayName.orEmpty().lowercase(Locale.ROOT)
 
-        if (lower.endsWith(".png") || lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".webp")) {
-          val item = withContext(Dispatchers.IO) { repo.importPngAssetFromUri(uri, ToonAssetCategory.CHARACTER) }
+        val mimeType = runCatching { appContext.contentResolver.getType(uri) }.getOrNull()
+        val isRasterOrSvg = lower.endsWith(".png") || lower.endsWith(".jpg") || lower.endsWith(".jpeg") ||
+          lower.endsWith(".webp") || ScriptRepository.isSvgFile(bytes, displayName, mimeType)
+
+        if (isRasterOrSvg) {
+          val item = withContext(Dispatchers.IO) {
+            repo.importPngAssetFromUri(
+              uri = uri,
+              targetCategory = ToonAssetCategory.CHARACTER,
+              svgRasterizer = { svg -> engineHost.rasterizeSvgToPng(svg, 1024) },
+            )
+          }
           val allAssets = repo.getAllAssets()
           _uiState.update { it.copy(assets = allAssets) }
           applyAsset(item)

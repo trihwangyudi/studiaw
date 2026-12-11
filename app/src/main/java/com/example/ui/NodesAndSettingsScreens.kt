@@ -144,7 +144,7 @@ fun NodesScreen(
               style = MaterialTheme.typography.titleMedium,
             )
             Text(
-              text = "Buka proyek .toonproj, skrip Three.js (.js), Lottie (.json), PNG, atau Audio.",
+              text = "Buka proyek .toonproj, skrip Three.js (.js), Lottie (.json), SVG/PNG, atau Audio.",
               color = ToonTextMuted,
               fontSize = 11.5.sp,
             )
@@ -162,7 +162,7 @@ fun NodesScreen(
         ) {
           Icon(Icons.Filled.FileOpen, contentDescription = null, modifier = Modifier.size(18.dp))
           Spacer(modifier = Modifier.width(8.dp))
-          Text("Import File (.toonproj / .js / .json / Audio)", fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp)
+          Text("Import File (.toonproj / .js / .json / SVG)", fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp)
         }
 
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -172,13 +172,13 @@ fun NodesScreen(
           ) {
             Icon(Icons.Filled.Image, contentDescription = null, tint = ToonPrimaryLight, modifier = Modifier.size(16.dp))
             Spacer(modifier = Modifier.width(5.dp))
-            Text("Character PNG", fontSize = 12.sp, color = ToonText)
+            Text("Character SVG/PNG", fontSize = 12.sp, color = ToonText)
           }
           OutlinedButton(
             onClick = onImportBackgroundPng,
             modifier = Modifier.height(44.dp),
           ) {
-            Text("Background PNG", fontSize = 12.sp, color = ToonEmerald)
+            Text("Background SVG/PNG", fontSize = 12.sp, color = ToonEmerald)
           }
           OutlinedButton(
             onClick = onImportLottie,

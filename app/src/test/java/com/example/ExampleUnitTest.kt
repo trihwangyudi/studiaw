@@ -2,6 +2,7 @@ package com.example
 
 import com.example.render.AnimationSourceType
 import com.example.render.GeminiAnimationService
+import com.example.render.ScriptRepository
 import com.example.render.ToonAssetCategory
 import com.example.render.ToonAssetItem
 import com.example.render.ToonProjectFile
@@ -218,5 +219,25 @@ class ExampleUnitTest {
     } finally {
       tmpFile.delete()
     }
+  }
+
+  @Test
+  fun svgHelpers_detectSvgAndInjectViewBoxDimensions() {
+    val rawSvg = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 480"><circle cx="160" cy="240" r="90"/></svg>""".toByteArray()
+    assertTrue(ScriptRepository.isSvgFile(rawSvg, "hero.svg", null))
+    assertTrue(ScriptRepository.isSvgFile(rawSvg, null, "image/svg+xml"))
+    assertTrue(ScriptRepository.isSvgFile(rawSvg, "unknown_file", null))
+    assertFalse(ScriptRepository.isSvgFile("{\"v\":\"5.7\"}".toByteArray(), "anim.json", "application/json"))
+
+    val prepared = ScriptRepository.prepareSvgWithExplicitSize(rawSvg).toString(Charsets.UTF_8)
+    assertTrue(prepared.contains("""width="320""""))
+    assertTrue(prepared.contains("""height="480""""))
+
+    val html = File("src/main/assets/engine/renderer.html").readText()
+    assertTrue(html.contains("rasterizeSvg("))
+    assertTrue(html.contains("onSvgRasterized"))
+    val host = File("src/main/java/com/example/render/EngineHost.kt").readText()
+    assertTrue(host.contains("rasterizeSvgToPng"))
+    assertTrue(host.contains("image/svg+xml"))
   }
 }

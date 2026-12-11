@@ -3,6 +3,8 @@ package com.example.render
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -12,6 +14,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.Locale
 import java.util.UUID
 
 class ScriptRepository(private val context: Context) {
@@ -284,15 +287,28 @@ class ScriptRepository(private val context: Context) {
 
   fun getAllAssets(): List<ToonAssetItem> = getUserAssets() + starterAssets()
 
-  fun importPngAssetFromUri(uri: Uri, targetCategory: ToonAssetCategory = ToonAssetCategory.CHARACTER): ToonAssetItem {
-    val (bytes, rawName) = readBytesAndNameFromUri(uri)
+  suspend fun importPngAssetFromUri(
+    uri: Uri,
+    targetCategory: ToonAssetCategory = ToonAssetCategory.CHARACTER,
+    svgRasterizer: (suspend (ByteArray) -> ByteArray)? = null,
+  ): ToonAssetItem {
+    val (rawBytes, rawName) = readBytesAndNameFromUri(uri)
+    val mimeType = runCatching { context.contentResolver.getType(uri) }.getOrNull()
+    val isSvg = isSvgFile(rawBytes, rawName, mimeType)
+    val finalBytes = if (isSvg) {
+      val rasterizer = svgRasterizer
+        ?: throw IllegalStateException("Engine rasterizer SVG belum siap.")
+      rasterizer(prepareSvgWithExplicitSize(rawBytes))
+    } else {
+      rawBytes
+    }
     val baseName = (rawName ?: "Sprite_${System.currentTimeMillis() % 10000}")
       .substringBeforeLast(".")
       .take(18)
-      .ifBlank { "Custom_PNG" }
+      .ifBlank { if (isSvg) "Custom_SVG" else "Custom_PNG" }
     val safeFileName = "asset_${UUID.randomUUID().toString().take(8)}.png"
     val destFile = File(userAssetsDir, safeFileName)
-    destFile.writeBytes(bytes)
+    destFile.writeBytes(finalBytes)
     val item = ToonAssetItem(
       id = "user_${UUID.randomUUID().toString().take(8)}",
       name = baseName,
@@ -577,13 +593,25 @@ class ScriptRepository(private val context: Context) {
     return bytes to displayName
   }
 
-  fun readCompressedReferenceImage(uri: Uri, maxDim: Int = 1024): Triple<ByteArray, String, String> {
-    val (rawBytes, rawName) = readBytesAndNameFromUri(uri)
+  suspend fun readCompressedReferenceImage(
+    uri: Uri,
+    maxDim: Int = 1024,
+    svgRasterizer: (suspend (ByteArray) -> ByteArray)? = null,
+  ): Triple<ByteArray, String, String> {
+    val (initialBytes, rawName) = readBytesAndNameFromUri(uri)
     val label = rawName?.ifBlank { "Reference Image" } ?: "Reference Image"
+    val mimeType = runCatching { context.contentResolver.getType(uri) }.getOrNull()
+    val rawBytes = if (isSvgFile(initialBytes, rawName, mimeType)) {
+      val rasterizer = svgRasterizer
+        ?: throw IllegalStateException("Engine rasterizer SVG belum siap.")
+      rasterizer(prepareSvgWithExplicitSize(initialBytes))
+    } else {
+      initialBytes
+    }
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
-      throw IllegalStateException("File gambar tidak dapat dibaca. Gunakan PNG, JPG, atau WebP.")
+      throw IllegalStateException("File gambar tidak dapat dibaca. Gunakan SVG, PNG, JPG, atau WebP.")
     }
     var sample = 1
     while (bounds.outWidth / sample > maxDim * 2 || bounds.outHeight / sample > maxDim * 2) {
@@ -603,9 +631,14 @@ class ScriptRepository(private val context: Context) {
     } else {
       decoded
     }
-    val out = ByteArrayOutputStream()
-    scaled.compress(Bitmap.CompressFormat.JPEG, 86, out)
+    val flat = Bitmap.createBitmap(scaled.width, scaled.height, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(flat)
+    canvas.drawColor(Color.WHITE)
+    canvas.drawBitmap(scaled, 0f, 0f, null)
     scaled.recycle()
+    val out = ByteArrayOutputStream()
+    flat.compress(Bitmap.CompressFormat.JPEG, 86, out)
+    flat.recycle()
     return Triple(out.toByteArray(), "image/jpeg", label)
   }
 
@@ -648,5 +681,39 @@ class ScriptRepository(private val context: Context) {
   companion object {
     private const val DEFAULT_LOTTIE_VERSION = 2
     const val DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
+
+    fun isSvgFile(rawBytes: ByteArray, fileName: String?, mimeType: String?): Boolean {
+      if (fileName?.lowercase(Locale.ROOT)?.endsWith(".svg") == true) return true
+      if (mimeType?.contains("svg", ignoreCase = true) == true) return true
+      val head = rawBytes.copyOfRange(0, minOf(rawBytes.size, 512))
+        .toString(Charsets.UTF_8)
+        .trimStart('\uFEFF', ' ', '\t', '\r', '\n')
+        .lowercase(Locale.ROOT)
+      return head.startsWith("<svg") || (head.startsWith("<?xml") && head.contains("<svg"))
+    }
+
+    fun prepareSvgWithExplicitSize(svgBytes: ByteArray): ByteArray {
+      val text = svgBytes.toString(Charsets.UTF_8)
+      val svgTagRegex = Regex("""<svg\b([^>]*)>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+      val match = svgTagRegex.find(text) ?: return svgBytes
+      val attrs = match.groupValues[1]
+      val hasWidth = Regex("""\bwidth\s*=""").containsMatchIn(attrs)
+      val hasHeight = Regex("""\bheight\s*=""").containsMatchIn(attrs)
+      if (hasWidth && hasHeight) return svgBytes
+
+      val vbMatch = Regex("""\bviewBox\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE).find(attrs)
+      val vbParts = vbMatch?.groupValues?.getOrNull(1)
+        ?.trim()
+        ?.split(Regex("""[\s,]+"""))
+        ?.mapNotNull { it.toDoubleOrNull() }
+      val targetW = vbParts?.getOrNull(2)?.takeIf { it > 0.0 } ?: 512.0
+      val targetH = vbParts?.getOrNull(3)?.takeIf { it > 0.0 } ?: 512.0
+      val injected = buildString {
+        if (!hasWidth) append(""" width="${targetW.toInt().coerceAtLeast(1)}"""")
+        if (!hasHeight) append(""" height="${targetH.toInt().coerceAtLeast(1)}"""")
+      }
+      val updated = text.replaceRange(match.range, "<svg$attrs$injected>")
+      return updated.toByteArray(Charsets.UTF_8)
+    }
   }
 }

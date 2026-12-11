@@ -17,17 +17,38 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -35,9 +56,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.render.AnimationSourceType
@@ -55,6 +85,14 @@ import com.example.ui.ToonStudioHeader
 import com.example.ui.ToonTopModeTabs
 import com.example.ui.theme.GhibliStudioTheme
 import com.example.ui.theme.ToonBg
+import com.example.ui.theme.ToonCyan
+import com.example.ui.theme.ToonEmerald
+import com.example.ui.theme.ToonOutline
+import com.example.ui.theme.ToonPrimaryLight
+import com.example.ui.theme.ToonSurface
+import com.example.ui.theme.ToonSurfaceVariant
+import com.example.ui.theme.ToonText
+import com.example.ui.theme.ToonTextMuted
 
 class MainActivity : ComponentActivity() {
   private val viewModel: StudioViewModel by viewModels()
@@ -118,21 +156,34 @@ private fun ToonForgeApp(viewModel: StudioViewModel) {
     notificationsGranted = granted
   }
 
-  val pickCharacterPngLauncher = rememberLauncherForActivityResult(
-    contract = ActivityResultContracts.PickVisualMedia(),
-  ) { uri -> uri?.let { viewModel.importPngFromUri(it, asBackground = false) } }
+  var sheetImageTarget by remember { mutableStateOf<ImageImportTarget?>(null) }
+  var pendingPickerTarget by remember { mutableStateOf<ImageImportTarget?>(null) }
 
-  val pickBackgroundPngLauncher = rememberLauncherForActivityResult(
-    contract = ActivityResultContracts.PickVisualMedia(),
-  ) { uri -> uri?.let { viewModel.importPngFromUri(it, asBackground = true) } }
+  val handlePickedImageUri: (Uri, ImageImportTarget?) -> Unit = { uri, target ->
+    when (target) {
+      ImageImportTarget.CHARACTER_ASSET -> viewModel.importPngFromUri(uri, asBackground = false)
+      ImageImportTarget.BACKGROUND_ASSET -> viewModel.importPngFromUri(uri, asBackground = true)
+      ImageImportTarget.SCENE_REF -> viewModel.attachSceneRefImage(uri)
+      ImageImportTarget.ASSET_REF -> viewModel.attachAssetRefImage(uri)
+      null -> Unit
+    }
+  }
 
-  val pickSceneRefLauncher = rememberLauncherForActivityResult(
+  val openImageGalleryLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.PickVisualMedia(),
-  ) { uri -> uri?.let { viewModel.attachSceneRefImage(it) } }
+  ) { uri ->
+    val target = pendingPickerTarget
+    pendingPickerTarget = null
+    if (uri != null) handlePickedImageUri(uri, target)
+  }
 
-  val pickAssetRefLauncher = rememberLauncherForActivityResult(
-    contract = ActivityResultContracts.PickVisualMedia(),
-  ) { uri -> uri?.let { viewModel.attachAssetRefImage(it) } }
+  val openImageDocumentLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocument(),
+  ) { uri ->
+    val target = pendingPickerTarget
+    pendingPickerTarget = null
+    if (uri != null) handlePickedImageUri(uri, target)
+  }
 
   val importAnyFileLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.OpenDocument(),
@@ -276,21 +327,15 @@ private fun ToonForgeApp(viewModel: StudioViewModel) {
           onGenNameChange = { viewModel.updateAssetGenName(it) },
           onGenPromptChange = { viewModel.updateAssetGenPrompt(it) },
           onAttachRefImage = {
-            pickAssetRefLauncher.launch(
-              PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-            )
+            sheetImageTarget = ImageImportTarget.ASSET_REF
           },
           onClearRefImage = { viewModel.clearAssetRefImage() },
           onGenerateAiAsset = { viewModel.generateCustomAssetWithAi() },
           onImportCharacterPng = {
-            pickCharacterPngLauncher.launch(
-              PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-            )
+            sheetImageTarget = ImageImportTarget.CHARACTER_ASSET
           },
           onImportBackgroundPng = {
-            pickBackgroundPngLauncher.launch(
-              PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-            )
+            sheetImageTarget = ImageImportTarget.BACKGROUND_ASSET
           },
         )
         BottomNavTab.EXPORT -> ExportScreen(
@@ -380,9 +425,7 @@ private fun ToonForgeApp(viewModel: StudioViewModel) {
             onSynthesizeTts = { viewModel.synthesizeTtsToTimeline() },
             onUpdateTtsText = { viewModel.updateTtsSpeechParams(text = it) },
             onAttachSceneRefImage = {
-              pickSceneRefLauncher.launch(
-                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-              )
+              sheetImageTarget = ImageImportTarget.SCENE_REF
             },
             onClearSceneRefImage = { viewModel.clearSceneRefImage() },
           )
@@ -390,14 +433,10 @@ private fun ToonForgeApp(viewModel: StudioViewModel) {
             uiState = uiState,
             onImportAnyFile = { importAnyFileLauncher.launch(arrayOf("*/*")) },
             onImportCharacterPng = {
-              pickCharacterPngLauncher.launch(
-                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-              )
+              sheetImageTarget = ImageImportTarget.CHARACTER_ASSET
             },
             onImportBackgroundPng = {
-              pickBackgroundPngLauncher.launch(
-                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-              )
+              sheetImageTarget = ImageImportTarget.BACKGROUND_ASSET
             },
             onImportLottie = { importLottieLauncher.launch(arrayOf("application/json", "text/*", "*/*")) },
             onImportAudio = { importAudioLauncher.launch(arrayOf("audio/*")) },
@@ -430,5 +469,164 @@ private fun ToonForgeApp(viewModel: StudioViewModel) {
         }
       }
     }
+
+    sheetImageTarget?.let { activeTarget ->
+      ImageImportSourceBottomSheet(
+        target = activeTarget,
+        onDismiss = { sheetImageTarget = null },
+        onPickFileExplorer = {
+          pendingPickerTarget = activeTarget
+          sheetImageTarget = null
+          openImageDocumentLauncher.launch(arrayOf("*/*"))
+        },
+        onPickGallery = {
+          pendingPickerTarget = activeTarget
+          sheetImageTarget = null
+          openImageGalleryLauncher.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+          )
+        },
+        onPickStudioFile = {
+          sheetImageTarget = null
+          importAnyFileLauncher.launch(arrayOf("*/*"))
+        },
+      )
+    }
+  }
+}
+
+private enum class ImageImportTarget(val title: String, val allowStudioFile: Boolean) {
+  CHARACTER_ASSET("Impor Karakter (SVG / PNG / JPG)", true),
+  BACKGROUND_ASSET("Impor Background (SVG / PNG / JPG)", true),
+  SCENE_REF("Gambar Referensi AI Prompt (SVG / PNG / JPG)", false),
+  ASSET_REF("Gambar Referensi Aset AI (SVG / PNG / JPG)", false),
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ImageImportSourceBottomSheet(
+  target: ImageImportTarget,
+  onDismiss: () -> Unit,
+  onPickFileExplorer: () -> Unit,
+  onPickGallery: () -> Unit,
+  onPickStudioFile: () -> Unit,
+) {
+  ModalBottomSheet(
+    onDismissRequest = onDismiss,
+    containerColor = ToonSurfaceVariant,
+    contentColor = ToonText,
+  ) {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .windowInsetsPadding(WindowInsets.navigationBars)
+        .padding(horizontal = 20.dp)
+        .padding(bottom = 22.dp),
+      verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+      Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+          text = target.title,
+          color = ToonText,
+          style = MaterialTheme.typography.titleMedium,
+          fontWeight = FontWeight.SemiBold,
+        )
+        Text(
+          text = "Pilih Jelajah File untuk membuka folder & file .svg, atau Foto & Galeri.",
+          color = ToonTextMuted,
+          fontSize = 12.sp,
+        )
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        verticalAlignment = Alignment.Top,
+      ) {
+        ImportSourceTile(
+          icon = Icons.Filled.FolderOpen,
+          iconTint = ToonCyan,
+          tileBg = Color(0xFF163547),
+          title = "Jelajah File",
+          subtitle = "SVG / PNG / JPG",
+          testTag = "btn_sheet_file_explorer",
+          onClick = onPickFileExplorer,
+          modifier = Modifier.weight(1f),
+        )
+        ImportSourceTile(
+          icon = Icons.Filled.PhotoLibrary,
+          iconTint = ToonPrimaryLight,
+          tileBg = Color(0xFF281F54),
+          title = "Foto & Galeri",
+          subtitle = "Gambar HP",
+          testTag = "btn_sheet_gallery",
+          onClick = onPickGallery,
+          modifier = Modifier.weight(1f),
+        )
+        if (target.allowStudioFile) {
+          ImportSourceTile(
+            icon = Icons.Filled.Description,
+            iconTint = ToonEmerald,
+            tileBg = Color(0xFF12382B),
+            title = "File Studio",
+            subtitle = ".toonproj / .js",
+            testTag = "btn_sheet_studio_file",
+            onClick = onPickStudioFile,
+            modifier = Modifier.weight(1f),
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun ImportSourceTile(
+  icon: ImageVector,
+  iconTint: Color,
+  tileBg: Color,
+  title: String,
+  subtitle: String,
+  testTag: String,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  Column(
+    modifier = modifier
+      .clip(RoundedCornerShape(16.dp))
+      .clickable(onClick = onClick)
+      .padding(vertical = 6.dp, horizontal = 4.dp)
+      .testTag(testTag),
+    horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.spacedBy(6.dp),
+  ) {
+    Surface(
+      shape = RoundedCornerShape(18.dp),
+      color = tileBg,
+      border = BorderStroke(1.dp, ToonOutline),
+      modifier = Modifier.size(64.dp),
+    ) {
+      Box(contentAlignment = Alignment.Center) {
+        Icon(
+          imageVector = icon,
+          contentDescription = title,
+          tint = iconTint,
+          modifier = Modifier.size(28.dp),
+        )
+      }
+    }
+    Text(
+      text = title,
+      color = ToonText,
+      fontSize = 12.sp,
+      fontWeight = FontWeight.Medium,
+      textAlign = TextAlign.Center,
+    )
+    Text(
+      text = subtitle,
+      color = ToonTextMuted,
+      fontSize = 10.sp,
+      textAlign = TextAlign.Center,
+    )
   }
 }

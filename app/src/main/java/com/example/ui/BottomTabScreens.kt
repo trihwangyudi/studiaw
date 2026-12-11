@@ -495,7 +495,7 @@ fun AssetsScreen(
 
         HorizontalDivider(color = ToonOutline)
 
-        // Quick PNG & Nodes Imports
+        // Quick PNG / SVG & Nodes Imports
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -507,7 +507,7 @@ fun AssetsScreen(
               .height(48.dp)
               .testTag("btn_assets_import_char_png"),
           ) {
-            Text("Char PNG", color = ToonText, fontSize = 11.5.sp, maxLines = 1)
+            Text("Char SVG/PNG", color = ToonText, fontSize = 11.sp, maxLines = 1)
           }
           OutlinedButton(
             onClick = onImportBackgroundPng,
@@ -516,7 +516,7 @@ fun AssetsScreen(
               .height(48.dp)
               .testTag("btn_assets_import_bg_png"),
           ) {
-            Text("BG PNG", color = ToonText, fontSize = 11.5.sp, maxLines = 1)
+            Text("BG SVG/PNG", color = ToonText, fontSize = 11.sp, maxLines = 1)
           }
           OutlinedButton(
             onClick = onOpenImportTab,
