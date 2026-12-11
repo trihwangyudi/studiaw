@@ -290,6 +290,7 @@ class ScriptRepository(private val context: Context) {
   suspend fun importPngAssetFromUri(
     uri: Uri,
     targetCategory: ToonAssetCategory = ToonAssetCategory.CHARACTER,
+    customName: String = "",
     svgRasterizer: (suspend (ByteArray) -> ByteArray)? = null,
   ): ToonAssetItem {
     val (rawBytes, rawName) = readBytesAndNameFromUri(uri)
@@ -302,9 +303,10 @@ class ScriptRepository(private val context: Context) {
     } else {
       rawBytes
     }
-    val baseName = (rawName ?: "Sprite_${System.currentTimeMillis() % 10000}")
-      .substringBeforeLast(".")
-      .take(18)
+    val baseName = customName.trim().ifBlank {
+      (rawName ?: "Sprite_${System.currentTimeMillis() % 10000}").substringBeforeLast(".")
+    }
+      .take(22)
       .ifBlank { if (isSvg) "Custom_SVG" else "Custom_PNG" }
     val safeFileName = "asset_${UUID.randomUUID().toString().take(8)}.png"
     val destFile = File(userAssetsDir, safeFileName)

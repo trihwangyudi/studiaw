@@ -824,232 +824,847 @@
       };
     }
 
-    // Humanoid or Chibi / Creature Biped Rig with full articulation & facial expressions
+    return createIllustrated2DCharacter(dna);
+  }
+
+  function shadeCssColor(hexCss, amount) {
+    const c = parseHexColor(hexCss, 0x808080);
+    const r = clamp(((c >> 16) & 255) + amount, 0, 255);
+    const g = clamp(((c >> 8) & 255) + amount, 0, 255);
+    const b = clamp((c & 255) + amount, 0, 255);
+    return "#" + ((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1);
+  }
+
+  function roundedRectPath(ctx, x, y, w, h, r) {
+    const rr = Math.min(r, w * 0.5, h * 0.5);
+    ctx.beginPath();
+    ctx.moveTo(x + rr, y);
+    ctx.lineTo(x + w - rr, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + rr);
+    ctx.lineTo(x + w, y + h - rr);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - rr, y + h);
+    ctx.lineTo(x + rr, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - rr);
+    ctx.lineTo(x, y + rr);
+    ctx.quadraticCurveTo(x, y, x + rr, y);
+    ctx.closePath();
+  }
+
+  function makePuppetCanvasTex(w, h, drawFn) {
+    const cv = document.createElement("canvas");
+    cv.width = w;
+    cv.height = h;
+    const ctx = cv.getContext("2d");
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    drawFn(ctx, w, h);
+    const tex = new THREE.CanvasTexture(cv);
+    tex.encoding = THREE.sRGBEncoding;
+    tex.magFilter = THREE.LinearFilter;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.needsUpdate = true;
+    return track(tex);
+  }
+
+  function drawFabricPattern(ctx, x, y, w, h, pattern, patternCss) {
+    if (!pattern || pattern === "solid" || pattern === "none") return;
+    ctx.save();
+    ctx.strokeStyle = patternCss;
+    ctx.fillStyle = patternCss;
+    if (pattern === "plaid") {
+      ctx.globalAlpha = 0.42;
+      ctx.lineWidth = 2.6;
+      for (let gx = x; gx <= x + w; gx += 14) {
+        ctx.beginPath(); ctx.moveTo(gx, y); ctx.lineTo(gx, y + h); ctx.stroke();
+      }
+      for (let gy = y; gy <= y + h; gy += 14) {
+        ctx.beginPath(); ctx.moveTo(x, gy); ctx.lineTo(x + w, gy); ctx.stroke();
+      }
+      ctx.globalAlpha = 0.16;
+      ctx.lineWidth = 5;
+      for (let gx = x + 7; gx <= x + w; gx += 28) {
+        ctx.beginPath(); ctx.moveTo(gx, y); ctx.lineTo(gx, y + h); ctx.stroke();
+      }
+    } else if (pattern === "striped") {
+      ctx.globalAlpha = 0.35;
+      ctx.lineWidth = 4;
+      for (let gx = x; gx <= x + w; gx += 16) {
+        ctx.beginPath(); ctx.moveTo(gx, y); ctx.lineTo(gx, y + h); ctx.stroke();
+      }
+    } else if (pattern === "dots") {
+      ctx.globalAlpha = 0.4;
+      for (let gx = x + 8; gx <= x + w; gx += 18) {
+        for (let gy = y + 8; gy <= y + h; gy += 18) {
+          ctx.beginPath(); ctx.arc(gx, gy, 3.2, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+    }
+    ctx.restore();
+  }
+
+  function createIllustrated2DCharacter(dna) {
+    const pal = dna.palette || {};
+    const prop = dna.proportions || {};
+    const det = dna.details || {};
+
+    const bodyType = String(dna.bodyType || "humanoid").toLowerCase();
     const isChibi = bodyType.includes("chibi") || bodyType.includes("spirit") || bodyType.includes("creature");
+    const bodyBuild = String(dna.bodyBuild || (Number(prop.torsoWidth) >= 1.18 ? "chubby" : "average")).toLowerCase();
+    const outfit = String(dna.outfit || (prop.scarf ? "jacket" : "casual_tee")).toLowerCase();
+    const pattern = String(dna.pattern || "solid").toLowerCase();
+    const hairStyle = String(dna.hairStyle || "short").toLowerCase();
+    const glassesStyle = String(dna.glassesStyle || (prop.glasses ? "round_thick" : "none")).toLowerCase();
+    const earType = String(prop.earType || "human").toLowerCase();
+    const tailType = String(prop.tailType || "none").toLowerCase();
+    const headwear = String(prop.headwear || "none").toLowerCase();
+
+    const primaryCss = colorIntToCss(parseHexColor(pal.primary, 0x3b82f6));
+    const secondaryCss = colorIntToCss(parseHexColor(pal.secondary, 0x2b4c7e));
+    const accentCss = colorIntToCss(parseHexColor(pal.accent, 0xf59e0b));
+    const patternCss = colorIntToCss(parseHexColor(pal.patternHex, parseHexColor(pal.outline, 0x5c4b3b)));
+    const innerCss = colorIntToCss(parseHexColor(pal.innerHex, 0xf8fafc));
+    const shoeCss = colorIntToCss(parseHexColor(pal.shoes, 0x7c4a2d));
+    const skinCss = colorIntToCss(parseHexColor(pal.skin, 0xf6c59a));
+    const hairCss = colorIntToCss(parseHexColor(pal.hair, 0x1a1c24));
+    const eyeCss = colorIntToCss(parseHexColor(pal.eyes, 0x1e293b));
+    const outlineCss = colorIntToCss(parseHexColor(pal.outline, 0x141622));
+
+    const skinShadow = shadeCssColor(skinCss, -24);
+    const primaryShadow = shadeCssColor(primaryCss, -28);
+    const primaryLight = shadeCssColor(primaryCss, 18);
+    const secondaryShadow = shadeCssColor(secondaryCss, -24);
+    const hairHighlight = shadeCssColor(hairCss, 48);
+
+    const headScale = clamp(Number(prop.headScale || (isChibi ? 1.18 : 1.0)), 0.8, 1.45);
+    const torsoH = clamp(Number(prop.torsoHeight || 1.0), 0.72, 1.3);
+    const baseBuildW = bodyBuild === "chubby" ? 1.28 : (bodyBuild === "slim" ? 0.86 : 1.0);
+    const torsoW = clamp(Number(prop.torsoWidth || 1.0) * (bodyBuild === "chubby" && Number(prop.torsoWidth || 1) < 1.12 ? 1.24 : 1.0), 0.8, 1.42);
+    const wMul = Math.max(baseBuildW * 0.9, torsoW);
+
     const root = new THREE.Group();
     const bodyPivot = new THREE.Group();
     root.add(bodyPivot);
 
-    const skinMat = createGhibliMaterial({ color: skinCol });
-    const hairMat = createGhibliMaterial({ color: hairCol });
-    const shirtMat = createGhibliMaterial({ color: primaryCol });
-    const pantsMat = createGhibliMaterial({ color: secondaryCol });
-    const accentMat = createGhibliMaterial({ color: accentCol });
-    const shoeMat = createGhibliMaterial({ color: outlineCol });
-    const eyeWhiteMat = track(new THREE.MeshBasicMaterial({ color: 0xffffff }));
-    const eyePupilMat = track(new THREE.MeshBasicMaterial({ color: eyeCol }));
-    const blushMat = track(new THREE.MeshBasicMaterial({ color: 0xf472b6, transparent: true, opacity: 0.45 }));
-    const sweatMat = track(new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.92 }));
-
-    const legLen = isChibi ? 0.28 : 0.44;
-    const legGeo = track(new THREE.CylinderGeometry(0.062, 0.052, legLen, 10));
-    legGeo.translate(0, -legLen * 0.5, 0);
-    const shoeGeo = track(new THREE.BoxGeometry(0.11, 0.08, 0.18));
-
-    const leftLeg = new THREE.Group();
-    leftLeg.position.set(-0.09, legLen + 0.02, 0);
-    leftLeg.add(new THREE.Mesh(legGeo, pantsMat));
-    const lShoe = new THREE.Mesh(shoeGeo, shoeMat); lShoe.position.set(0, -legLen, 0.03);
-    leftLeg.add(lShoe);
-
-    const rightLeg = new THREE.Group();
-    rightLeg.position.set(0.09, legLen + 0.02, 0);
-    rightLeg.add(new THREE.Mesh(legGeo, pantsMat));
-    const rShoe = new THREE.Mesh(shoeGeo, shoeMat); rShoe.position.set(0, -legLen, 0.03);
-    rightLeg.add(rShoe);
-
-    const actualTorsoH = (isChibi ? 0.34 : 0.44) * torsoH;
-    const torsoY = legLen + actualTorsoH * 0.5;
-    const torso = new THREE.Mesh(
-      track(new THREE.CylinderGeometry(0.14 * torsoW, 0.165 * torsoW, actualTorsoH, 12)),
-      shirtMat
-    );
-    torso.position.set(0, torsoY, 0);
-    addInkOutline(torso, 0.02, outlineCol);
-
-    let scarfTail = null;
-    if (prop.scarf || tailType === "cape") {
-      const scarf = new THREE.Mesh(track(new THREE.TorusGeometry(0.135 * torsoW, 0.04, 8, 16)), accentMat);
-      scarf.rotation.x = Math.PI / 2;
-      scarf.position.set(0, legLen + actualTorsoH, 0);
-      scarfTail = new THREE.Mesh(track(new THREE.BoxGeometry(0.09, 0.36, 0.03)), accentMat);
-      scarfTail.position.set(0, -0.16, -0.15);
-      scarf.add(scarfTail);
-      bodyPivot.add(scarf);
+    function makePlane(tex, pw, ph, zOffset) {
+      const mat = track(new THREE.MeshBasicMaterial({
+        map: tex,
+        transparent: true,
+        depthWrite: false,
+        side: THREE.DoubleSide
+      }));
+      const mesh = new THREE.Mesh(track(new THREE.PlaneGeometry(pw, ph)), mat);
+      mesh.position.z = zOffset;
+      return mesh;
     }
 
+    // 1. Leg & Loafer/Shoe Texture (hip pivot at top of plane)
+    function makeLegTex(isFront) {
+      return makePuppetCanvasTex(192, 256, (ctx, w, h) => {
+        ctx.clearRect(0, 0, w, h);
+        const legW = bodyBuild === "chubby" ? 68 : (bodyBuild === "slim" ? 44 : 54);
+        const lx = w * 0.48 - legW * 0.5;
+        const pCol = isFront ? secondaryCss : secondaryShadow;
+        const pDark = shadeCssColor(pCol, -26);
+
+        // Pants leg
+        const grad = ctx.createLinearGradient(lx, 0, lx + legW, 0);
+        grad.addColorStop(0, pDark);
+        grad.addColorStop(0.45, pCol);
+        grad.addColorStop(1, shadeCssColor(pCol, 14));
+        ctx.fillStyle = grad;
+        ctx.strokeStyle = outlineCss;
+        ctx.lineWidth = 6.5;
+
+        ctx.beginPath();
+        ctx.moveTo(lx + 4, 16);
+        ctx.quadraticCurveTo(lx - 4, h * 0.42, lx + 8, h * 0.73);
+        ctx.lineTo(lx + legW - 6, h * 0.73);
+        ctx.quadraticCurveTo(lx + legW + 4, h * 0.42, lx + legW - 2, 16);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Denim cuff fold
+        ctx.fillStyle = shadeCssColor(pCol, 24);
+        roundedRectPath(ctx, lx + 5, h * 0.67, legW - 11, 16, 6);
+        ctx.fill();
+        ctx.stroke();
+
+        // Stylized Loafer / Shoe
+        ctx.fillStyle = shoeCss;
+        ctx.beginPath();
+        ctx.moveTo(lx + 8, h * 0.75);
+        ctx.quadraticCurveTo(lx + legW + 26, h * 0.75, lx + legW + 30, h * 0.88);
+        ctx.quadraticCurveTo(lx + legW + 26, h * 0.94, lx + 2, h * 0.94);
+        ctx.quadraticCurveTo(lx - 4, h * 0.85, lx + 8, h * 0.75);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Loafer strap & sole
+        ctx.fillStyle = shadeCssColor(shoeCss, -34);
+        roundedRectPath(ctx, lx + 3, h * 0.89, legW + 24, 9, 4);
+        ctx.fill();
+        ctx.strokeStyle = shadeCssColor(shoeCss, 32);
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.moveTo(lx + legW * 0.42, h * 0.78);
+        ctx.lineTo(lx + legW * 0.82, h * 0.81);
+        ctx.stroke();
+      });
+    }
+
+    const legLen = isChibi ? 0.50 : 0.68;
+    const legPlaneW = 0.56 * Math.max(1.0, wMul * 0.9);
+    const hipY = legLen * 0.82;
+
+    const backLeg = new THREE.Group();
+    backLeg.position.set(-0.12 * wMul, hipY, -0.04);
+    const backLegMesh = makePlane(makeLegTex(false), legPlaneW, legLen, 0);
+    backLegMesh.position.set(0.02, -legLen * 0.45, 0);
+    backLeg.add(backLegMesh);
+
+    const frontLeg = new THREE.Group();
+    frontLeg.position.set(0.11 * wMul, hipY, 0.04);
+    const frontLegMesh = makePlane(makeLegTex(true), legPlaneW, legLen, 0);
+    frontLegMesh.position.set(0.02, -legLen * 0.45, 0);
+    frontLeg.add(frontLegMesh);
+
+    // 2. Torso Canvas (blazer/suit/hoodie/kimono/dress/tee + patterns + pocket square)
+    const torsoTex = makePuppetCanvasTex(320, 320, (ctx, w, h) => {
+      ctx.clearRect(0, 0, w, h);
+      const cx = w * 0.5;
+      const halfW = bodyBuild === "chubby" ? 116 : (bodyBuild === "slim" ? 72 : 90);
+      const topY = 38;
+      const botY = 278;
+
+      // Jacket / Shirt Base Silhouette
+      const tGrad = ctx.createLinearGradient(cx - halfW, topY, cx + halfW, botY);
+      tGrad.addColorStop(0, primaryLight);
+      tGrad.addColorStop(0.55, primaryCss);
+      tGrad.addColorStop(1, primaryShadow);
+
+      ctx.fillStyle = tGrad;
+      ctx.strokeStyle = outlineCss;
+      ctx.lineWidth = 7.5;
+      ctx.beginPath();
+      ctx.moveTo(cx - halfW * 0.70, topY + 12);
+      ctx.quadraticCurveTo(cx, topY - 4, cx + halfW * 0.70, topY + 12);
+      ctx.quadraticCurveTo(cx + halfW * 1.08, (topY + botY) * 0.55, cx + halfW * 0.92, botY - 12);
+      ctx.quadraticCurveTo(cx, botY + 18, cx - halfW * 0.92, botY - 12);
+      ctx.quadraticCurveTo(cx - halfW * 1.08, (topY + botY) * 0.55, cx - halfW * 0.70, topY + 12);
+      ctx.closePath();
+      ctx.fill();
+
+      // Clipped Fabric Pattern (plaid / striped / dots)
+      ctx.save();
+      ctx.clip();
+      drawFabricPattern(ctx, cx - halfW - 10, topY, halfW * 2 + 20, botY - topY + 20, pattern, patternCss);
+      ctx.restore();
+      ctx.stroke();
+
+      // Outfit-specific details
+      if (outfit.includes("blazer") || outfit.includes("suit") || outfit.includes("jacket")) {
+        // Inner white/contrasting tee V-panel
+        ctx.fillStyle = innerCss;
+        ctx.beginPath();
+        ctx.moveTo(cx - halfW * 0.34, topY + 6);
+        ctx.lineTo(cx + halfW * 0.34, topY + 6);
+        ctx.lineTo(cx + 8, botY * 0.72);
+        ctx.lineTo(cx - 12, botY * 0.72);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Blazer Lapels (Left + Right)
+        ctx.fillStyle = primaryLight;
+        ctx.beginPath();
+        ctx.moveTo(cx - halfW * 0.42, topY + 8);
+        ctx.lineTo(cx - halfW * 0.24, topY + 62);
+        ctx.lineTo(cx - halfW * 0.44, topY + 76);
+        ctx.lineTo(cx - 8, botY * 0.72);
+        ctx.lineTo(cx - halfW * 0.35, topY + 12);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(cx + halfW * 0.42, topY + 8);
+        ctx.lineTo(cx + halfW * 0.24, topY + 62);
+        ctx.lineTo(cx + halfW * 0.44, topY + 76);
+        ctx.lineTo(cx + 8, botY * 0.72);
+        ctx.lineTo(cx + halfW * 0.35, topY + 12);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Center Button & Jacket Hem Split
+        ctx.fillStyle = shadeCssColor(patternCss, -25);
+        ctx.beginPath();
+        ctx.arc(cx - 2, botY * 0.73, 7.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(cx - 2, botY * 0.76);
+        ctx.lineTo(cx - 4, botY + 3);
+        ctx.stroke();
+
+        // Pocket Square + Flap Pocket
+        ctx.fillStyle = accentCss;
+        ctx.beginPath();
+        ctx.moveTo(cx + halfW * 0.30, topY + 84);
+        ctx.lineTo(cx + halfW * 0.44, topY + 60);
+        ctx.lineTo(cx + halfW * 0.56, topY + 76);
+        ctx.lineTo(cx + halfW * 0.66, topY + 66);
+        ctx.lineTo(cx + halfW * 0.62, topY + 90);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = primaryCss;
+        roundedRectPath(ctx, cx + halfW * 0.28, topY + 86, halfW * 0.38, 12, 4);
+        ctx.fill();
+        ctx.stroke();
+
+        // Lower Flap Pocket
+        roundedRectPath(ctx, cx + halfW * 0.26, botY - 76, halfW * 0.44, 18, 5);
+        ctx.fill();
+        ctx.stroke();
+      } else if (outfit.includes("hoodie")) {
+        ctx.fillStyle = primaryShadow;
+        roundedRectPath(ctx, cx - halfW * 0.55, botY - 84, halfW * 1.1, 64, 18);
+        ctx.fill();
+        ctx.stroke();
+        // Hood drawstring cords
+        ctx.strokeStyle = innerCss;
+        ctx.lineWidth = 6;
+        ctx.beginPath(); ctx.moveTo(cx - 18, topY + 28); ctx.lineTo(cx - 18, topY + 94); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(cx + 18, topY + 28); ctx.lineTo(cx + 18, topY + 94); ctx.stroke();
+      } else if (outfit.includes("kimono")) {
+        ctx.fillStyle = innerCss;
+        ctx.beginPath();
+        ctx.moveTo(cx - halfW * 0.35, topY + 8);
+        ctx.lineTo(cx + halfW * 0.35, topY + 8);
+        ctx.lineTo(cx, topY + 95);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = accentCss;
+        roundedRectPath(ctx, cx - halfW * 0.88, botY - 94, halfW * 1.76, 44, 8);
+        ctx.fill();
+        ctx.stroke();
+      } else if (outfit.includes("dress")) {
+        ctx.fillStyle = accentCss;
+        roundedRectPath(ctx, cx - halfW * 0.78, (topY + botY) * 0.52, halfW * 1.56, 22, 6);
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        // Casual Tee crew neck
+        ctx.fillStyle = skinCss;
+        ctx.beginPath();
+        ctx.ellipse(cx, topY + 14, halfW * 0.34, 18, 0, 0, Math.PI);
+        ctx.fill();
+        ctx.stroke();
+      }
+    });
+
+    const actualTorsoH = (isChibi ? 0.62 : 0.80) * torsoH;
+    const actualTorsoW = (isChibi ? 0.78 : 0.92) * wMul;
+    const torsoY = hipY + actualTorsoH * 0.42;
+    const torsoMesh = makePlane(torsoTex, actualTorsoW, actualTorsoH, 0.0);
+    torsoMesh.position.set(0, torsoY, 0.0);
+
+    // Optional Backpack behind torso
+    let backpackMesh = null;
     if (prop.backpack) {
-      const pack = new THREE.Mesh(track(new THREE.BoxGeometry(0.22, 0.26, 0.13)), accentMat);
-      pack.position.set(0, torsoY + 0.02, -0.17);
-      addInkOutline(pack, 0.015, outlineCol);
-      bodyPivot.add(pack);
+      const packTex = makePuppetCanvasTex(192, 192, (ctx, w, h) => {
+        ctx.fillStyle = accentCss;
+        ctx.strokeStyle = outlineCss;
+        ctx.lineWidth = 7;
+        roundedRectPath(ctx, 36, 24, 112, 140, 26);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = shadeCssColor(accentCss, -28);
+        roundedRectPath(ctx, 48, 88, 88, 56, 14);
+        ctx.fill();
+        ctx.stroke();
+      });
+      backpackMesh = makePlane(packTex, 0.46, 0.46, -0.07);
+      backpackMesh.position.set(-0.22 * wMul, torsoY + 0.04, -0.07);
+      bodyPivot.add(backpackMesh);
     }
 
+    // Optional Fluffy / Thin Tail
     let tailGroup = null;
     if (tailType === "fluffy" || tailType === "thin") {
+      const tailTex = makePuppetCanvasTex(192, 192, (ctx, w, h) => {
+        ctx.fillStyle = primaryCss;
+        ctx.strokeStyle = outlineCss;
+        ctx.lineWidth = 7;
+        ctx.beginPath();
+        ctx.moveTo(w * 0.78, h * 0.78);
+        ctx.bezierCurveTo(w * 0.25, h * 0.72, w * 0.14, h * 0.22, w * 0.48, h * 0.18);
+        ctx.bezierCurveTo(w * 0.76, h * 0.16, w * 0.82, h * 0.56, w * 0.78, h * 0.78);
+        ctx.fill();
+        ctx.stroke();
+      });
       tailGroup = new THREE.Group();
-      tailGroup.position.set(0, legLen + 0.06, -0.14);
-      const tMesh = new THREE.Mesh(
-        track(new THREE.ConeGeometry(tailType === "fluffy" ? 0.09 : 0.04, 0.38, 8)),
-        shirtMat
-      );
-      tMesh.rotation.x = -0.9;
-      tMesh.position.set(0, 0.08, -0.15);
+      tailGroup.position.set(-0.26 * wMul, hipY + 0.08, -0.08);
+      const tMesh = makePlane(tailTex, 0.56, 0.56, 0);
+      tMesh.position.set(-0.18, 0.12, 0);
       tailGroup.add(tMesh);
       bodyPivot.add(tailGroup);
     }
 
-    const armLen = isChibi ? 0.26 : 0.36;
-    const armGeo = track(new THREE.CylinderGeometry(0.045, 0.038, armLen, 8));
-    armGeo.translate(0, -armLen * 0.45, 0);
-    const shoulderY = legLen + actualTorsoH - 0.04;
-    const armX = 0.185 * torsoW;
+    // 3. Articulated Sleeve & Hand Textures (shoulder pivot at top)
+    function makeArmTex(isFront) {
+      return makePuppetCanvasTex(192, 256, (ctx, w, h) => {
+        ctx.clearRect(0, 0, w, h);
+        const armW = bodyBuild === "chubby" ? 56 : (bodyBuild === "slim" ? 36 : 44);
+        const ax = w * 0.5 - armW * 0.5;
+        const sleeveCol = isFront ? primaryCss : primaryShadow;
 
-    const leftArm = new THREE.Group();
-    leftArm.position.set(-armX, shoulderY, 0);
-    leftArm.add(new THREE.Mesh(armGeo, shirtMat));
-    const lHand = new THREE.Mesh(track(new THREE.SphereGeometry(0.05, 8, 8)), skinMat);
-    lHand.position.set(0, -armLen + 0.02, 0);
-    leftArm.add(lHand);
+        // Jacket/Shirt Sleeve
+        ctx.fillStyle = sleeveCol;
+        ctx.strokeStyle = outlineCss;
+        ctx.lineWidth = 6.5;
+        roundedRectPath(ctx, ax, 14, armW, h * 0.64, armW * 0.42);
+        ctx.save();
+        ctx.clip();
+        drawFabricPattern(ctx, ax, 14, armW, h * 0.64, pattern, patternCss);
+        ctx.restore();
+        ctx.stroke();
 
-    const rightArm = new THREE.Group();
-    rightArm.position.set(armX, shoulderY, 0);
-    rightArm.add(new THREE.Mesh(armGeo, shirtMat));
-    const rHand = new THREE.Mesh(track(new THREE.SphereGeometry(0.05, 8, 8)), skinMat);
-    rHand.position.set(0, -armLen + 0.02, 0);
-    rightArm.add(rHand);
+        // Sleeve Cuff / Wrist Opening
+        ctx.fillStyle = shadeCssColor(sleeveCol, 22);
+        roundedRectPath(ctx, ax - 2, h * 0.62, armW + 4, 15, 6);
+        ctx.fill();
+        ctx.stroke();
+
+        // Cel-shaded Hand + Fingers
+        ctx.fillStyle = skinCss;
+        ctx.beginPath();
+        ctx.ellipse(w * 0.5, h * 0.78, armW * 0.42, 28, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        // Cute Thumb
+        ctx.beginPath();
+        ctx.ellipse(w * 0.5 + armW * 0.34, h * 0.74, 10, 14, 0.4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      });
+    }
+
+    const armLen = isChibi ? 0.50 : 0.68;
+    const armW = bodyBuild === "chubby" ? 0.46 : 0.38;
+    const shoulderY = hipY + actualTorsoH * 0.76;
+
+    const backArm = new THREE.Group();
+    backArm.position.set(0.24 * wMul, shoulderY, -0.05);
+    const backArmMesh = makePlane(makeArmTex(false), armW, armLen, 0);
+    backArmMesh.position.set(0, -armLen * 0.42, 0);
+    backArm.add(backArmMesh);
+
+    const frontArm = new THREE.Group();
+    frontArm.position.set(-0.28 * wMul, shoulderY, 0.05);
+    const frontArmMesh = makePlane(makeArmTex(true), armW, armLen, 0);
+    frontArmMesh.position.set(0, -armLen * 0.42, 0);
+    frontArm.add(frontArmMesh);
+
+    // Optional Scarf
+    let scarfTail = null;
+    if (prop.scarf || tailType === "cape") {
+      const scarfTex = makePuppetCanvasTex(192, 192, (ctx, w, h) => {
+        ctx.fillStyle = accentCss;
+        ctx.strokeStyle = outlineCss;
+        ctx.lineWidth = 7;
+        roundedRectPath(ctx, 28, 36, 136, 44, 20);
+        ctx.fill();
+        ctx.stroke();
+      });
+      const scarfMesh = makePlane(scarfTex, 0.56 * wMul, 0.40, 0.06);
+      scarfMesh.position.set(0, shoulderY + 0.05, 0.06);
+      bodyPivot.add(scarfMesh);
+
+      const stTex = makePuppetCanvasTex(128, 192, (ctx, w, h) => {
+        ctx.fillStyle = accentCss;
+        ctx.strokeStyle = outlineCss;
+        ctx.lineWidth = 6.5;
+        ctx.beginPath();
+        ctx.moveTo(46, 16);
+        ctx.quadraticCurveTo(18, 96, 26, 168);
+        ctx.lineTo(74, 158);
+        ctx.quadraticCurveTo(72, 92, 82, 16);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      });
+      scarfTail = makePlane(stTex, 0.34, 0.52, -0.06);
+      scarfTail.position.set(-0.20 * wMul, shoulderY - 0.14, -0.06);
+      bodyPivot.add(scarfTail);
+    }
+
+    // 4. Head Base + Hair + Ears + Headwear
+    const headBaseTex = makePuppetCanvasTex(320, 320, (ctx, w, h) => {
+      ctx.clearRect(0, 0, w, h);
+      const cx = w * 0.50;
+      const cy = h * 0.54;
+      const headRx = bodyBuild === "chubby" ? 86 : 74;
+      const headRy = bodyBuild === "chubby" ? 82 : 78;
+
+      // Back Hair (for long / bob / ponytail / curly)
+      ctx.fillStyle = hairCss;
+      ctx.strokeStyle = outlineCss;
+      ctx.lineWidth = 7;
+      if (hairStyle.includes("long")) {
+        roundedRectPath(ctx, cx - headRx - 18, cy - 30, (headRx + 18) * 2, 155, 36);
+        ctx.fill(); ctx.stroke();
+      } else if (hairStyle.includes("bob")) {
+        roundedRectPath(ctx, cx - headRx - 14, cy - 28, (headRx + 14) * 2, 112, 32);
+        ctx.fill(); ctx.stroke();
+      } else if (hairStyle.includes("ponytail")) {
+        ctx.beginPath();
+        ctx.ellipse(cx - headRx - 18, cy - 4, 24, 58, 0.35, 0, Math.PI * 2);
+        ctx.fill(); ctx.stroke();
+      }
+
+      // Animal Ears (if specified)
+      if (earType.includes("cat") || earType.includes("wolf") || earType.includes("bunny")) {
+        const earH = earType.includes("bunny") ? 96 : 56;
+        ctx.fillStyle = hairCss;
+        [-1, 1].forEach(side => {
+          ctx.beginPath();
+          ctx.moveTo(cx + side * 26, cy - headRy + 18);
+          ctx.lineTo(cx + side * 58, cy - headRy - earH);
+          ctx.lineTo(cx + side * 72, cy - headRy + 32);
+          ctx.closePath();
+          ctx.fill(); ctx.stroke();
+        });
+      }
+
+      // Neck
+      ctx.fillStyle = skinShadow;
+      roundedRectPath(ctx, cx - 28, cy + headRy - 26, 56, 46, 12);
+      ctx.fill(); ctx.stroke();
+
+      // Human Side Ears
+      ctx.fillStyle = skinCss;
+      ctx.beginPath(); ctx.ellipse(cx - headRx + 2, cy + 12, 16, 22, -0.15, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.ellipse(cx + headRx - 2, cy + 12, 15, 20, 0.15, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+      // Head Face Silhouette (warm anime cel gradient + double chin curve if chubby)
+      const fGrad = ctx.createRadialGradient(cx + 14, cy - 18, 18, cx, cy, headRx * 1.15);
+      fGrad.addColorStop(0, shadeCssColor(skinCss, 12));
+      fGrad.addColorStop(0.75, skinCss);
+      fGrad.addColorStop(1, skinShadow);
+      ctx.fillStyle = fGrad;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, headRx, headRy, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Cute anime nose & warm cheek blush
+      ctx.fillStyle = "rgba(244, 114, 130, 0.34)";
+      ctx.beginPath(); ctx.ellipse(cx - 38, cy + 20, 18, 11, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(cx + 46, cy + 16, 17, 10, 0, 0, Math.PI * 2); ctx.fill();
+
+      ctx.strokeStyle = shadeCssColor(skinCss, -58);
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(cx + 12, cy + 6, 8, -0.4, 1.5);
+      ctx.stroke();
+
+      // Front Hair Style
+      ctx.fillStyle = hairCss;
+      ctx.strokeStyle = outlineCss;
+      ctx.lineWidth = 6.5;
+      if (hairStyle.includes("slick")) {
+        // Glossy slicked-back hair swoop
+        ctx.beginPath();
+        ctx.moveTo(cx - headRx + 2, cy - 12);
+        ctx.quadraticCurveTo(cx - headRx - 6, cy - headRy - 32, cx - 8, cy - headRy - 28);
+        ctx.quadraticCurveTo(cx + 46, cy - headRy - 28, cx + headRx - 10, cy - 34);
+        ctx.quadraticCurveTo(cx + 22, cy - headRy + 26, cx - 28, cy - headRy + 32);
+        ctx.quadraticCurveTo(cx - headRx + 10, cy - 36, cx - headRx + 2, cy - 12);
+        ctx.closePath();
+        ctx.fill(); ctx.stroke();
+        // Glossy shine wave
+        ctx.strokeStyle = hairHighlight;
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.moveTo(cx - 32, cy - headRy + 6);
+        ctx.quadraticCurveTo(cx, cy - headRy - 12, cx + 38, cy - headRy - 2);
+        ctx.stroke();
+      } else if (hairStyle.includes("spiky")) {
+        ctx.beginPath();
+        ctx.moveTo(cx - headRx + 4, cy - 14);
+        ctx.lineTo(cx - headRx - 12, cy - headRy + 12);
+        ctx.lineTo(cx - 34, cy - headRy - 28);
+        ctx.lineTo(cx, cy - headRy - 8);
+        ctx.lineTo(cx + 28, cy - headRy - 30);
+        ctx.lineTo(cx + headRx + 10, cy - headRy + 14);
+        ctx.lineTo(cx + headRx - 4, cy - 14);
+        ctx.quadraticCurveTo(cx + 24, cy - 38, cx, cy - 18);
+        ctx.quadraticCurveTo(cx - 32, cy - 38, cx - headRx + 4, cy - 14);
+        ctx.fill(); ctx.stroke();
+      } else if (hairStyle.includes("curly")) {
+        for (let a = -0.2; a <= Math.PI + 0.2; a += 0.45) {
+          const px = cx - Math.cos(a) * (headRx * 0.92);
+          const py = cy - Math.sin(a) * (headRy * 0.88) - 8;
+          ctx.beginPath(); ctx.arc(px, py, 24, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        }
+      } else {
+        // Standard anime bangs
+        ctx.beginPath();
+        ctx.moveTo(cx - headRx + 2, cy - 6);
+        ctx.quadraticCurveTo(cx - headRx, cy - headRy - 20, cx, cy - headRy - 16);
+        ctx.quadraticCurveTo(cx + headRx, cy - headRy - 20, cx + headRx - 2, cy - 10);
+        ctx.quadraticCurveTo(cx + 38, cy - 28, cx + 12, cy - 14);
+        ctx.quadraticCurveTo(cx - 12, cy - 36, cx - 36, cy - 14);
+        ctx.closePath();
+        ctx.fill(); ctx.stroke();
+      }
+
+      // Optional Headwear
+      if (headwear.includes("cap") || headwear.includes("hat")) {
+        ctx.fillStyle = accentCss;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy - headRy + 8, headRx * 0.92, 34, 0, Math.PI, 0);
+        ctx.fill(); ctx.stroke();
+        roundedRectPath(ctx, cx - 10, cy - headRy + 2, headRx * 1.15, 16, 8);
+        ctx.fill(); ctx.stroke();
+      } else if (headwear.includes("halo")) {
+        ctx.strokeStyle = "#fde047";
+        ctx.lineWidth = 8;
+        ctx.beginPath(); ctx.ellipse(cx, cy - headRy - 28, 50, 13, 0, 0, Math.PI * 2); ctx.stroke();
+      } else if (headwear.includes("horn")) {
+        ctx.fillStyle = accentCss;
+        [-1, 1].forEach(side => {
+          ctx.beginPath();
+          ctx.moveTo(cx + side * 28, cy - headRy + 12);
+          ctx.lineTo(cx + side * 52, cy - headRy - 42);
+          ctx.lineTo(cx + side * 62, cy - headRy + 18);
+          ctx.closePath();
+          ctx.fill(); ctx.stroke();
+        });
+      }
+    });
+
+    // 5. Swappable Expression Overlay Textures (laughing / happy / blink / scared / angry / wonder / calm)
+    function makeFaceTex(emotionKey) {
+      return makePuppetCanvasTex(320, 320, (ctx, w, h) => {
+        ctx.clearRect(0, 0, w, h);
+        const cx = w * 0.50;
+        const cy = h * 0.54;
+        const lEyeX = cx - 22;
+        const rEyeX = cx + 38;
+        const eyeY = cy - 12;
+
+        // Eyebrows
+        ctx.strokeStyle = outlineCss;
+        ctx.lineWidth = 7.5;
+        if (emotionKey === "angry") {
+          ctx.beginPath(); ctx.moveTo(lEyeX - 18, eyeY - 34); ctx.lineTo(lEyeX + 14, eyeY - 22); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(rEyeX - 14, eyeY - 22); ctx.lineTo(rEyeX + 18, eyeY - 34); ctx.stroke();
+        } else if (emotionKey === "scared") {
+          ctx.beginPath(); ctx.moveTo(lEyeX - 18, eyeY - 24); ctx.lineTo(lEyeX + 14, eyeY - 38); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(rEyeX - 14, eyeY - 38); ctx.lineTo(rEyeX + 18, eyeY - 24); ctx.stroke();
+        } else {
+          ctx.beginPath(); ctx.moveTo(lEyeX - 18, eyeY - 30); ctx.quadraticCurveTo(lEyeX, eyeY - 40, lEyeX + 16, eyeY - 28); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(rEyeX - 16, eyeY - 28); ctx.quadraticCurveTo(rEyeX, eyeY - 40, rEyeX + 18, eyeY - 30); ctx.stroke();
+        }
+
+        // Eyes
+        if (emotionKey === "laughing") {
+          ctx.lineWidth = 6.5;
+          ctx.beginPath(); ctx.arc(lEyeX, eyeY + 4, 15, Math.PI * 1.12, Math.PI * 1.88); ctx.stroke();
+          ctx.beginPath(); ctx.arc(rEyeX, eyeY + 4, 15, Math.PI * 1.12, Math.PI * 1.88); ctx.stroke();
+        } else if (emotionKey === "blink") {
+          ctx.lineWidth = 6;
+          ctx.beginPath(); ctx.arc(lEyeX, eyeY + 2, 14, 0.2, Math.PI - 0.2); ctx.stroke();
+          ctx.beginPath(); ctx.arc(rEyeX, eyeY + 2, 14, 0.2, Math.PI - 0.2); ctx.stroke();
+        } else {
+          const rx = 14;
+          const ry = emotionKey === "scared" ? 19 : 16;
+          [lEyeX, rEyeX].forEach(ex => {
+            ctx.fillStyle = "#ffffff";
+            ctx.strokeStyle = outlineCss;
+            ctx.lineWidth = 5;
+            ctx.beginPath(); ctx.ellipse(ex, eyeY, rx, ry, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+            ctx.fillStyle = eyeCss;
+            const pr = emotionKey === "scared" ? 5.5 : 10;
+            ctx.beginPath(); ctx.arc(ex + 2, eyeY + 1, pr, 0, Math.PI * 2); ctx.fill();
+
+            ctx.fillStyle = "#ffffff";
+            ctx.beginPath(); ctx.arc(ex + 5, eyeY - 5, 4.2, 0, Math.PI * 2); ctx.fill();
+          });
+        }
+
+        // Mouth
+        const mx = cx + 8;
+        const my = cy + 34;
+        ctx.strokeStyle = outlineCss;
+        ctx.lineWidth = 5.5;
+        if (emotionKey === "laughing" || emotionKey === "happy") {
+          const mw = emotionKey === "laughing" ? 38 : 26;
+          const mh = emotionKey === "laughing" ? 32 : 18;
+          ctx.fillStyle = "#7f1d1d";
+          ctx.beginPath();
+          ctx.moveTo(mx - mw, my - 6);
+          ctx.quadraticCurveTo(mx, my + 2, mx + mw, my - 6);
+          ctx.quadraticCurveTo(mx + mw * 0.65, my + mh, mx, my + mh);
+          ctx.quadraticCurveTo(mx - mw * 0.65, my + mh, mx - mw, my - 6);
+          ctx.closePath();
+          ctx.fill();
+          ctx.save();
+          ctx.clip();
+          // Teeth
+          ctx.fillStyle = "#ffffff";
+          ctx.fillRect(mx - mw, my - 10, mw * 2, 14);
+          // Tongue
+          ctx.fillStyle = "#fb7185";
+          ctx.beginPath(); ctx.ellipse(mx, my + mh - 3, mw * 0.55, mh * 0.42, 0, 0, Math.PI * 2); ctx.fill();
+          ctx.restore();
+          ctx.stroke();
+        } else if (emotionKey === "scared") {
+          ctx.fillStyle = "#7f1d1d";
+          ctx.beginPath(); ctx.ellipse(mx, my + 8, 16, 18, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        } else if (emotionKey === "angry") {
+          ctx.fillStyle = "#991b1b";
+          roundedRectPath(ctx, mx - 24, my, 48, 18, 7);
+          ctx.fill(); ctx.stroke();
+        } else if (emotionKey === "wonder") {
+          ctx.fillStyle = "#7f1d1d";
+          ctx.beginPath(); ctx.ellipse(mx, my + 6, 11, 13, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        } else {
+          ctx.beginPath();
+          ctx.arc(mx, my - 4, 16, 0.25, Math.PI - 0.25);
+          ctx.stroke();
+        }
+
+        // Glasses Overlay (rendered on top of eyes so frames remain crisp across blinking/laughing)
+        if (glassesStyle !== "none") {
+          ctx.strokeStyle = outlineCss;
+          ctx.lineWidth = glassesStyle.includes("thick") || glassesStyle.includes("round") ? 7.5 : 4.5;
+          if (glassesStyle.includes("square")) {
+            roundedRectPath(ctx, lEyeX - 24, eyeY - 18, 48, 36, 8); ctx.stroke();
+            roundedRectPath(ctx, rEyeX - 24, eyeY - 18, 48, 36, 8); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(lEyeX + 24, eyeY - 4); ctx.lineTo(rEyeX - 24, eyeY - 4); ctx.stroke();
+          } else {
+            ctx.beginPath(); ctx.arc(lEyeX, eyeY + 1, 24, 0, Math.PI * 2); ctx.stroke();
+            ctx.beginPath(); ctx.arc(rEyeX, eyeY + 1, 24, 0, Math.PI * 2); ctx.stroke();
+            // Bridge + Temple
+            ctx.beginPath(); ctx.moveTo(lEyeX + 23, eyeY - 4); ctx.quadraticCurveTo(cx + 8, eyeY - 10, rEyeX - 23, eyeY - 4); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(lEyeX - 24, eyeY - 2); ctx.lineTo(lEyeX - 58, eyeY + 8); ctx.stroke();
+          }
+          // Subtle glass specular glint
+          ctx.strokeStyle = "rgba(255,255,255,0.45)";
+          ctx.lineWidth = 3;
+          ctx.beginPath(); ctx.moveTo(lEyeX - 13, eyeY - 11); ctx.lineTo(lEyeX - 5, eyeY - 17); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(rEyeX - 13, eyeY - 11); ctx.lineTo(rEyeX - 5, eyeY - 17); ctx.stroke();
+        }
+      });
+    }
+
+    const expressionTextures = {
+      laughing: makeFaceTex("laughing"),
+      happy: makeFaceTex("happy"),
+      blink: makeFaceTex("blink"),
+      scared: makeFaceTex("scared"),
+      angry: makeFaceTex("angry"),
+      wonder: makeFaceTex("wonder"),
+      calm: makeFaceTex("calm")
+    };
 
     const headGroup = new THREE.Group();
-    const headBaseRadius = isChibi ? 0.22 : 0.195;
-    headGroup.position.set(0, legLen + actualTorsoH + headBaseRadius * headScale * 0.88, 0);
+    const headPlaneSize = isChibi ? 0.92 : 0.88;
+    headGroup.position.set(0, hipY + actualTorsoH * 0.82 + headPlaneSize * headScale * 0.34, 0.06);
     headGroup.scale.setScalar(headScale);
 
-    const headMesh = new THREE.Mesh(track(new THREE.SphereGeometry(headBaseRadius, 16, 14)), skinMat);
-    addInkOutline(headMesh, 0.02, outlineCol);
-    const hairDome = new THREE.Mesh(
-      track(new THREE.SphereGeometry(headBaseRadius * 1.07, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.64)),
-      hairMat
-    );
-    hairDome.position.set(0, 0.02, -0.015);
+    const headBaseMesh = makePlane(headBaseTex, headPlaneSize, headPlaneSize, 0.0);
+    const defaultEmKey = expressionTextures[dna.defaultEmotion] ? dna.defaultEmotion : "happy";
+    const faceMat = track(new THREE.MeshBasicMaterial({
+      map: expressionTextures[defaultEmKey],
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide
+    }));
+    const faceMesh = new THREE.Mesh(track(new THREE.PlaneGeometry(headPlaneSize, headPlaneSize)), faceMat);
+    faceMesh.position.z = 0.025;
 
-    const eyeSize = det.eyeStyle === "round" ? 0.042 : 0.036;
-    const eyeGeo = track(new THREE.SphereGeometry(eyeSize, 8, 8));
-    const pupilGeo = track(new THREE.SphereGeometry(eyeSize * 0.58, 8, 8));
-    const lEye = new THREE.Mesh(eyeGeo, eyeWhiteMat); lEye.position.set(-0.07, 0.01, headBaseRadius * 0.84);
-    const rEye = new THREE.Mesh(eyeGeo, eyeWhiteMat); rEye.position.set(0.07, 0.01, headBaseRadius * 0.84);
-    const lPupil = new THREE.Mesh(pupilGeo, eyePupilMat); lPupil.position.set(-0.07, 0.01, headBaseRadius * 0.97);
-    const rPupil = new THREE.Mesh(pupilGeo, eyePupilMat); rPupil.position.set(0.07, 0.01, headBaseRadius * 0.97);
-
-    const browGeo = track(new THREE.BoxGeometry(0.07, 0.015, 0.015));
-    const lBrow = new THREE.Mesh(browGeo, hairMat); lBrow.position.set(-0.07, 0.068, headBaseRadius * 0.94);
-    const rBrow = new THREE.Mesh(browGeo, hairMat); rBrow.position.set(0.07, 0.068, headBaseRadius * 0.94);
-
-    const mouthMesh = new THREE.Mesh(track(new THREE.SphereGeometry(0.028, 8, 6)), track(new THREE.MeshBasicMaterial({ color: 0x993333 })));
-    mouthMesh.position.set(0, -0.068, headBaseRadius * 0.91);
-    mouthMesh.scale.set(1.2, 0.4, 0.5);
-
-    const blushL = new THREE.Mesh(track(new THREE.SphereGeometry(0.03, 6, 6)), blushMat); blushL.position.set(-0.11, -0.035, headBaseRadius * 0.82);
-    const blushR = new THREE.Mesh(track(new THREE.SphereGeometry(0.03, 6, 6)), blushMat); blushR.position.set(0.11, -0.035, headBaseRadius * 0.82);
-
-    const sweatDrop = new THREE.Mesh(track(new THREE.ConeGeometry(0.026, 0.075, 6)), sweatMat);
-    sweatDrop.position.set(0.17, 0.08, 0.14);
+    // Animated blue anime sweat drop
+    const sweatTex = makePuppetCanvasTex(96, 96, (ctx, w, h) => {
+      ctx.fillStyle = "#38bdf8";
+      ctx.strokeStyle = outlineCss;
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.moveTo(w * 0.5, 14);
+      ctx.quadraticCurveTo(w * 0.82, h * 0.62, w * 0.5, h * 0.84);
+      ctx.quadraticCurveTo(w * 0.18, h * 0.62, w * 0.5, 14);
+      ctx.closePath();
+      ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "#e0f2fe";
+      ctx.beginPath(); ctx.arc(w * 0.43, h * 0.56, 6, 0, Math.PI * 2); ctx.fill();
+    });
+    const sweatDrop = makePlane(sweatTex, 0.19, 0.19, 0.04);
+    sweatDrop.position.set(-0.26, 0.14, 0.04);
     sweatDrop.visible = false;
 
-    if (earType.includes("cat") || earType.includes("wolf") || earType.includes("bunny")) {
-      const eh = earType.includes("bunny") ? 0.28 : 0.16;
-      const eCone = track(new THREE.ConeGeometry(0.065, eh, 8));
-      const le = new THREE.Mesh(eCone, hairMat); le.position.set(-0.12, headBaseRadius + eh * 0.25, 0); le.rotation.z = 0.22;
-      const re = new THREE.Mesh(eCone, hairMat); re.position.set(0.12, headBaseRadius + eh * 0.25, 0); re.rotation.z = -0.22;
-      headGroup.add(le, re);
-    }
-
-    if (headwear.includes("cap") || headwear.includes("hat")) {
-      const brim = new THREE.Mesh(track(new THREE.CylinderGeometry(headBaseRadius * 1.15, headBaseRadius * 1.15, 0.025, 16)), accentMat);
-      brim.position.set(0, headBaseRadius * 0.65, 0.04);
-      const dome = new THREE.Mesh(track(new THREE.SphereGeometry(headBaseRadius * 0.92, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.5)), accentMat);
-      dome.position.set(0, headBaseRadius * 0.65, 0);
-      headGroup.add(brim, dome);
-    } else if (headwear.includes("halo")) {
-      const halo = new THREE.Mesh(track(new THREE.TorusGeometry(0.16, 0.02, 8, 20)), track(new THREE.MeshBasicMaterial({ color: 0xfef08a })));
-      halo.rotation.x = Math.PI / 2;
-      halo.position.set(0, headBaseRadius + 0.14, 0);
-      headGroup.add(halo);
-    } else if (headwear.includes("horn")) {
-      const hGeo = track(new THREE.ConeGeometry(0.045, 0.16, 8));
-      const lh = new THREE.Mesh(hGeo, accentMat); lh.position.set(-0.11, headBaseRadius + 0.05, 0.02); lh.rotation.z = 0.25;
-      const rh = new THREE.Mesh(hGeo, accentMat); rh.position.set(0.11, headBaseRadius + 0.05, 0.02); rh.rotation.z = -0.25;
-      headGroup.add(lh, rh);
-    }
-
-    if (prop.glasses) {
-      const rimMat = track(new THREE.MeshBasicMaterial({ color: outlineCol }));
-      const gL = new THREE.Mesh(track(new THREE.TorusGeometry(0.046, 0.008, 6, 14)), rimMat);
-      gL.position.set(-0.07, 0.01, headBaseRadius * 0.99);
-      const gR = new THREE.Mesh(track(new THREE.TorusGeometry(0.046, 0.008, 6, 14)), rimMat);
-      gR.position.set(0.07, 0.01, headBaseRadius * 0.99);
-      headGroup.add(gL, gR);
-    }
-
-    headGroup.add(headMesh, hairDome, lEye, rEye, lPupil, rPupil, lBrow, rBrow, mouthMesh, blushL, blushR, sweatDrop);
-    bodyPivot.add(leftLeg, rightLeg, torso, leftArm, rightArm, headGroup);
+    headGroup.add(headBaseMesh, faceMesh, sweatDrop);
+    bodyPivot.add(backLeg, backArm, torsoMesh, frontLeg, headGroup, frontArm);
 
     const headWorld = new THREE.Vector3();
     return {
       root,
+      is2DPuppet: true,
       update(t, st) {
         const s = st || {};
-        const em = s.emotion || dna.defaultEmotion || "happy";
-        const action = s.action || dna.defaultAction || "walk";
-        const walkSpd = s.walkSpeed != null ? s.walkSpeed : (action === "run" ? 9.5 : (action === "walk" ? 5.0 : (action === "leap" ? 6.5 : 0)));
-        const blink = s.blink != null ? s.blink : ((t % 3.5 > 3.35) ? 1 : 0);
+        const reqEm = String(s.emotion || dna.defaultEmotion || "happy").toLowerCase();
+        const action = String(s.action || dna.defaultAction || "walk").toLowerCase();
+        const walkSpd = s.walkSpeed != null ? s.walkSpeed : (action === "run" ? 9.2 : (action === "walk" ? 5.2 : (action === "leap" ? 6.2 : 0)));
+        const isBlink = s.blink != null ? s.blink > 0.5 : ((t % 3.6) > 3.45);
         const wind = s.windStrength != null ? s.windStrength : 1.0;
 
         if (action === "float") {
           bodyPivot.position.y = 0.24 + Math.sin(t * 2.5) * 0.14;
-          leftLeg.rotation.x = 0.12 + Math.sin(t * 2.0) * 0.08;
-          rightLeg.rotation.x = -0.08 - Math.sin(t * 2.0) * 0.08;
-          leftArm.rotation.x = Math.sin(t * 1.8) * 0.18;
-          rightArm.rotation.x = -Math.sin(t * 1.8) * 0.18;
+          backLeg.rotation.z = 0.12 + Math.sin(t * 2.0) * 0.08;
+          frontLeg.rotation.z = -0.08 - Math.sin(t * 2.0) * 0.08;
+          backArm.rotation.z = -0.35 + Math.sin(t * 1.8) * 0.22;
+          frontArm.rotation.z = 0.35 - Math.sin(t * 1.8) * 0.22;
         } else if (walkSpd > 0.1) {
-          const swing = Math.sin(t * walkSpd) * (action === "run" ? 0.72 : 0.44);
-          leftLeg.rotation.x = swing;
-          rightLeg.rotation.x = -swing;
-          leftArm.rotation.x = -swing * 0.8;
-          rightArm.rotation.x = swing * 0.8;
+          const swing = Math.sin(t * walkSpd) * (action === "run" ? 0.62 : 0.38);
+          frontLeg.rotation.z = swing;
+          backLeg.rotation.z = -swing;
+          frontArm.rotation.z = -swing * 0.85;
+          backArm.rotation.z = swing * 0.85 + (reqEm === "laughing" ? 0.55 : 0.0);
           bodyPivot.position.y = action === "leap"
-            ? Math.max(0, Math.sin(t * walkSpd)) * 0.35
-            : Math.abs(Math.sin(t * walkSpd)) * (action === "run" ? 0.09 : 0.04);
+            ? Math.max(0, Math.sin(t * walkSpd)) * 0.36
+            : Math.abs(Math.sin(t * walkSpd)) * (action === "run" ? 0.10 : 0.045);
+          torsoMesh.rotation.z = Math.sin(t * walkSpd) * 0.04;
         } else {
-          bodyPivot.position.y = Math.sin(t * 2.2) * 0.015;
-          leftLeg.rotation.x = 0; rightLeg.rotation.x = 0;
-          leftArm.rotation.x = Math.sin(t * 1.6) * 0.06;
-          rightArm.rotation.x = -Math.sin(t * 1.6) * 0.06;
+          bodyPivot.position.y = Math.sin(t * 2.6) * 0.02;
+          frontLeg.rotation.z = 0.04;
+          backLeg.rotation.z = -0.04;
+          frontArm.rotation.z = Math.sin(t * 2.2) * 0.10;
+          backArm.rotation.z = 0.48 + Math.sin(t * 3.4) * 0.24;
         }
 
-        headGroup.rotation.y = s.headYaw || Math.sin(t * 0.9) * 0.1;
-        headGroup.rotation.x = s.headPitch || 0;
-        if (scarfTail) scarfTail.rotation.x = 0.28 + Math.sin(t * 4.5 * wind) * 0.22;
-        if (tailGroup) tailGroup.rotation.y = Math.sin(t * 5.2) * 0.32;
+        headGroup.rotation.z = (s.headPitch || 0) + Math.sin(t * 1.8) * 0.045;
+        if (scarfTail) scarfTail.rotation.z = -0.25 + Math.sin(t * 4.5 * wind) * 0.18;
+        if (tailGroup) tailGroup.rotation.z = Math.sin(t * 5.2) * 0.28;
 
-        const eyeScaleY = Math.max(0.1, 1 - blink * 0.9);
-        lEye.scale.y = rEye.scale.y = eyeScaleY;
-        lPupil.scale.y = rPupil.scale.y = eyeScaleY;
-        sweatDrop.visible = em === "scared";
-
-        if (em === "angry") {
-          lBrow.rotation.z = -0.35; rBrow.rotation.z = 0.35;
-          mouthMesh.scale.set(1.4, 0.7, 0.5);
-        } else if (em === "scared") {
-          lBrow.rotation.z = 0.35; rBrow.rotation.z = -0.35;
-          mouthMesh.scale.set(0.95, 1.45, 0.5);
-          sweatDrop.position.y = 0.08 - ((t * 0.8) % 0.08);
-        } else if (em === "happy" || em === "wonder") {
-          lBrow.rotation.z = 0.14; rBrow.rotation.z = -0.14;
-          mouthMesh.scale.set(1.3, 0.9, 0.5);
-        } else {
-          lBrow.rotation.z = 0; rBrow.rotation.z = 0;
-          mouthMesh.scale.set(1.0, 0.35, 0.5);
+        let targetTex = expressionTextures[reqEm] || expressionTextures.happy;
+        if (isBlink && reqEm !== "laughing" && reqEm !== "scared") {
+          targetTex = expressionTextures.blink;
         }
+        if (faceMat.map !== targetTex) {
+          faceMat.map = targetTex;
+          faceMat.needsUpdate = true;
+        }
+        sweatDrop.visible = reqEm === "scared";
+        if (sweatDrop.visible) sweatDrop.position.y = 0.15 - ((t * 0.6) % 0.08);
       },
       getHeadWorldPosition(outVec) {
         headGroup.getWorldPosition(headWorld);

@@ -431,21 +431,28 @@ private fun AiPromptCard(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
       ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+          modifier = Modifier.weight(1f),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
           Icon(
             imageVector = Icons.Filled.AutoAwesome,
             contentDescription = null,
             tint = ToonPrimaryLight,
-            modifier = Modifier.size(16.dp),
+            modifier = Modifier.size(14.dp),
           )
-          Spacer(modifier = Modifier.width(5.dp))
+          Spacer(modifier = Modifier.width(4.dp))
           Text(
-            text = "AI Prompt",
+            text = "Prompt",
             color = ToonText,
             fontWeight = FontWeight.SemiBold,
-            fontSize = 13.sp,
+            fontSize = 12.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
           )
         }
+
+        Spacer(modifier = Modifier.width(4.dp))
 
         Surface(
           onClick = onEnhancePrompt,
@@ -455,21 +462,23 @@ private fun AiPromptCard(
           modifier = Modifier.testTag("btn_enhance_prompt"),
         ) {
           Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
           ) {
             Icon(
               imageVector = Icons.Filled.AutoAwesome,
               contentDescription = "Enhance Prompt",
               tint = ToonPrimaryLight,
-              modifier = Modifier.size(12.dp),
+              modifier = Modifier.size(11.dp),
             )
-            Spacer(modifier = Modifier.width(4.dp))
+            Spacer(modifier = Modifier.width(3.dp))
             Text(
               text = "Enhance",
               color = Color(0xFFE9D5FF),
-              fontSize = 11.sp,
+              fontSize = 10.sp,
               fontWeight = FontWeight.SemiBold,
+              maxLines = 1,
+              softWrap = false,
             )
           }
         }
@@ -527,7 +536,7 @@ private fun AiPromptCard(
           )
           Spacer(modifier = Modifier.width(5.dp))
           Text(
-            text = if (refImageName.isBlank()) "+ Ref Image (Opsional)" else "Ref: $refImageName (Tap hapus)",
+            text = if (refImageName.isBlank()) "+ Ref Image" else "Ref: $refImageName",
             color = if (refImageName.isBlank()) ToonTextMuted else ToonCyan,
             fontSize = 10.sp,
             maxLines = 1,
@@ -538,9 +547,9 @@ private fun AiPromptCard(
 
       Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
       ) {
-        Box(modifier = Modifier.weight(1f)) {
+        Box(modifier = Modifier.weight(0.95f)) {
           Surface(
             onClick = { styleMenu = true },
             shape = RoundedCornerShape(9.dp),
@@ -549,20 +558,20 @@ private fun AiPromptCard(
             modifier = Modifier.fillMaxWidth(),
           ) {
             Row(
-              modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+              modifier = Modifier.padding(horizontal = 5.dp, vertical = 6.dp),
               verticalAlignment = Alignment.CenterVertically,
             ) {
-              Icon(Icons.Filled.Brush, contentDescription = null, tint = ToonTextMuted, modifier = Modifier.size(11.dp))
-              Spacer(modifier = Modifier.width(3.dp))
+              Icon(Icons.Filled.Brush, contentDescription = null, tint = ToonTextMuted, modifier = Modifier.size(10.dp))
+              Spacer(modifier = Modifier.width(2.dp))
               Text(
                 text = selectedStyle.label,
                 color = ToonText,
-                fontSize = 10.sp,
+                fontSize = 9.5.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
               )
-              Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, tint = ToonTextMuted, modifier = Modifier.size(12.dp))
+              Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, tint = ToonTextMuted, modifier = Modifier.size(11.dp))
             }
           }
           DropdownMenu(
@@ -582,7 +591,7 @@ private fun AiPromptCard(
           }
         }
 
-        Box(modifier = Modifier.weight(1.2f)) {
+        Box(modifier = Modifier.weight(1.25f)) {
           Surface(
             onClick = { motionMenu = true },
             shape = RoundedCornerShape(9.dp),
@@ -591,20 +600,20 @@ private fun AiPromptCard(
             modifier = Modifier.fillMaxWidth(),
           ) {
             Row(
-              modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+              modifier = Modifier.padding(horizontal = 5.dp, vertical = 6.dp),
               verticalAlignment = Alignment.CenterVertically,
             ) {
-              Icon(Icons.Filled.DirectionsRun, contentDescription = null, tint = ToonTextMuted, modifier = Modifier.size(11.dp))
-              Spacer(modifier = Modifier.width(3.dp))
+              Icon(Icons.Filled.DirectionsRun, contentDescription = null, tint = ToonTextMuted, modifier = Modifier.size(10.dp))
+              Spacer(modifier = Modifier.width(2.dp))
               Text(
                 text = selectedMotion.label,
                 color = ToonText,
-                fontSize = 10.sp,
+                fontSize = 9.5.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
               )
-              Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, tint = ToonTextMuted, modifier = Modifier.size(12.dp))
+              Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, tint = ToonTextMuted, modifier = Modifier.size(11.dp))
             }
           }
           DropdownMenu(
@@ -952,55 +961,66 @@ private fun RenderPreviewCard(
           modifier = Modifier.fillMaxSize(),
         )
 
-        Surface(
-          onClick = onOpenDurationEdit,
-          shape = RoundedCornerShape(7.dp),
-          color = Color(0xAA0B0A14),
-          modifier = Modifier
-            .align(Alignment.TopStart)
-            .padding(6.dp),
-        ) {
-          Text(
-            text = "${formatMmSs(previewTimeSec)} / ${formatMmSs(durSec.toFloat())}",
-            color = ToonText,
-            fontFamily = JetBrainsMonoFamily,
-            fontSize = 9.5.sp,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
-          )
-        }
-
         Row(
           modifier = Modifier
-            .align(Alignment.TopEnd)
-            .padding(6.dp),
-          horizontalArrangement = Arrangement.spacedBy(4.dp),
+            .fillMaxWidth()
+            .align(Alignment.TopCenter)
+            .padding(5.dp),
+          horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically,
         ) {
           Surface(
+            onClick = onOpenDurationEdit,
             shape = RoundedCornerShape(7.dp),
             color = Color(0xAA0B0A14),
+            modifier = Modifier.weight(1f, fill = false),
           ) {
             Text(
-              text = "${uiState.resolution.shortLabel} • ${uiState.resolution.aspectLabel}",
+              text = "${formatMmSs(previewTimeSec)}/${formatMmSs(durSec.toFloat())}",
               color = ToonText,
               fontFamily = JetBrainsMonoFamily,
-              fontSize = 9.5.sp,
-              modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+              fontSize = 8.5.sp,
+              maxLines = 1,
+              softWrap = false,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.padding(horizontal = 5.dp, vertical = 3.dp),
             )
           }
-          Surface(
-            onClick = onCycleCamera,
-            shape = RoundedCornerShape(7.dp),
-            color = Color(0xAA0B0A14),
+
+          Spacer(modifier = Modifier.width(4.dp))
+
+          Row(
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            verticalAlignment = Alignment.CenterVertically,
           ) {
-            Icon(
-              imageVector = Icons.Filled.PersonPin,
-              contentDescription = "Cycle Camera Angle",
-              tint = ToonText,
-              modifier = Modifier
-                .padding(4.dp)
-                .size(14.dp),
-            )
+            Surface(
+              shape = RoundedCornerShape(7.dp),
+              color = Color(0xAA0B0A14),
+            ) {
+              Text(
+                text = "${uiState.resolution.shortLabel}•${uiState.resolution.aspectLabel}",
+                color = ToonText,
+                fontFamily = JetBrainsMonoFamily,
+                fontSize = 8.5.sp,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.padding(horizontal = 5.dp, vertical = 3.dp),
+              )
+            }
+            Surface(
+              onClick = onCycleCamera,
+              shape = RoundedCornerShape(7.dp),
+              color = Color(0xAA0B0A14),
+            ) {
+              Icon(
+                imageVector = Icons.Filled.PersonPin,
+                contentDescription = "Cycle Camera Angle",
+                tint = ToonText,
+                modifier = Modifier
+                  .padding(4.dp)
+                  .size(14.dp),
+              )
+            }
           }
         }
       }

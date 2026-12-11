@@ -553,7 +553,8 @@
 
         const bgId = String(spec.backgroundAssetId || "");
         const hasCustomSet = !!(window.ToonAssets && window.ToonAssets.hasCustomAsset && window.ToonAssets.hasCustomAsset(bgId));
-        const use3dSet = hasCustomSet || bgId.includes("city") || bgId.includes("hill") || bgId.includes("set_") || bgId.includes("3d");
+        const isCustomBgImage = !!spec.backgroundUrl && spec.backgroundUrl.includes("/user_assets/");
+        const use3dSet = !isCustomBgImage && (hasCustomSet || bgId.includes("city") || bgId.includes("hill") || bgId.includes("set_") || bgId.includes("3d"));
         let activeSet = null;
         const bgGroup = new THREE.Group();
         let bgMesh = null;
@@ -614,17 +615,21 @@
           const spTex = loadTextureCached(spec.characterUrl, (loaded) => {
             if (loaded.image && customSpriteMesh) {
               const imgRatio = loaded.image.width / Math.max(1, loaded.image.height);
+              customSpriteMesh.userData.imgRatio = imgRatio;
               customSpriteMesh.scale.set(imgRatio, 1, 1);
             }
           });
-          const spMat = new THREE.MeshBasicMaterial({ map: spTex, transparent: true, depthWrite: false });
-          customSpriteMesh = new THREE.Mesh(new THREE.PlaneGeometry(2.1, 2.1), spMat);
-          customSpriteMesh.position.set(0, -0.22, 0.1);
+          const spMat = new THREE.MeshBasicMaterial({ map: spTex, transparent: true, depthWrite: false, side: THREE.DoubleSide });
+          customSpriteMesh = new THREE.Mesh(new THREE.PlaneGeometry(2.15, 2.15), spMat);
+          customSpriteMesh.userData.imgRatio = 1;
+          customSpriteMesh.position.set(0, -0.14, 0.1);
           scene.add(customSpriteMesh);
         } else if ((hasCustomChar || spec.characterMode === "custom_dna" || charId.includes("hero") || charId.includes("spirit")) && window.ToonAssets) {
           organicCharRig = window.ToonAssets.createCharacter(charId);
+          const baseScale = organicCharRig.is2DPuppet ? 1.22 : 1.35;
+          organicCharRig.root.userData.baseScale = baseScale;
           organicCharRig.root.position.set(0, -1.15, 0.3);
-          organicCharRig.root.scale.setScalar(1.35);
+          organicCharRig.root.scale.setScalar(baseScale);
           scene.add(organicCharRig.root);
         } else {
           wolfRig = createProceduralWolfRig();
@@ -732,19 +737,30 @@
             shadowMesh.position.x = wolfRig.root.position.x;
             shadowMesh.scale.setScalar(1.0 - Math.max(0, wolfRig.root.position.y + 0.55) * 0.35);
           } else if (organicCharRig) {
-            const act = (spec.motionId || "").toLowerCase().includes("sprint") ? "run" : "walk";
+            const mId = (spec.motionId || "").toLowerCase();
+            const act = mId.includes("sprint") ? "run" : (mId.includes("leap") ? "leap" : (mId.includes("float") ? "float" : (mId.includes("idle") || mId.includes("bounce") ? "idle" : "walk")));
             organicCharRig.update(t, { action: act, emotion: spec.emotion || "happy" });
             organicCharRig.root.position.x = Math.sin(normT * Math.PI * 2) * 0.65;
-            organicCharRig.root.rotation.y = Math.cos(normT * Math.PI * 2) >= 0 ? 1.2 : -1.2;
+            const dir = Math.cos(normT * Math.PI * 2) >= 0 ? 1 : -1;
+            if (organicCharRig.is2DPuppet) {
+              const baseScale = organicCharRig.root.userData.baseScale || 1.22;
+              organicCharRig.root.scale.set(dir * baseScale, baseScale, baseScale);
+              organicCharRig.root.rotation.y = dir * 0.12;
+            } else {
+              organicCharRig.root.rotation.y = dir * 1.2;
+            }
             shadowMesh.position.x = organicCharRig.root.position.x;
           } else if (customSpriteMesh) {
             const spd = (spec.motionId || "").toLowerCase().includes("sprint") ? 10.0 : 5.0;
             const hop = Math.abs(Math.sin(t * spd)) * 0.16 * bounceAmp;
-            customSpriteMesh.position.y = -0.25 + hop;
+            customSpriteMesh.position.y = -0.14 + hop;
             customSpriteMesh.position.x = Math.sin(normT * Math.PI * 2) * 0.45;
             customSpriteMesh.rotation.z = Math.sin(t * spd) * 0.05;
             const squash = 1 + Math.sin(t * spd * 2) * 0.04 * bounceAmp + kfBoost * 0.08;
-            customSpriteMesh.scale.y = squash;
+            const invSquash = 1 / Math.sqrt(Math.max(0.75, squash));
+            const r = customSpriteMesh.userData.imgRatio || 1;
+            const dir = Math.cos(normT * Math.PI * 2) >= 0 ? 1 : -1;
+            customSpriteMesh.scale.set(dir * r * invSquash, squash, 1);
             shadowMesh.position.x = customSpriteMesh.position.x;
           }
 

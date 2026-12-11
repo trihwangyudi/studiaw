@@ -160,16 +160,24 @@ object GeminiAnimationService {
 
     val schemaDesc = when (category) {
       ToonAssetCategory.CHARACTER -> """
-        Build a detailed articulated character rig JSON (`spec`) compatible with `ToonAssets.createCustomCharacter(spec)`.
-        Inspect any attached reference image carefully for silhouette, hair/ear shape, clothing colors, eye color, headwear, scarf/cape, backpack, glasses, and expression mood.
+        Build a detailed 2D cel-shaded anime articulated character rig JSON (`spec`) compatible with `ToonAssets.createCustomCharacter(spec)`.
+        Inspect any attached reference image very carefully: replicate the exact body build (chubby vs slim), outfit silhouette (e.g. beige plaid blazer + white tee vs hoodie/kimono/dress), fabric patterns (plaid grid, stripes, dots, solid), pocket square/scarf/backpack accents, trousers/skirt color, shoe/loafer color, hairstyle (e.g. slicked_back glossy black hair, bob, spiky, long, curly), glasses style (e.g. thick round black frames vs square), headwear, and facial expression mood (e.g. laughing cheerfully with wide smile & curved eyes).
         `spec` schema:
         {
           "bodyType": "humanoid" | "quadruped" | "chibi_spirit",
+          "bodyBuild": "chubby" | "average" | "slim",
+          "outfit": "blazer" | "suit" | "hoodie" | "kimono" | "dress" | "casual_tee",
+          "pattern": "plaid" | "striped" | "dots" | "solid",
+          "hairStyle": "slicked_back" | "spiky" | "bob" | "long" | "curly" | "ponytail" | "short",
+          "glassesStyle": "round_thick" | "square" | "none",
           "defaultAction": "walk" | "run" | "idle" | "leap" | "float",
-          "defaultEmotion": "happy" | "calm" | "scared" | "angry" | "wonder",
+          "defaultEmotion": "laughing" | "happy" | "calm" | "scared" | "angry" | "wonder",
           "palette": {
             "primary": "#RRGGBB",
+            "patternHex": "#RRGGBB",
+            "innerHex": "#RRGGBB",
             "secondary": "#RRGGBB",
+            "shoes": "#RRGGBB",
             "accent": "#RRGGBB",
             "skin": "#RRGGBB",
             "hair": "#RRGGBB",
@@ -177,9 +185,9 @@ object GeminiAnimationService {
             "outline": "#141622"
           },
           "proportions": {
-            "headScale": 0.8-1.45,
-            "torsoHeight": 0.75-1.3,
-            "torsoWidth": 0.8-1.35,
+            "headScale": 0.85-1.35,
+            "torsoHeight": 0.8-1.25,
+            "torsoWidth": 0.85-1.4,
             "earType": "human" | "cat_wolf" | "bunny" | "none",
             "tailType": "none" | "fluffy" | "thin" | "cape",
             "headwear": "none" | "cap" | "hat" | "halo" | "horns",

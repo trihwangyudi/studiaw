@@ -324,6 +324,7 @@ private fun ToonForgeApp(viewModel: StudioViewModel) {
           onDeleteAsset = { viewModel.deleteUserAsset(it) },
           onOpenImportTab = { viewModel.selectTopTab(TopStudioTab.NODES) },
           onSelectGenCategory = { viewModel.selectAssetGenCategory(it) },
+          onToggleAssetOriginalMode = { viewModel.setAssetUseOriginalImage(it) },
           onGenNameChange = { viewModel.updateAssetGenName(it) },
           onGenPromptChange = { viewModel.updateAssetGenPrompt(it) },
           onAttachRefImage = {

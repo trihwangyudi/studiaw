@@ -326,6 +326,7 @@ fun AssetsScreen(
   onDeleteAsset: (String) -> Unit,
   onOpenImportTab: () -> Unit,
   onSelectGenCategory: (ToonAssetCategory) -> Unit,
+  onToggleAssetOriginalMode: (Boolean) -> Unit,
   onGenNameChange: (String) -> Unit,
   onGenPromptChange: (String) -> Unit,
   onAttachRefImage: () -> Unit,
@@ -400,11 +401,37 @@ fun AssetsScreen(
           }
         }
 
+        // Generation Mode Toggle (AI 2D Puppet Rig vs Direct Original Image Sprite/Backdrop)
+        if (uiState.assetGenCategory == ToonAssetCategory.CHARACTER || uiState.assetGenCategory == ToonAssetCategory.BACKGROUND) {
+          FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FilterChip(
+              selected = !uiState.assetUseOriginalImage,
+              onClick = { onToggleAssetOriginalMode(false) },
+              label = { Text("AI Rig 2D (Kartun Berlengan)", fontSize = 11.sp) },
+              colors = FilterChipDefaults.filterChipColors(
+                selectedContainerColor = ToonPrimary,
+                selectedLabelColor = Color.White,
+              ),
+              modifier = Modifier.testTag("asset_mode_ai_rig"),
+            )
+            FilterChip(
+              selected = uiState.assetUseOriginalImage,
+              onClick = { onToggleAssetOriginalMode(true) },
+              label = { Text("Gambar Asli (2D Sprite / Set)", fontSize = 11.sp) },
+              colors = FilterChipDefaults.filterChipColors(
+                selectedContainerColor = ToonCyan.copy(alpha = 0.25f),
+                selectedLabelColor = ToonCyan,
+              ),
+              modifier = Modifier.testTag("asset_mode_original_image"),
+            )
+          }
+        }
+
         OutlinedTextField(
           value = uiState.assetGenName,
           onValueChange = onGenNameChange,
           label = { Text("Nama Aset (Opsional)") },
-          placeholder = { Text("Misal: Kucing Petualang / Pasar Malam") },
+          placeholder = { Text("Misal: Produser Musik / Studio Senja") },
           singleLine = true,
           modifier = Modifier
             .fillMaxWidth()
@@ -451,27 +478,43 @@ fun AssetsScreen(
         }
 
         // Detailed Prompt Box (max 3000 chars)
-        OutlinedTextField(
-          value = uiState.assetGenPrompt,
-          onValueChange = onGenPromptChange,
-          label = { Text("Detail Bentuk, Gerak, Mimik / Suasana (${uiState.assetGenPrompt.length} / 3000)") },
-          placeholder = {
-            Text(
-              "Contoh: Anak bertopi merah dengan syal biru, berkedip, keringat ketakutan saat berlari; atau set jalan setapak desa menuju kota senja...",
-              fontSize = 12.sp,
-            )
-          },
-          minLines = 3,
-          maxLines = 6,
-          modifier = Modifier
-            .fillMaxWidth()
-            .testTag("asset_gen_prompt_input"),
-        )
+        if (!uiState.assetUseOriginalImage) {
+          OutlinedTextField(
+            value = uiState.assetGenPrompt,
+            onValueChange = onGenPromptChange,
+            label = { Text("Detail Bentuk, Gerak, Mimik / Suasana (${uiState.assetGenPrompt.length} / 3000)") },
+            placeholder = {
+              Text(
+                "Contoh: Pria gemuk pakai jas kotak-kotak krem, kacamata bulat hitam, rambut licin, tertawa lebar; atau latar studio musik senja...",
+                fontSize = 12.sp,
+              )
+            },
+            minLines = 3,
+            maxLines = 6,
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("asset_gen_prompt_input"),
+          )
+        } else {
+          Text(
+            text = "Mode Gambar Asli menyimpan gambar unggahan Anda persis tanpa diubah oleh AI (ideal untuk mempertahankan ilustrasi/latar detail aslinya).",
+            color = ToonCyan,
+            fontSize = 11.sp,
+          )
+        }
+
+        val canSubmitAsset = if (uiState.assetUseOriginalImage) {
+          !uiState.isAssetGenBusy && uiState.assetGenRefImageName.isNotBlank()
+        } else {
+          !uiState.isAssetGenBusy && (uiState.assetGenPrompt.isNotBlank() || uiState.assetGenRefImageName.isNotBlank())
+        }
 
         Button(
           onClick = onGenerateAiAsset,
-          enabled = !uiState.isAssetGenBusy && (uiState.assetGenPrompt.isNotBlank() || uiState.assetGenRefImageName.isNotBlank()),
-          colors = ButtonDefaults.buttonColors(containerColor = ToonPrimary),
+          enabled = canSubmitAsset,
+          colors = ButtonDefaults.buttonColors(
+            containerColor = if (uiState.assetUseOriginalImage) ToonCyan else ToonPrimary,
+          ),
           shape = RoundedCornerShape(12.dp),
           modifier = Modifier
             .fillMaxWidth()
@@ -479,8 +522,12 @@ fun AssetsScreen(
             .testTag("btn_generate_ai_asset"),
         ) {
           Text(
-            text = if (uiState.isAssetGenBusy) "Generating AI Asset…" else "Generate Asset (AI Vision)",
-            color = Color.White,
+            text = when {
+              uiState.isAssetGenBusy -> "Memproses Aset…"
+              uiState.assetUseOriginalImage -> "Simpan Gambar Asli (Aset 2D)"
+              else -> "Generate Asset (AI Rig 2D)"
+            },
+            color = if (uiState.assetUseOriginalImage) ToonBg else Color.White,
             fontWeight = FontWeight.Bold,
           )
         }

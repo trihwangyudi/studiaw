@@ -240,4 +240,25 @@ class ExampleUnitTest {
     assertTrue(host.contains("rasterizeSvgToPng"))
     assertTrue(host.contains("image/svg+xml"))
   }
+
+  @Test
+  fun illustrated2DPuppetAndSchema_markersArePresent() {
+    val ghibli = File("src/main/assets/engine/ghibli_engine.js").readText()
+    assertTrue(ghibli.contains("createIllustrated2DCharacter"))
+    assertTrue(ghibli.contains("is2DPuppet"))
+    assertTrue(ghibli.contains("plaid"))
+    assertTrue(ghibli.contains("slicked_back") || ghibli.contains("slick"))
+    assertTrue(ghibli.contains("round_thick") || ghibli.contains("glassesStyle"))
+    assertTrue(ghibli.contains("laughing"))
+
+    val gemini = File("src/main/java/com/example/render/GeminiAnimationService.kt").readText()
+    assertTrue(gemini.contains("bodyBuild"))
+    assertTrue(gemini.contains("outfit"))
+    assertTrue(gemini.contains("glassesStyle"))
+    assertTrue(gemini.contains("hairStyle"))
+
+    val vm = File("src/main/java/com/example/ui/StudioViewModel.kt").readText()
+    assertTrue(vm.contains("assetUseOriginalImage"))
+    assertTrue(vm.contains("setAssetUseOriginalImage"))
+  }
 }

@@ -96,6 +96,7 @@ data class StudioUiState(
   val assetGenName: String = "",
   val assetGenPrompt: String = "",
   val assetGenRefImageName: String = "",
+  val assetUseOriginalImage: Boolean = false,
   val isAssetGenBusy: Boolean = false,
   val systemVoices: List<SystemVoiceInfo> = emptyList(),
   val selectedSystemVoiceName: String = "",
@@ -146,6 +147,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   private var sceneRefMime: String = "image/jpeg"
   private var assetGenRefBytes: ByteArray? = null
   private var assetGenRefMime: String = "image/jpeg"
+  private var assetGenRefUri: Uri? = null
 
   init {
     val initialSource = repo.loadSourceType()
@@ -205,6 +207,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
       spec.backgroundAssetId.contains("city", ignoreCase = true) -> "City_Street"
       spec.backgroundAssetId.contains("hill", ignoreCase = true) -> "Hill_Sea"
       spec.backgroundAssetId.contains("alt", ignoreCase = true) -> "Forest_Alt"
+      spec.backgroundAssetId.startsWith("user_") || spec.backgroundAssetId.startsWith("custom_") -> "Custom_Set"
       else -> "Forest_BG"
     }
     val charTitle = if (spec.characterMode == "sprite") "Custom PNG" else spec.characterAssetId.removePrefix("starter_")
@@ -638,7 +641,21 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
   // --- AI Asset Studio Actions (Dedicated Assets Tab) ---
   fun selectAssetGenCategory(cat: ToonAssetCategory) {
-    _uiState.update { it.copy(assetGenCategory = cat) }
+    _uiState.update {
+      val keepOriginal = it.assetUseOriginalImage && (cat == ToonAssetCategory.CHARACTER || cat == ToonAssetCategory.BACKGROUND)
+      it.copy(assetGenCategory = cat, assetUseOriginalImage = keepOriginal)
+    }
+  }
+
+  fun setAssetUseOriginalImage(useOriginal: Boolean) {
+    _uiState.update { s ->
+      val nextCat = if (useOriginal && s.assetGenCategory != ToonAssetCategory.CHARACTER && s.assetGenCategory != ToonAssetCategory.BACKGROUND) {
+        ToonAssetCategory.CHARACTER
+      } else {
+        s.assetGenCategory
+      }
+      s.copy(assetUseOriginalImage = useOriginal, assetGenCategory = nextCat)
+    }
   }
 
   fun updateAssetGenName(name: String) {
@@ -660,6 +677,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
         assetGenRefBytes = bytes
         assetGenRefMime = mime
+        assetGenRefUri = uri
         _uiState.update { it.copy(assetGenRefImageName = name, toastMessage = "Gambar referensi aset siap: $name") }
       } catch (e: Exception) {
         showMessage("Gagal memuat gambar: ${e.message}")
@@ -669,6 +687,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
   fun clearAssetRefImage() {
     assetGenRefBytes = null
+    assetGenRefUri = null
     _uiState.update { it.copy(assetGenRefImageName = "") }
   }
 
@@ -698,6 +717,47 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   fun generateCustomAssetWithAi() {
     val s = _uiState.value
     if (s.isAssetGenBusy) return
+
+    if (s.assetUseOriginalImage) {
+      val refUri = assetGenRefUri
+      if (refUri == null) {
+        showMessage("Lampirkan gambar terlebih dahulu untuk mode Gambar Asli.")
+        return
+      }
+      val targetCat = if (s.assetGenCategory == ToonAssetCategory.BACKGROUND) {
+        ToonAssetCategory.BACKGROUND
+      } else {
+        ToonAssetCategory.CHARACTER
+      }
+      viewModelScope.launch {
+        _uiState.update { it.copy(isAssetGenBusy = true) }
+        try {
+          val item = withContext(Dispatchers.IO) {
+            repo.importPngAssetFromUri(
+              uri = refUri,
+              targetCategory = targetCat,
+              customName = s.assetGenName,
+              svgRasterizer = { svg -> engineHost.rasterizeSvgToPng(svg, 1024) },
+            )
+          }
+          val allAssets = repo.getAllAssets()
+          _uiState.update {
+            it.copy(
+              assets = allAssets,
+              selectedAssetCategoryFilter = item.category,
+              assetGenName = "",
+              assetGenPrompt = "",
+              isAssetGenBusy = false,
+              toastMessage = "Gambar asli '${item.name}' disimpan sebagai Aset 2D! (Tap kartu untuk pakai)",
+            )
+          }
+        } catch (e: Exception) {
+          _uiState.update { it.copy(isAssetGenBusy = false, toastMessage = e.message ?: "Gagal menyimpan gambar asli.") }
+        }
+      }
+      return
+    }
+
     if (s.geminiApiKey.isBlank()) {
       _uiState.update {
         it.copy(
