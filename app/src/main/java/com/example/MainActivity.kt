@@ -31,7 +31,9 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -67,8 +69,10 @@ import com.example.rig.RigStudioScreen
 import com.example.rig.RigTopBar
 import com.example.rig.RigViewModel
 import com.example.ui.theme.GhibliStudioTheme
+import com.example.ui.theme.ToonAmber
 import com.example.ui.theme.ToonBg
 import com.example.ui.theme.ToonCyan
+import com.example.ui.theme.ToonEmerald
 import com.example.ui.theme.ToonOutline
 import com.example.ui.theme.ToonPrimaryLight
 import com.example.ui.theme.ToonSurfaceVariant
@@ -124,11 +128,7 @@ private fun RigLabApp(viewModel: RigViewModel) {
     viewModel.selectSection(RigControlSection.MOTION)
   }
 
-  val openGalleryLauncher = rememberLauncherForActivityResult(
-    contract = ActivityResultContracts.PickVisualMedia(),
-  ) { uri ->
-    val target = pendingPickerTarget
-    pendingPickerTarget = null
+  val handlePickedUri: (Uri?, RigImportTarget?) -> Unit = { uri, target ->
     if (uri != null) {
       when (target) {
         RigImportTarget.CHARACTER -> viewModel.importCharacterFromUri(uri)
@@ -138,18 +138,43 @@ private fun RigLabApp(viewModel: RigViewModel) {
     }
   }
 
+  val openGalleryLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.PickVisualMedia(),
+  ) { uri ->
+    val target = pendingPickerTarget
+    pendingPickerTarget = null
+    handlePickedUri(uri, target)
+  }
+
   val openDocumentLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.OpenDocument(),
   ) { uri ->
     val target = pendingPickerTarget
     pendingPickerTarget = null
-    if (uri != null) {
-      when (target) {
-        RigImportTarget.CHARACTER -> viewModel.importCharacterFromUri(uri)
-        RigImportTarget.BACKDROP -> viewModel.importBackdropFromUri(uri)
-        null -> Unit
+    handlePickedUri(uri, target)
+  }
+
+  val openFileManagerChooserLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.StartActivityForResult(),
+  ) { res ->
+    val target = pendingPickerTarget
+    pendingPickerTarget = null
+    if (res.resultCode == Activity.RESULT_OK) {
+      handlePickedUri(res.data?.data, target)
+    }
+  }
+
+  val launchGetContentChooser: (RigImportTarget, String, Array<String>, String) -> Unit = { target, primaryMime, extraMimes, title ->
+    pendingPickerTarget = target
+    activeImportTarget = null
+    val getContent = Intent(Intent.ACTION_GET_CONTENT).apply {
+      addCategory(Intent.CATEGORY_OPENABLE)
+      type = primaryMime
+      if (extraMimes.isNotEmpty()) {
+        putExtra(Intent.EXTRA_MIME_TYPES, extraMimes)
       }
     }
+    openFileManagerChooserLauncher.launch(Intent.createChooser(getContent, title))
   }
 
   val exportPngLauncher = rememberLauncherForActivityResult(
@@ -276,7 +301,7 @@ private fun RigLabApp(viewModel: RigViewModel) {
             .windowInsetsPadding(WindowInsets.navigationBars)
             .padding(horizontal = 20.dp)
             .padding(bottom = 22.dp),
-          verticalArrangement = Arrangement.spacedBy(14.dp),
+          verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
           Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
@@ -286,7 +311,7 @@ private fun RigLabApp(viewModel: RigViewModel) {
               fontWeight = FontWeight.SemiBold,
             )
             Text(
-              text = "Gambar JPG otomatis dihapus latarnya agar hanya tokoh yang bergerak.",
+              text = "Pilih File .SVG / .PNG atau File Manager sistem agar format vektor & transparan terbaca.",
               color = ToonTextMuted,
               fontSize = 12.sp,
             )
@@ -294,19 +319,59 @@ private fun RigLabApp(viewModel: RigViewModel) {
 
           Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
           ) {
             ImportTile(
-              icon = Icons.Filled.FolderOpen,
+              icon = Icons.Filled.Code,
+              iconTint = ToonEmerald,
+              tileBg = Color(0xFF0E382B),
+              title = "File .SVG",
+              subtitle = "Vektor Transparan",
+              testTag = "btn_rig_import_svg",
+              onClick = {
+                launchGetContentChooser(
+                  target,
+                  "*/*",
+                  arrayOf("image/svg+xml", "application/svg+xml", "text/xml", "application/xml", "*/*"),
+                  "Pilih File SVG",
+                )
+              },
+              modifier = Modifier.weight(1f),
+            )
+            ImportTile(
+              icon = Icons.Filled.Layers,
               iconTint = ToonCyan,
               tileBg = Color(0xFF163547),
-              title = "Jelajah File",
-              subtitle = "SVG / PNG / JPG",
-              testTag = "btn_rig_file_explorer",
+              title = "File .PNG",
+              subtitle = "PNG / WebP Alpha",
+              testTag = "btn_rig_import_png",
               onClick = {
                 pendingPickerTarget = target
                 activeImportTarget = null
-                openDocumentLauncher.launch(arrayOf("*/*"))
+                openDocumentLauncher.launch(arrayOf("image/png", "image/webp", "image/*"))
+              },
+              modifier = Modifier.weight(1f),
+            )
+          }
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            ImportTile(
+              icon = Icons.Filled.FolderOpen,
+              iconTint = ToonAmber,
+              tileBg = Color(0xFF3D2A0D),
+              title = "File Manager",
+              subtitle = "Semua Format (*/*)",
+              testTag = "btn_rig_file_explorer",
+              onClick = {
+                launchGetContentChooser(
+                  target,
+                  "*/*",
+                  arrayOf("image/svg+xml", "image/png", "image/jpeg", "image/webp", "application/octet-stream", "*/*"),
+                  "Pilih Gambar via File Manager",
+                )
               },
               modifier = Modifier.weight(1f),
             )
@@ -314,8 +379,8 @@ private fun RigLabApp(viewModel: RigViewModel) {
               icon = Icons.Filled.PhotoLibrary,
               iconTint = ToonPrimaryLight,
               tileBg = Color(0xFF281F54),
-              title = "Foto & Galeri",
-              subtitle = "Gambar HP",
+              title = "Galeri Foto",
+              subtitle = "JPG / PNG HP",
               testTag = "btn_rig_gallery",
               onClick = {
                 pendingPickerTarget = target
@@ -344,26 +409,34 @@ private fun ImportTile(
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  Column(
+  Surface(
+    shape = RoundedCornerShape(16.dp),
+    color = tileBg.copy(alpha = 0.45f),
+    border = BorderStroke(1.dp, ToonOutline),
     modifier = modifier
       .clip(RoundedCornerShape(16.dp))
       .clickable(onClick = onClick)
-      .padding(vertical = 6.dp, horizontal = 4.dp)
       .testTag(testTag),
-    horizontalAlignment = Alignment.CenterHorizontally,
-    verticalArrangement = Arrangement.spacedBy(6.dp),
   ) {
-    Surface(
-      shape = RoundedCornerShape(18.dp),
-      color = tileBg,
-      border = BorderStroke(1.dp, ToonOutline),
-      modifier = Modifier.size(64.dp),
+    Row(
+      modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-      Box(contentAlignment = Alignment.Center) {
-        Icon(icon, contentDescription = title, tint = iconTint, modifier = Modifier.size(28.dp))
+      Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = tileBg,
+        border = BorderStroke(1.dp, ToonOutline),
+        modifier = Modifier.size(44.dp),
+      ) {
+        Box(contentAlignment = Alignment.Center) {
+          Icon(icon, contentDescription = title, tint = iconTint, modifier = Modifier.size(22.dp))
+        }
+      }
+      Column {
+        Text(title, color = ToonText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        Text(subtitle, color = ToonTextMuted, fontSize = 10.sp)
       }
     }
-    Text(title, color = ToonText, fontSize = 12.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
-    Text(subtitle, color = ToonTextMuted, fontSize = 10.sp, textAlign = TextAlign.Center)
   }
 }

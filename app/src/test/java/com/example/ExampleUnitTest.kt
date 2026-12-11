@@ -223,15 +223,20 @@ class ExampleUnitTest {
 
   @Test
   fun svgHelpers_detectSvgAndInjectViewBoxDimensions() {
-    val rawSvg = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 480"><circle cx="160" cy="240" r="90"/></svg>""".toByteArray()
+    val rawSvg = """<svg viewBox="0 0 320 480" width="100%" height="100%"><circle cx="160" cy="240" r="90"/></svg>""".toByteArray()
     assertTrue(ScriptRepository.isSvgFile(rawSvg, "hero.svg", null))
     assertTrue(ScriptRepository.isSvgFile(rawSvg, null, "image/svg+xml"))
     assertTrue(ScriptRepository.isSvgFile(rawSvg, "unknown_file", null))
     assertFalse(ScriptRepository.isSvgFile("{\"v\":\"5.7\"}".toByteArray(), "anim.json", "application/json"))
 
+    val longCommentSvg = ("<?xml version=\"1.0\"?>\n<!-- " + "x".repeat(700) + " -->\n<!DOCTYPE svg>\n<svg viewBox=\"0 0 200 300\"></svg>").toByteArray()
+    assertTrue(ScriptRepository.isSvgFile(longCommentSvg, "vector_no_ext", null))
+
     val prepared = ScriptRepository.prepareSvgWithExplicitSize(rawSvg).toString(Charsets.UTF_8)
+    assertTrue(prepared.contains("""xmlns="http://www.w3.org/2000/svg""""))
     assertTrue(prepared.contains("""width="320""""))
     assertTrue(prepared.contains("""height="480""""))
+    assertFalse(prepared.contains("100%"))
 
     val html = File("src/main/assets/engine/renderer.html").readText()
     assertTrue(html.contains("rasterizeSvg("))

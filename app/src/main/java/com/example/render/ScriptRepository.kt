@@ -687,33 +687,47 @@ class ScriptRepository(private val context: Context) {
     fun isSvgFile(rawBytes: ByteArray, fileName: String?, mimeType: String?): Boolean {
       if (fileName?.lowercase(Locale.ROOT)?.endsWith(".svg") == true) return true
       if (mimeType?.contains("svg", ignoreCase = true) == true) return true
-      val head = rawBytes.copyOfRange(0, minOf(rawBytes.size, 512))
+      val head = rawBytes.copyOfRange(0, minOf(rawBytes.size, 4096))
         .toString(Charsets.UTF_8)
         .trimStart('\uFEFF', ' ', '\t', '\r', '\n')
         .lowercase(Locale.ROOT)
-      return head.startsWith("<svg") || (head.startsWith("<?xml") && head.contains("<svg"))
+      return head.contains("<svg") && (
+        head.startsWith("<svg") ||
+          head.startsWith("<?xml") ||
+          head.startsWith("<!doctype") ||
+          head.startsWith("<!--")
+      )
     }
 
     fun prepareSvgWithExplicitSize(svgBytes: ByteArray): ByteArray {
       val text = svgBytes.toString(Charsets.UTF_8)
       val svgTagRegex = Regex("""<svg\b([^>]*)>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
       val match = svgTagRegex.find(text) ?: return svgBytes
-      val attrs = match.groupValues[1]
-      val hasWidth = Regex("""\bwidth\s*=""").containsMatchIn(attrs)
-      val hasHeight = Regex("""\bheight\s*=""").containsMatchIn(attrs)
-      if (hasWidth && hasHeight) return svgBytes
+      var attrs = match.groupValues[1]
 
       val vbMatch = Regex("""\bviewBox\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE).find(attrs)
       val vbParts = vbMatch?.groupValues?.getOrNull(1)
         ?.trim()
         ?.split(Regex("""[\s,]+"""))
         ?.mapNotNull { it.toDoubleOrNull() }
-      val targetW = vbParts?.getOrNull(2)?.takeIf { it > 0.0 } ?: 512.0
-      val targetH = vbParts?.getOrNull(3)?.takeIf { it > 0.0 } ?: 512.0
+      val targetW = (vbParts?.getOrNull(2)?.takeIf { it > 0.0 } ?: 768.0).toInt().coerceAtLeast(1)
+      val targetH = (vbParts?.getOrNull(3)?.takeIf { it > 0.0 } ?: 768.0).toInt().coerceAtLeast(1)
+
+      val pctWidthRegex = Regex("""\bwidth\s*=\s*["'][^"']*%[^"']*["']""", RegexOption.IGNORE_CASE)
+      val pctHeightRegex = Regex("""\bheight\s*=\s*["'][^"']*%[^"']*["']""", RegexOption.IGNORE_CASE)
+      attrs = pctWidthRegex.replace(attrs, """ width="$targetW"""")
+      attrs = pctHeightRegex.replace(attrs, """ height="$targetH"""")
+
+      val hasWidth = Regex("""\bwidth\s*=""", RegexOption.IGNORE_CASE).containsMatchIn(attrs)
+      val hasHeight = Regex("""\bheight\s*=""", RegexOption.IGNORE_CASE).containsMatchIn(attrs)
+      val hasXmlns = Regex("""\bxmlns\s*=""", RegexOption.IGNORE_CASE).containsMatchIn(attrs)
+
       val injected = buildString {
-        if (!hasWidth) append(""" width="${targetW.toInt().coerceAtLeast(1)}"""")
-        if (!hasHeight) append(""" height="${targetH.toInt().coerceAtLeast(1)}"""")
+        if (!hasXmlns) append(""" xmlns="http://www.w3.org/2000/svg"""")
+        if (!hasWidth) append(""" width="$targetW"""")
+        if (!hasHeight) append(""" height="$targetH"""")
       }
+      if (injected.isEmpty() && attrs == match.groupValues[1]) return svgBytes
       val updated = text.replaceRange(match.range, "<svg$attrs$injected>")
       return updated.toByteArray(Charsets.UTF_8)
     }
