@@ -261,4 +261,69 @@ class ExampleUnitTest {
     assertTrue(vm.contains("assetUseOriginalImage"))
     assertTrue(vm.contains("setAssetUseOriginalImage"))
   }
+
+  @Test
+  fun rigEngineAssetsAndConfigSerialization_areValid() {
+    val rigHtml = File("src/main/assets/engine/rig_engine.html")
+    val starterSvg = File("src/main/assets/engine/starter_rig_hero.svg")
+    assertTrue("rig_engine.html must exist", rigHtml.exists())
+    assertTrue("starter_rig_hero.svg must exist", starterSvg.exists())
+
+    val html = rigHtml.readText()
+    assertTrue(html.contains("recomputeSkinWeights"))
+    assertTrue(html.contains("computeAnimatedPose"))
+    assertTrue(html.contains("SEGMENTS"))
+    assertTrue(html.contains("onBoneDragged"))
+    assertTrue(html.contains("rasterizeSvg"))
+
+    val cfg = com.example.rig.RigCharacterConfig(
+      characterName = "Tester",
+      motion = com.example.rig.RigMotionPreset.WAVE,
+      expression = com.example.rig.RigExpressionOverlay.SWEAT_DROP,
+    )
+    assertEquals("wave", cfg.motion.id)
+    assertEquals("sweat_drop", cfg.expression.id)
+    assertEquals(11, cfg.bones.size)
+    assertTrue(cfg.bones.containsKey(com.example.rig.RigBoneId.SHOULDER_L))
+    assertTrue(cfg.bones.containsKey(com.example.rig.RigBoneId.FOOT_R))
+    val modelsSrc = File("src/main/java/com/example/rig/RigModels.kt").readText()
+    assertTrue(modelsSrc.contains("toEngineConfigJson"))
+    assertTrue(modelsSrc.contains("meshFlexibility"))
+  }
+
+  @Test
+  fun silhouetteBoneEstimator_detectsOrderedHumanoidAnatomy() {
+    val w = 100
+    val h = 200
+    val mask = BooleanArray(w * h)
+    // Paint synthetic humanoid silhouette: head (y 20..50, x 38..62), torso/arms (y 50..120, x 20..80), legs (y 120..185, x 34..46 & 54..66)
+    for (y in 20 until 50) {
+      for (x in 38 until 62) mask[y * w + x] = true
+    }
+    for (y in 50 until 120) {
+      for (x in 20 until 80) mask[y * w + x] = true
+    }
+    for (y in 120 until 185) {
+      for (x in 34 until 46) mask[y * w + x] = true
+      for (x in 54 until 66) mask[y * w + x] = true
+    }
+
+    val bones = com.example.rig.BitmapCutoutProcessor.estimateBonesFromOpaqueMask(mask, w, h)
+    val head = bones[com.example.rig.RigBoneId.HEAD]!!
+    val chest = bones[com.example.rig.RigBoneId.CHEST]!!
+    val hip = bones[com.example.rig.RigBoneId.HIP]!!
+    val kneeL = bones[com.example.rig.RigBoneId.KNEE_L]!!
+    val footL = bones[com.example.rig.RigBoneId.FOOT_L]!!
+    val handL = bones[com.example.rig.RigBoneId.HAND_L]!!
+    val handR = bones[com.example.rig.RigBoneId.HAND_R]!!
+    val footR = bones[com.example.rig.RigBoneId.FOOT_R]!!
+
+    assertTrue("Head should be above chest", head.v > chest.v)
+    assertTrue("Chest should be above hip", chest.v > hip.v)
+    assertTrue("Hip should be above knee", hip.v > kneeL.v)
+    assertTrue("Knee should be above foot", kneeL.v > footL.v)
+    assertTrue("Left hand should be left of chest", handL.u < chest.u)
+    assertTrue("Right hand should be right of chest", handR.u > chest.u)
+    assertTrue("Left foot should be left of right foot", footL.u < footR.u)
+  }
 }

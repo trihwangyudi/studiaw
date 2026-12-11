@@ -1,0 +1,114 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 768" width="512" height="768">
+  <defs>
+    <linearGradient id="coatGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#D7BE9B"/>
+      <stop offset="100%" stop-color="#B99C76"/>
+    </linearGradient>
+    <linearGradient id="hairGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#252836"/>
+      <stop offset="100%" stop-color="#14161F"/>
+    </linearGradient>
+    <linearGradient id="pantsGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#354B6E"/>
+      <stop offset="100%" stop-color="#22324B"/>
+    </linearGradient>
+    <pattern id="plaidShirt" width="22" height="22" patternUnits="userSpaceOnUse">
+      <rect width="22" height="22" fill="#ECEEF3"/>
+      <path d="M0 7 H22 M0 16 H22" stroke="#9AA5B8" stroke-width="2" opacity="0.55"/>
+      <path d="M7 0 V22 M16 0 V22" stroke="#8593AA" stroke-width="2" opacity="0.55"/>
+      <path d="M0 11 H22 M11 0 V22" stroke="#53627C" stroke-width="1" opacity="0.45"/>
+    </pattern>
+  </defs>
+
+  <!-- Soft ground shadow -->
+  <ellipse cx="256" cy="726" rx="108" ry="18" fill="#000000" opacity="0.22"/>
+
+  <!-- Left Leg & Shoe -->
+  <g stroke="#181A24" stroke-width="5.5" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M210 470 L238 470 L236 668 L196 668 Z" fill="url(#pantsGrad)"/>
+    <path d="M190 664 C184 686, 174 704, 186 716 C204 722, 238 716, 240 698 L236 664 Z" fill="#5A3929"/>
+    <path d="M185 707 Q214 714 239 704" fill="none" stroke="#2D1B12" stroke-width="4"/>
+  </g>
+
+  <!-- Right Leg & Shoe -->
+  <g stroke="#181A24" stroke-width="5.5" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M274 470 L302 470 L316 668 L276 668 Z" fill="url(#pantsGrad)"/>
+    <path d="M276 664 L272 698 C274 716, 308 722, 326 716 C338 704, 328 686, 322 664 Z" fill="#5A3929"/>
+    <path d="M273 704 Q298 714 327 707" fill="none" stroke="#2D1B12" stroke-width="4"/>
+  </g>
+
+  <!-- Left Arm & Hand -->
+  <g stroke="#181A24" stroke-width="5.5" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M172 282 C140 296, 120 358, 114 424 L152 430 C158 378, 172 342, 186 320 Z" fill="url(#coatGrad)"/>
+    <path d="M116 426 C110 448, 118 468, 134 468 C148 468, 154 448, 148 428 Z" fill="#F2C8AE"/>
+  </g>
+
+  <!-- Right Arm & Hand -->
+  <g stroke="#181A24" stroke-width="5.5" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M340 282 C372 296, 392 358, 398 424 L360 430 C354 378, 340 342, 326 320 Z" fill="url(#coatGrad)"/>
+    <path d="M364 428 C358 448, 364 468, 378 468 C394 468, 402 448, 396 426 Z" fill="#F2C8AE"/>
+  </g>
+
+  <!-- Torso: Plaid Shirt + Tan Blazer -->
+  <g stroke="#181A24" stroke-width="5.5" stroke-linejoin="round">
+    <path d="M192 276 L320 276 L310 478 L202 478 Z" fill="url(#plaidShirt)"/>
+    <!-- Belt -->
+    <rect x="200" y="454" width="112" height="22" rx="4" fill="#2A2426"/>
+    <rect x="246" y="456" width="20" height="18" rx="3" fill="#D4AF37" stroke-width="3"/>
+    <!-- Left Blazer Panel -->
+    <path d="M170 280 C192 266, 224 270, 232 292 L240 468 L184 466 C178 408, 172 338, 170 280 Z" fill="url(#coatGrad)"/>
+    <!-- Right Blazer Panel -->
+    <path d="M342 280 C320 266, 288 270, 280 292 L272 468 L328 466 C334 408, 340 338, 342 280 Z" fill="url(#coatGrad)"/>
+    <!-- Blazer Lapels -->
+    <path d="M214 272 L244 358 L224 366 L200 318 Z" fill="#E3CEB1" stroke-width="4"/>
+    <path d="M298 272 L268 358 L288 366 L312 318 Z" fill="#E3CEB1" stroke-width="4"/>
+  </g>
+
+  <!-- Neck & Collar -->
+  <g stroke="#181A24" stroke-width="5" stroke-linejoin="round">
+    <path d="M236 232 L276 232 L278 278 Q256 288 234 278 Z" fill="#EAB89B"/>
+    <path d="M226 266 L256 292 L240 304 L216 282 Z" fill="#FFFFFF" stroke-width="4"/>
+    <path d="M286 266 L256 292 L272 304 L296 282 Z" fill="#FFFFFF" stroke-width="4"/>
+  </g>
+
+  <!-- Ears -->
+  <ellipse cx="182" cy="176" rx="14" ry="22" fill="#EAB89B" stroke="#181A24" stroke-width="5"/>
+  <ellipse cx="330" cy="176" rx="14" ry="22" fill="#EAB89B" stroke="#181A24" stroke-width="5"/>
+
+  <!-- Head Face -->
+  <path d="M188 142 C188 90, 324 90, 324 142 C326 202, 304 244, 256 250 C208 244, 186 202, 188 142 Z"
+        fill="#F4CCB2" stroke="#181A24" stroke-width="5.5" stroke-linejoin="round"/>
+
+  <!-- Subtle blush & nose -->
+  <ellipse cx="212" cy="196" rx="14" ry="7" fill="#EA8C82" opacity="0.45"/>
+  <ellipse cx="300" cy="196" rx="14" ry="7" fill="#EA8C82" opacity="0.45"/>
+  <path d="M254 182 L259 194 L252 197" fill="none" stroke="#B77B62" stroke-width="3.5" stroke-linecap="round"/>
+
+  <!-- Eyes & Eyebrows -->
+  <g>
+    <path d="M206 146 Q224 138 240 146" fill="none" stroke="#181A24" stroke-width="5" stroke-linecap="round"/>
+    <path d="M272 146 Q288 138 306 146" fill="none" stroke="#181A24" stroke-width="5" stroke-linecap="round"/>
+    <ellipse cx="224" cy="174" rx="13" ry="15" fill="#FFFFFF" stroke="#181A24" stroke-width="3.5"/>
+    <ellipse cx="288" cy="174" rx="13" ry="15" fill="#FFFFFF" stroke="#181A24" stroke-width="3.5"/>
+    <circle cx="225" cy="175" r="7.5" fill="#1F2433"/>
+    <circle cx="289" cy="175" r="7.5" fill="#1F2433"/>
+    <circle cx="228" cy="171" r="2.8" fill="#FFFFFF"/>
+    <circle cx="292" cy="171" r="2.8" fill="#FFFFFF"/>
+  </g>
+
+  <!-- Thick Round Glasses -->
+  <g fill="none" stroke="#14161F" stroke-width="5.5">
+    <circle cx="224" cy="174" r="23" fill="#22D3EE" fill-opacity="0.10"/>
+    <circle cx="288" cy="174" r="23" fill="#22D3EE" fill-opacity="0.10"/>
+    <path d="M247 173 Q256 168 265 173"/>
+    <path d="M188 170 L201 173 M311 173 L324 170"/>
+  </g>
+
+  <!-- Friendly Smile -->
+  <path d="M236 212 Q256 228 276 212" fill="none" stroke="#181A24" stroke-width="4.5" stroke-linecap="round"/>
+
+  <!-- Hair (Slicked Back Volume) -->
+  <path d="M182 156 C174 102, 206 54, 260 52 C314 52, 342 96, 332 156 C324 128, 306 112, 286 112 C272 126, 250 128, 232 114 C212 116, 194 130, 182 156 Z"
+        fill="url(#hairGrad)" stroke="#101218" stroke-width="5" stroke-linejoin="round"/>
+  <path d="M214 78 Q258 64 298 84" fill="none" stroke="#454C66" stroke-width="4" stroke-linecap="round" opacity="0.7"/>
+</svg>

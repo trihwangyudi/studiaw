@@ -1,0 +1,983 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    background: #101222;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    touch-action: none;
+    user-select: none;
+  }
+  #stage {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+  #overlay {
+    pointer-events: auto;
+  }
+</style>
+<script src="lib/three.min.js"></script>
+</head>
+<body>
+<div id="stage">
+  <canvas id="cv"></canvas>
+  <canvas id="overlay"></canvas>
+</div>
+<script>
+(function () {
+  const cv = document.getElementById("cv");
+  const overlay = document.getElementById("overlay");
+  const octx = overlay.getContext("2d");
+
+  let renderer = null;
+  let scene = null;
+  let camera = null;
+  let charMesh = null;
+  let charGeo = null;
+  let charMat = null;
+  let bgMesh = null;
+  let gridGroup = null;
+  let shadowMesh = null;
+
+  let playing = true;
+  let rafId = 0;
+  let lastTime = performance.now();
+  let animTime = 0;
+  let fpsWindowStart = performance.now();
+  let fpsFrameCount = 0;
+  let lastRenderMs = 2.0;
+
+  // Mesh skinning state
+  const COLS = 32;
+  const ROWS = 44;
+  let planeW = 2.2;
+  let planeH = 3.2;
+  let restPos = null; // Float32Array [vx*2]
+  let skinWeights = null; // Array of Float32Array(SEGMENTS.length) per vertex
+  let texCache = new Map();
+  let activeTexUrl = "";
+  let activeBgUrl = "";
+
+  // Current rig configuration synced from Android
+  let rigConfig = {
+    characterUrl: "",
+    backdropUrl: "",
+    imageWidth: 512,
+    imageHeight: 768,
+    motion: "walk",
+    expression: "none",
+    backdropMode: "studio_grid",
+    backdropHex: "#101222",
+    showBones: true,
+    editPinsMode: false,
+    selectedBone: "head",
+    bones: {},
+    tuning: {
+      speed: 1.0,
+      breathAmp: 0.75,
+      headAmp: 0.85,
+      armAmp: 0.85,
+      legAmp: 0.85,
+      meshFlexibility: 0.80
+    }
+  };
+
+  // Animated bone world positions stored per frame for overlay & expression anchor
+  let animBonesWorld = {};
+  let restBonesWorld = {};
+  let draggingBoneId = null;
+
+  const BONE_LINKS = [
+    ["hip", "chest"],
+    ["chest", "head"],
+    ["chest", "shoulderL"],
+    ["shoulderL", "handL"],
+    ["chest", "shoulderR"],
+    ["shoulderR", "handR"],
+    ["hip", "kneeL"],
+    ["kneeL", "footL"],
+    ["hip", "kneeR"],
+    ["kneeR", "footR"]
+  ];
+
+  // Segment definitions for Capsule Linear Blend Skinning
+  const SEGMENTS = [
+    { id: "spine", a: "hip", b: "chest", sigma: 0.16, extendB: 0.0 },
+    { id: "head", a: "chest", b: "head", sigma: 0.17, extendB: 0.14 },
+    { id: "armL", a: "shoulderL", b: "handL", sigma: 0.085, extendB: 0.04 },
+    { id: "armR", a: "shoulderR", b: "handR", sigma: 0.085, extendB: 0.04 },
+    { id: "thighL", a: "hip", b: "kneeL", sigma: 0.10, extendB: 0.0 },
+    { id: "shinL", a: "kneeL", b: "footL", sigma: 0.09, extendB: 0.05 },
+    { id: "thighR", a: "hip", b: "kneeR", sigma: 0.10, extendB: 0.0 },
+    { id: "shinR", a: "kneeR", b: "footR", sigma: 0.09, extendB: 0.05 }
+  ];
+
+  function ensureRenderer() {
+    if (renderer) return true;
+    if (!window.THREE) return false;
+    renderer = new THREE.WebGLRenderer({
+      canvas: cv,
+      antialias: true,
+      alpha: false,
+      powerPreference: "high-performance"
+    });
+    renderer.outputEncoding = THREE.sRGBEncoding;
+    scene = new THREE.Scene();
+    camera = new THREE.PerspectiveCamera(38, 1, 0.1, 50);
+    camera.position.set(0, 0.05, 5.4);
+    camera.lookAt(0, 0, 0);
+
+    // Subtle studio grid backdrop
+    gridGroup = new THREE.Group();
+    const grid = new THREE.GridHelper(6.5, 16, 0x3b356e, 0x1e1b38);
+    grid.rotation.x = Math.PI / 2;
+    grid.position.z = -0.35;
+    gridGroup.add(grid);
+    scene.add(gridGroup);
+
+    // Ground shadow ellipse
+    const shGeo = new THREE.CircleGeometry(0.95, 32);
+    shGeo.scale(1.0, 0.24, 1.0);
+    const shMat = new THREE.MeshBasicMaterial({
+      color: 0x000000,
+      transparent: true,
+      opacity: 0.28,
+      depthWrite: false
+    });
+    shadowMesh = new THREE.Mesh(shGeo, shMat);
+    shadowMesh.position.set(0, -1.56, -0.08);
+    scene.add(shadowMesh);
+
+    // Optional backdrop plane
+    const bgGeo = new THREE.PlaneGeometry(8.5, 8.5);
+    const bgMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: false,
+      depthWrite: false
+    });
+    bgMesh = new THREE.Mesh(bgGeo, bgMat);
+    bgMesh.position.set(0, 0, -0.6);
+    bgMesh.visible = false;
+    scene.add(bgMesh);
+
+    handleResize();
+    window.addEventListener("resize", handleResize);
+    setupPointerDrag();
+    return true;
+  }
+
+  function handleResize() {
+    const stage = document.getElementById("stage");
+    const w = Math.max(2, stage.clientWidth || window.innerWidth || 720);
+    const h = Math.max(2, stage.clientHeight || window.innerHeight || 720);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (renderer) {
+      renderer.setPixelRatio(dpr);
+      renderer.setSize(w, h, false);
+    }
+    if (camera) {
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+    }
+    overlay.width = Math.round(w * dpr);
+    overlay.height = Math.round(h * dpr);
+    octx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  function uvToWorld(u, v) {
+    return {
+      x: (u - 0.5) * planeW,
+      y: (v - 0.5) * planeH
+    };
+  }
+
+  function worldToScreen(wx, wy, wz) {
+    const stage = document.getElementById("stage");
+    const w = stage.clientWidth || window.innerWidth;
+    const h = stage.clientHeight || window.innerHeight;
+    const vec = new THREE.Vector3(wx, wy, wz || 0);
+    vec.project(camera);
+    return {
+      x: (vec.x * 0.5 + 0.5) * w,
+      y: (-vec.y * 0.5 + 0.5) * h
+    };
+  }
+
+  function screenToUv(sx, sy) {
+    const stage = document.getElementById("stage");
+    const w = stage.clientWidth || window.innerWidth;
+    const h = stage.clientHeight || window.innerHeight;
+    const ndcX = (sx / w) * 2 - 1;
+    const ndcY = -(sy / h) * 2 + 1;
+    const vec = new THREE.Vector3(ndcX, ndcY, 0.5).unproject(camera);
+    const dir = vec.sub(camera.position).normalize();
+    const t = -camera.position.z / dir.z;
+    const hit = camera.position.clone().add(dir.multiplyScalar(t));
+    return {
+      u: Math.max(0.03, Math.min(0.97, hit.x / planeW + 0.5)),
+      v: Math.max(0.03, Math.min(0.97, hit.y / planeH + 0.5))
+    };
+  }
+
+  function rebuildCharacterGeometry(aspectRatio) {
+    const asp = Math.max(0.42, Math.min(1.8, aspectRatio || 0.667));
+    if (asp <= 1.05) {
+      planeH = 3.15;
+      planeW = planeH * asp;
+    } else {
+      planeW = 3.30;
+      planeH = planeW / asp;
+    }
+
+    if (charMesh) {
+      scene.remove(charMesh);
+      charGeo.dispose();
+    }
+
+    charGeo = new THREE.PlaneGeometry(planeW, planeH, COLS, ROWS);
+    const pos = charGeo.attributes.position;
+    restPos = new Float32Array(pos.count * 2);
+    for (let i = 0; i < pos.count; i++) {
+      restPos[i * 2] = pos.getX(i);
+      restPos[i * 2 + 1] = pos.getY(i);
+    }
+
+    if (!charMat) {
+      charMat = new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        alphaTest: 0.015,
+        side: THREE.DoubleSide
+      });
+    }
+    charMesh = new THREE.Mesh(charGeo, charMat);
+    scene.add(charMesh);
+
+    if (shadowMesh) {
+      shadowMesh.position.y = -planeH * 0.49;
+      shadowMesh.scale.set(Math.max(0.65, planeW * 0.45), 0.24, 1);
+    }
+
+    recomputeSkinWeights();
+  }
+
+  function distPointToSeg(px, py, ax, ay, bx, by) {
+    const vx = bx - ax;
+    const vy = by - ay;
+    const lenSq = vx * vx + vy * vy;
+    if (lenSq < 1e-6) return Math.hypot(px - ax, py - ay);
+    let t = ((px - ax) * vx + (py - ay) * vy) / lenSq;
+    t = Math.max(0, Math.min(1, t));
+    const cx = ax + t * vx;
+    const cy = ay + t * vy;
+    return Math.hypot(px - cx, py - cy);
+  }
+
+  function recomputeSkinWeights() {
+    if (!charGeo || !restPos) return;
+    const bones = rigConfig.bones;
+    const flex = (rigConfig.tuning && rigConfig.tuning.meshFlexibility) || 0.8;
+    const sigmaScale = 0.72 + flex * 0.55;
+
+    restBonesWorld = {};
+    for (const id in bones) {
+      const b = bones[id];
+      restBonesWorld[id] = uvToWorld(b.u, b.v);
+    }
+
+    const uvAttr = charGeo.attributes.uv;
+    const count = uvAttr.count;
+    skinWeights = new Array(count);
+
+    const chest = bones.chest || { u: 0.5, v: 0.58 };
+    const hip = bones.hip || { u: 0.5, v: 0.42 };
+    const shL = bones.shoulderL || { u: 0.36, v: 0.62 };
+    const shR = bones.shoulderR || { u: 0.64, v: 0.62 };
+    const torsoHalfW = Math.max(0.06, Math.abs(shR.u - shL.u) * 0.44);
+
+    for (let i = 0; i < count; i++) {
+      const u = uvAttr.getX(i);
+      const v = uvAttr.getY(i);
+      const wArr = new Float32Array(SEGMENTS.length);
+      let sum = 0;
+
+      const inTorsoCore =
+        Math.abs(u - chest.u) < torsoHalfW &&
+        v >= hip.v - 0.03 &&
+        v <= chest.v + 0.08;
+
+      for (let s = 0; s < SEGMENTS.length; s++) {
+        const seg = SEGMENTS[s];
+        const bA = bones[seg.a];
+        const bB = bones[seg.b];
+        if (!bA || !bB) continue;
+
+        let bu = bB.u;
+        let bv = bB.v;
+        if (seg.extendB > 0) {
+          const dx = bB.u - bA.u;
+          const dy = bB.v - bA.v;
+          const dlen = Math.hypot(dx, dy) || 1;
+          bu = bB.u + (dx / dlen) * seg.extendB;
+          bv = bB.v + (dy / dlen) * seg.extendB;
+        }
+
+        const d = distPointToSeg(u, v, bA.u, bA.v, bu, bv);
+        const sig = seg.sigma * sigmaScale;
+        let weight = Math.exp(-(d * d) / (2 * sig * sig));
+
+        // Keep central jacket/shirt vertices anchored to spine rather than arms
+        if (inTorsoCore && (seg.id === "armL" || seg.id === "armR")) {
+          weight *= 0.14;
+        } else if (inTorsoCore && seg.id === "spine") {
+          weight *= 2.2;
+        }
+        // Keep head & hair rigid relative to chest->head bone
+        if (bones.head && v > bones.head.v - 0.05 && seg.id === "head") {
+          weight *= 2.8;
+        }
+
+        wArr[s] = weight;
+        sum += weight;
+      }
+
+      if (sum < 1e-6) {
+        wArr[0] = 1.0;
+      } else {
+        for (let s = 0; s < SEGMENTS.length; s++) {
+          wArr[s] /= sum;
+        }
+      }
+      skinWeights[i] = wArr;
+    }
+  }
+
+  function wrapAngle(a) {
+    while (a > Math.PI) a -= Math.PI * 2;
+    while (a < -Math.PI) a += Math.PI * 2;
+    return a;
+  }
+
+  function rotateVec(x, y, ang) {
+    const c = Math.cos(ang);
+    const s = Math.sin(ang);
+    return {
+      x: x * c - y * s,
+      y: x * s + y * c
+    };
+  }
+
+  function computeAnimatedPose(t) {
+    const b = rigConfig.bones;
+    const tuning = rigConfig.tuning || {};
+    const spd = tuning.speed != null ? tuning.speed : 1.0;
+    const breathA = tuning.breathAmp != null ? tuning.breathAmp : 0.75;
+    const headA = tuning.headAmp != null ? tuning.headAmp : 0.85;
+    const armA = tuning.armAmp != null ? tuning.armAmp : 0.85;
+    const legA = tuning.legAmp != null ? tuning.legAmp : 0.85;
+    const motion = rigConfig.motion || "walk";
+
+    // Build rest world coordinates
+    const r = {};
+    for (const id in b) {
+      r[id] = uvToWorld(b[id].u, b[id].v);
+    }
+
+    // Pose transforms relative to rest
+    let hipDX = 0, hipDY = 0, hipRot = 0;
+    let chestRot = 0, chestScaleY = 1.0, chestScaleX = 1.0;
+    let headRot = 0;
+    let shLRot = 0, shRRot = 0;
+    let thighLRot = 0, shinLRot = 0;
+    let thighRRot = 0, shinRRot = 0;
+    let armLStretch = 1.0, armRStretch = 1.0;
+
+    const wt = t * spd;
+
+    if (rigConfig.editPinsMode) {
+      // Rest bind pose during pin editing
+    } else if (motion === "idle") {
+      const br = Math.sin(wt * 2.4);
+      hipDY = br * 0.022 * breathA;
+      hipDX = Math.sin(wt * 1.2) * 0.018 * breathA;
+      chestScaleY = 1 + br * 0.028 * breathA;
+      chestScaleX = 1 - br * 0.015 * breathA;
+      chestRot = Math.sin(wt * 1.2) * 0.03 * breathA;
+      headRot = Math.sin(wt * 1.2 - 0.5) * 0.065 * headA;
+      shLRot = Math.sin(wt * 2.4 - 0.4) * 0.06 * armA;
+      shRRot = -Math.sin(wt * 2.4 - 0.4) * 0.06 * armA;
+    } else if (motion === "walk") {
+      const cyc = wt * 4.4;
+      const stride = Math.sin(cyc);
+      const liftL = Math.max(0, Math.sin(cyc + 0.3));
+      const liftR = Math.max(0, Math.sin(cyc + Math.PI + 0.3));
+      hipDY = Math.abs(Math.sin(cyc)) * 0.065 * legA - 0.025;
+      hipDX = Math.cos(cyc) * 0.025 * legA;
+      hipRot = Math.sin(cyc) * 0.035;
+      chestRot = -Math.sin(cyc) * 0.05 + 0.03;
+      chestScaleY = 1 + Math.sin(cyc * 2) * 0.02 * breathA;
+      headRot = Math.sin(cyc * 2 - 0.5) * 0.055 * headA;
+
+      thighLRot = stride * 0.24 * legA;
+      shinLRot = -liftL * 0.28 * legA;
+      thighRRot = -stride * 0.24 * legA;
+      shinRRot = -liftR * 0.28 * legA;
+
+      // Counter-swinging arms
+      shLRot = -stride * 0.28 * armA - 0.06;
+      shRRot = stride * 0.28 * armA + 0.06;
+    } else if (motion === "run") {
+      const cyc = wt * 7.2;
+      const stride = Math.sin(cyc);
+      const liftL = Math.max(0, Math.sin(cyc + 0.4));
+      const liftR = Math.max(0, Math.sin(cyc + Math.PI + 0.4));
+      hipDY = Math.abs(Math.sin(cyc)) * 0.13 * legA - 0.04;
+      hipRot = -0.09 + Math.sin(cyc) * 0.05;
+      chestRot = -0.10 - Math.sin(cyc) * 0.07;
+      headRot = 0.07 + Math.sin(cyc * 2) * 0.08 * headA;
+      chestScaleY = 1 + Math.sin(cyc * 2) * 0.035 * breathA;
+
+      thighLRot = stride * 0.42 * legA;
+      shinLRot = -liftL * 0.52 * legA;
+      thighRRot = -stride * 0.42 * legA;
+      shinRRot = -liftR * 0.52 * legA;
+
+      shLRot = -stride * 0.55 * armA - 0.15;
+      shRRot = stride * 0.55 * armA + 0.15;
+    } else if (motion === "wave") {
+      const br = Math.sin(wt * 2.6);
+      const wv = Math.sin(wt * 6.8);
+      hipDY = br * 0.025 * breathA;
+      chestRot = 0.05 + Math.sin(wt * 2.6) * 0.03;
+      headRot = -0.10 + Math.sin(wt * 3.4) * 0.08 * headA;
+      shLRot = Math.sin(wt * 2.6) * 0.06 * armA;
+      // Raise right arm high & wave
+      shRRot = (1.65 + wv * 0.34) * armA;
+      armRStretch = 1.04;
+    } else if (motion === "jump") {
+      const phase = (wt * 1.15) % 1.0;
+      let jumpY = 0, sq = 1.0;
+      if (phase < 0.22) {
+        const k = Math.sin((phase / 0.22) * Math.PI);
+        jumpY = -0.14 * k;
+        sq = 1 - 0.10 * k;
+      } else if (phase < 0.72) {
+        const k = Math.sin(((phase - 0.22) / 0.50) * Math.PI);
+        jumpY = 0.42 * k;
+        sq = 1 + 0.08 * k;
+        shLRot = -1.25 * k * armA;
+        shRRot = 1.25 * k * armA;
+        thighLRot = 0.22 * k * legA;
+        thighRRot = -0.22 * k * legA;
+        shinLRot = -0.35 * k * legA;
+        shinRRot = 0.35 * k * legA;
+      } else {
+        const k = Math.sin(((phase - 0.72) / 0.28) * Math.PI);
+        jumpY = -0.10 * k;
+        sq = 1 - 0.08 * k;
+      }
+      hipDY = jumpY;
+      chestScaleY = sq;
+      chestScaleX = 1 / Math.sqrt(sq);
+      headRot = Math.sin(phase * Math.PI * 2) * 0.08 * headA;
+    } else if (motion === "scared") {
+      const sh = Math.sin(wt * 28.0);
+      hipDX = sh * 0.045;
+      hipDY = -0.05 + Math.abs(Math.sin(wt * 14.0)) * 0.03;
+      chestScaleY = 0.94 + Math.sin(wt * 18.0) * 0.025;
+      chestScaleX = 1.05;
+      chestRot = sh * 0.05;
+      headRot = sh * 0.09 * headA;
+      shLRot = (-0.85 + Math.sin(wt * 22.0) * 0.16) * armA;
+      shRRot = (0.85 - Math.sin(wt * 22.0) * 0.16) * armA;
+      thighLRot = 0.08;
+      thighRRot = -0.08;
+    } else if (motion === "bow") {
+      const k = (Math.sin(wt * 2.1 - Math.PI / 2) + 1) * 0.5;
+      hipDY = -0.06 * k;
+      chestRot = -0.24 * k * breathA;
+      headRot = -0.20 * k * headA;
+      shLRot = 0.12 * k * armA;
+      shRRot = -0.12 * k * armA;
+    }
+
+    // Solve Forward Kinematics in World Space
+    const out = {};
+    out.hip = { x: r.hip.x + hipDX, y: r.hip.y + hipDY };
+
+    // Spine -> Chest
+    const vChest = rotateVec(r.chest.x - r.hip.x, (r.chest.y - r.hip.y) * chestScaleY, hipRot);
+    out.chest = { x: out.hip.x + vChest.x, y: out.hip.y + vChest.y };
+
+    const upperRot = hipRot + chestRot;
+
+    // Chest -> Head
+    const vHead = rotateVec(r.head.x - r.chest.x, r.head.y - r.chest.y, upperRot);
+    out.head = { x: out.chest.x + vHead.x, y: out.chest.y + vHead.y };
+
+    // Chest -> Shoulders -> Hands
+    const vShL = rotateVec((r.shoulderL.x - r.chest.x) * chestScaleX, r.shoulderL.y - r.chest.y, upperRot);
+    out.shoulderL = { x: out.chest.x + vShL.x, y: out.chest.y + vShL.y };
+    const vHandL = rotateVec((r.handL.x - r.shoulderL.x) * armLStretch, (r.handL.y - r.shoulderL.y) * armLStretch, upperRot + shLRot);
+    out.handL = { x: out.shoulderL.x + vHandL.x, y: out.shoulderL.y + vHandL.y };
+
+    const vShR = rotateVec((r.shoulderR.x - r.chest.x) * chestScaleX, r.shoulderR.y - r.chest.y, upperRot);
+    out.shoulderR = { x: out.chest.x + vShR.x, y: out.chest.y + vShR.y };
+    const vHandR = rotateVec((r.handR.x - r.shoulderR.x) * armRStretch, (r.handR.y - r.shoulderR.y) * armRStretch, upperRot + shRRot);
+    out.handR = { x: out.shoulderR.x + vHandR.x, y: out.shoulderR.y + vHandR.y };
+
+    // Hip -> Knees -> Feet
+    const vKneeL = rotateVec(r.kneeL.x - r.hip.x, r.kneeL.y - r.hip.y, hipRot + thighLRot);
+    out.kneeL = { x: out.hip.x + vKneeL.x, y: out.hip.y + vKneeL.y };
+    const vFootL = rotateVec(r.footL.x - r.kneeL.x, r.footL.y - r.kneeL.y, hipRot + thighLRot + shinLRot);
+    out.footL = { x: out.kneeL.x + vFootL.x, y: out.kneeL.y + vFootL.y };
+
+    const vKneeR = rotateVec(r.kneeR.x - r.hip.x, r.kneeR.y - r.hip.y, hipRot + thighRRot);
+    out.kneeR = { x: out.hip.x + vKneeR.x, y: out.hip.y + vKneeR.y };
+    const vFootR = rotateVec(r.footR.x - r.kneeR.x, r.footR.y - r.kneeR.y, hipRot + thighRRot + shinRRot);
+    out.footR = { x: out.kneeR.x + vFootR.x, y: out.kneeR.y + vFootR.y };
+
+    animBonesWorld = out;
+
+    // Deform Character Grid Mesh via Capsule LBS
+    if (charGeo && restPos && skinWeights) {
+      const segT = SEGMENTS.map((seg) => {
+        const ra = r[seg.a];
+        const rb = r[seg.b];
+        const aa = out[seg.a];
+        const ab = out[seg.b];
+        const rAng = Math.atan2(rb.y - ra.y, rb.x - ra.x);
+        const aAng = Math.atan2(ab.y - aa.y, ab.x - aa.x);
+        let extraRot = 0;
+        let sx = 1.0, sy = 1.0;
+        if (seg.id === "head") extraRot = headRot;
+        if (seg.id === "spine") {
+          sx = chestScaleX;
+          sy = chestScaleY;
+        }
+        return {
+          ra, aa,
+          dAng: wrapAngle(aAng - rAng) + extraRot,
+          sx, sy
+        };
+      });
+
+      const pos = charGeo.attributes.position;
+      const count = pos.count;
+      for (let i = 0; i < count; i++) {
+        const rx = restPos[i * 2];
+        const ry = restPos[i * 2 + 1];
+        const wArr = skinWeights[i];
+        let fx = 0, fy = 0;
+        for (let s = 0; s < SEGMENTS.length; s++) {
+          const w = wArr[s];
+          if (w < 0.002) continue;
+          const st = segT[s];
+          const dx = (rx - st.ra.x) * st.sx;
+          const dy = (ry - st.ra.y) * st.sy;
+          const c = Math.cos(st.dAng);
+          const sn = Math.sin(st.dAng);
+          fx += w * (st.aa.x + dx * c - dy * sn);
+          fy += w * (st.aa.y + dx * sn + dy * c);
+        }
+        // Subtle head/arm depth lift for cleaner silhouette
+        const fz = (wArr[1] * 0.015) + ((wArr[2] + wArr[3]) * 0.008);
+        pos.setXYZ(i, fx, fy, fz);
+      }
+      pos.needsUpdate = true;
+    }
+
+    if (shadowMesh) {
+      const lift = Math.max(0, out.hip.y - r.hip.y);
+      const shScale = Math.max(0.45, 1.0 - lift * 0.55);
+      shadowMesh.position.x = out.hip.x * 0.7;
+      shadowMesh.scale.set(Math.max(0.65, planeW * 0.45) * shScale, 0.24 * shScale, 1);
+      shadowMesh.material.opacity = 0.28 * shScale;
+    }
+
+    return headRot + upperRot;
+  }
+
+  function drawOverlay(headTotalRot) {
+    const stage = document.getElementById("stage");
+    const w = stage.clientWidth || window.innerWidth;
+    const h = stage.clientHeight || window.innerHeight;
+    octx.clearRect(0, 0, w, h);
+
+    // 1. Anime Expression Overlays anchored to Head Bone
+    const exp = rigConfig.expression || "none";
+    if (exp !== "none" && animBonesWorld.head && !rigConfig.editPinsMode) {
+      const hp = worldToScreen(animBonesWorld.head.x, animBonesWorld.head.y, 0.02);
+      const t = animTime * ((rigConfig.tuning && rigConfig.tuning.speed) || 1.0);
+      octx.save();
+      octx.translate(hp.x, hp.y);
+      octx.rotate(-headTotalRot * 0.6);
+
+      if (exp === "sweat_drop") {
+        const dropY = -36 + ((t * 28) % 18);
+        octx.translate(44, dropY);
+        octx.fillStyle = "rgba(56, 189, 248, 0.92)";
+        octx.strokeStyle = "#0F172A";
+        octx.lineWidth = 2.5;
+        octx.beginPath();
+        octx.moveTo(0, -14);
+        octx.quadraticCurveTo(11, 2, 8, 11);
+        octx.arc(0, 9, 8, 0, Math.PI, false);
+        octx.quadraticCurveTo(-11, 2, 0, -14);
+        octx.fill();
+        octx.stroke();
+        octx.fillStyle = "#FFFFFF";
+        octx.beginPath();
+        octx.arc(-2.5, 4, 2.2, 0, Math.PI * 2);
+        octx.fill();
+      } else if (exp === "angry_vein") {
+        const pulse = 1 + Math.sin(t * 14) * 0.16;
+        octx.translate(38, -42);
+        octx.scale(pulse, pulse);
+        octx.strokeStyle = "#EF4444";
+        octx.lineWidth = 3.5;
+        octx.lineCap = "round";
+        for (let k = 0; k < 4; k++) {
+          octx.save();
+          octx.rotate((k * Math.PI) / 2);
+          octx.beginPath();
+          octx.moveTo(4, 4);
+          octx.quadraticCurveTo(8, 8, 4, 14);
+          octx.stroke();
+          octx.restore();
+        }
+      } else if (exp === "sparkle") {
+        for (let i = 0; i < 3; i++) {
+          const ang = t * 1.8 + i * 2.1;
+          const sx = Math.cos(ang) * (46 + i * 10);
+          const sy = -42 + Math.sin(ang * 1.3) * 18 - i * 8;
+          const sc = 7 + Math.sin(t * 5 + i) * 3;
+          octx.save();
+          octx.translate(sx, sy);
+          octx.fillStyle = i === 1 ? "#22D3EE" : "#FDE047";
+          octx.beginPath();
+          octx.moveTo(0, -sc);
+          octx.quadraticCurveTo(0, 0, sc, 0);
+          octx.quadraticCurveTo(0, 0, 0, sc);
+          octx.quadraticCurveTo(0, 0, -sc, 0);
+          octx.quadraticCurveTo(0, 0, 0, -sc);
+          octx.fill();
+          octx.restore();
+        }
+      } else if (exp === "heart") {
+        const bob = Math.sin(t * 4) * 6;
+        octx.translate(42, -46 + bob);
+        octx.fillStyle = "#EC4899";
+        octx.strokeStyle = "#FFF1F2";
+        octx.lineWidth = 2;
+        octx.beginPath();
+        octx.moveTo(0, 8);
+        octx.bezierCurveTo(-16, -4, -14, -20, 0, -10);
+        octx.bezierCurveTo(14, -20, 16, -4, 0, 8);
+        octx.fill();
+        octx.stroke();
+      } else if (exp === "music_notes") {
+        for (let i = 0; i < 2; i++) {
+          const ny = -44 - ((t * 24 + i * 18) % 34);
+          const nx = 38 + i * 18 + Math.sin(t * 4 + i) * 5;
+          octx.save();
+          octx.translate(nx, ny);
+          octx.fillStyle = i === 0 ? "#A78BFA" : "#34D399";
+          octx.font = "bold 22px sans-serif";
+          octx.fillText(i === 0 ? "♪" : "♫", 0, 0);
+          octx.restore();
+        }
+      }
+      octx.restore();
+    }
+
+    // 2. Interactive Skeleton Bone & Pin Overlay
+    if (!rigConfig.showBones && !rigConfig.editPinsMode) return;
+    const pts = {};
+    for (const id in animBonesWorld) {
+      pts[id] = worldToScreen(animBonesWorld[id].x, animBonesWorld[id].y, 0.03);
+    }
+
+    // Bone connecting lines
+    octx.lineCap = "round";
+    for (let i = 0; i < BONE_LINKS.length; i++) {
+      const pA = pts[BONE_LINKS[i][0]];
+      const pB = pts[BONE_LINKS[i][1]];
+      if (!pA || !pB) continue;
+      octx.strokeStyle = rigConfig.editPinsMode ? "rgba(34, 211, 238, 0.85)" : "rgba(139, 107, 255, 0.65)";
+      octx.lineWidth = rigConfig.editPinsMode ? 4 : 2.6;
+      octx.beginPath();
+      octx.moveTo(pA.x, pA.y);
+      octx.lineTo(pB.x, pB.y);
+      octx.stroke();
+    }
+
+    // Bone joint pins
+    for (const id in pts) {
+      const p = pts[id];
+      const isSelected = id === rigConfig.selectedBone;
+      const radius = rigConfig.editPinsMode ? (isSelected ? 10 : 7.5) : (isSelected ? 7 : 5);
+
+      if (isSelected) {
+        octx.fillStyle = "rgba(34, 211, 238, 0.28)";
+        octx.beginPath();
+        octx.arc(p.x, p.y, radius + 6, 0, Math.PI * 2);
+        octx.fill();
+      }
+
+      octx.fillStyle = isSelected ? "#22D3EE" : (rigConfig.editPinsMode ? "#F59E0B" : "#8B6BFF");
+      octx.strokeStyle = "#0B0A14";
+      octx.lineWidth = 2;
+      octx.beginPath();
+      octx.arc(p.x, p.y, radius, 0, Math.PI * 2);
+      octx.fill();
+      octx.stroke();
+
+      if (isSelected && rigConfig.editPinsMode) {
+        octx.fillStyle = "#F8FAFC";
+        octx.font = "600 11px sans-serif";
+        octx.fillText(id.toUpperCase(), p.x + 12, p.y + 4);
+      }
+    }
+  }
+
+  function setupPointerDrag() {
+    overlay.addEventListener("pointerdown", (ev) => {
+      if (!rigConfig.editPinsMode && !rigConfig.showBones) return;
+      const rect = overlay.getBoundingClientRect();
+      const sx = ev.clientX - rect.left;
+      const sy = ev.clientY - rect.top;
+
+      let bestId = null;
+      let bestDist = 34; // touch radius px
+      for (const id in animBonesWorld) {
+        const p = worldToScreen(animBonesWorld[id].x, animBonesWorld[id].y, 0.03);
+        const d = Math.hypot(p.x - sx, p.y - sy);
+        if (d < bestDist) {
+          bestDist = d;
+          bestId = id;
+        }
+      }
+
+      if (bestId) {
+        draggingBoneId = bestId;
+        rigConfig.selectedBone = bestId;
+        overlay.setPointerCapture(ev.pointerId);
+        if (window.RigBridge && window.RigBridge.onBoneSelected) {
+          window.RigBridge.onBoneSelected(bestId);
+        }
+        ev.preventDefault();
+      }
+    });
+
+    overlay.addEventListener("pointermove", (ev) => {
+      if (!draggingBoneId) return;
+      const rect = overlay.getBoundingClientRect();
+      const sx = ev.clientX - rect.left;
+      const sy = ev.clientY - rect.top;
+      const uv = screenToUv(sx, sy);
+      rigConfig.bones[draggingBoneId] = { u: uv.u, v: uv.v };
+      recomputeSkinWeights();
+      if (window.RigBridge && window.RigBridge.onBoneDragged) {
+        window.RigBridge.onBoneDragged(draggingBoneId, uv.u, uv.v);
+      }
+      renderFrame();
+      ev.preventDefault();
+    });
+
+    const endDrag = () => { draggingBoneId = null; };
+    overlay.addEventListener("pointerup", endDrag);
+    overlay.addEventListener("pointercancel", endDrag);
+  }
+
+  function applyBackdrop() {
+    if (!scene) return;
+    const mode = rigConfig.backdropMode || "studio_grid";
+    const hex = rigConfig.backdropHex || "#101222";
+    scene.background = new THREE.Color(hex);
+    document.body.style.background = hex;
+
+    if (gridGroup) gridGroup.visible = (mode === "studio_grid");
+    if (bgMesh) {
+      if (mode === "custom_image" && rigConfig.backdropUrl) {
+        bgMesh.visible = true;
+        if (rigConfig.backdropUrl !== activeBgUrl) {
+          activeBgUrl = rigConfig.backdropUrl;
+          new THREE.TextureLoader().load(activeBgUrl, (tex) => {
+            tex.encoding = THREE.sRGBEncoding;
+            bgMesh.material.map = tex;
+            bgMesh.material.needsUpdate = true;
+            if (tex.image && tex.image.width > 0) {
+              const asp = tex.image.width / tex.image.height;
+              bgMesh.scale.set(asp >= 1 ? asp : 1, asp < 1 ? 1 / asp : 1, 1);
+            }
+          });
+        }
+      } else {
+        bgMesh.visible = false;
+      }
+    }
+  }
+
+  function applyCharacterTexture(url, w, h) {
+    if (!url || url === activeTexUrl) return;
+    activeTexUrl = url;
+    const asp = (w > 0 && h > 0) ? (w / h) : 0.667;
+    rebuildCharacterGeometry(asp);
+
+    new THREE.TextureLoader().load(url, (tex) => {
+      tex.encoding = THREE.sRGBEncoding;
+      tex.minFilter = THREE.LinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      if (charMat) {
+        charMat.map = tex;
+        charMat.needsUpdate = true;
+      }
+      if (tex.image && tex.image.width > 0 && tex.image.height > 0) {
+        rebuildCharacterGeometry(tex.image.width / tex.image.height);
+      }
+      renderFrame();
+    });
+  }
+
+  function renderFrame() {
+    if (!renderer || !scene || !camera) return;
+    const t0 = performance.now();
+    const headTotalRot = computeAnimatedPose(animTime);
+    renderer.render(scene, camera);
+    drawOverlay(headTotalRot);
+    const cost = performance.now() - t0;
+    lastRenderMs = lastRenderMs * 0.8 + cost * 0.2;
+    fpsFrameCount++;
+    const now = performance.now();
+    if (now - fpsWindowStart >= 500) {
+      const fps = Math.max(1, Math.min(60, Math.round((fpsFrameCount * 1000) / (now - fpsWindowStart))));
+      if (window.RigBridge && window.RigBridge.onTelemetry) {
+        window.RigBridge.onTelemetry(fps, Number(lastRenderMs.toFixed(1)));
+      }
+      fpsWindowStart = now;
+      fpsFrameCount = 0;
+    }
+  }
+
+  function tick(now) {
+    const dt = Math.min(0.05, Math.max(0, (now - lastTime) / 1000));
+    lastTime = now;
+    if (playing && !rigConfig.editPinsMode) {
+      animTime += dt;
+    }
+    renderFrame();
+    rafId = requestAnimationFrame(tick);
+  }
+
+  // Expose API to Kotlin
+  window.RigEngine = {
+    applyConfig(jsonStr) {
+      if (!ensureRenderer()) return;
+      const cfg = typeof jsonStr === "string" ? JSON.parse(jsonStr) : jsonStr;
+      const bonesMap = {};
+      if (Array.isArray(cfg.bones)) {
+        cfg.bones.forEach((b) => {
+          bonesMap[b.id] = { u: Number(b.u), v: Number(b.v) };
+        });
+      }
+      const prevFlex = (rigConfig.tuning && rigConfig.tuning.meshFlexibility) || 0.8;
+      rigConfig = {
+        ...rigConfig,
+        ...cfg,
+        bones: bonesMap
+      };
+      applyBackdrop();
+      if (cfg.characterUrl && cfg.characterUrl !== activeTexUrl) {
+        applyCharacterTexture(cfg.characterUrl, cfg.imageWidth, cfg.imageHeight);
+      } else {
+        const newFlex = (rigConfig.tuning && rigConfig.tuning.meshFlexibility) || 0.8;
+        if (Math.abs(newFlex - prevFlex) > 0.005 || !skinWeights) {
+          recomputeSkinWeights();
+        } else {
+          recomputeSkinWeights();
+        }
+      }
+      renderFrame();
+    },
+
+    setPlaying(isPlaying) {
+      playing = !!isPlaying;
+      lastTime = performance.now();
+      renderFrame();
+    },
+
+    rasterizeSvg(requestId, svgBase64, maxDim) {
+      try {
+        const binStr = atob(svgBase64);
+        const bytes = new Uint8Array(binStr.length);
+        for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
+        const blob = new Blob([bytes], { type: "image/svg+xml;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const img = new Image();
+        img.onload = function () {
+          try {
+            let w = img.naturalWidth || img.width || 512;
+            let h = img.naturalHeight || img.height || 512;
+            const limit = Math.max(128, Math.min(2048, Number(maxDim) || 1024));
+            const maxSide = Math.max(w, h);
+            if (maxSide > limit) {
+              const r = limit / maxSide;
+              w = Math.max(1, Math.round(w * r));
+              h = Math.max(1, Math.round(h * r));
+            }
+            const c = document.createElement("canvas");
+            c.width = w;
+            c.height = h;
+            const ctx = c.getContext("2d");
+            ctx.clearRect(0, 0, w, h);
+            ctx.drawImage(img, 0, 0, w, h);
+            URL.revokeObjectURL(url);
+            const dataUrl = c.toDataURL("image/png");
+            const b64 = dataUrl.split(",")[1] || "";
+            window.RigBridge && window.RigBridge.onSvgRasterized(requestId, b64, "");
+          } catch (e) {
+            URL.revokeObjectURL(url);
+            window.RigBridge && window.RigBridge.onSvgRasterized(requestId, "", e.message || "SVG error");
+          }
+        };
+        img.onerror = function () {
+          URL.revokeObjectURL(url);
+          window.RigBridge && window.RigBridge.onSvgRasterized(requestId, "", "Gagal memuat SVG.");
+        };
+        img.src = url;
+      } catch (e) {
+        window.RigBridge && window.RigBridge.onSvgRasterized(requestId, "", e.message || "SVG parse error");
+      }
+    }
+  };
+
+  ensureRenderer();
+  rafId = requestAnimationFrame(tick);
+  if (window.RigBridge && window.RigBridge.onEngineReady) {
+    window.RigBridge.onEngineReady();
+  }
+})();
+</script>
+</body>
+</html>

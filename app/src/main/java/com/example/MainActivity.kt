@@ -1,11 +1,6 @@
 package com.example
 
-import android.Manifest
 import android.app.Activity
-import android.content.Intent
-import android.content.pm.PackageManager
-import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -24,20 +19,16 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -68,34 +59,22 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.render.AnimationSourceType
-import com.example.ui.AssetsScreen
-import com.example.ui.BottomNavTab
-import com.example.ui.CreateScreen
-import com.example.ui.ExportScreen
-import com.example.ui.NodesScreen
-import com.example.ui.ProjectsScreen
-import com.example.ui.SettingsScreen
-import com.example.ui.StudioViewModel
-import com.example.ui.TopStudioTab
-import com.example.ui.ToonBottomBar
-import com.example.ui.ToonStudioHeader
-import com.example.ui.ToonTopModeTabs
+import com.example.rig.RigControlSection
+import com.example.rig.RigStudioScreen
+import com.example.rig.RigTopBar
+import com.example.rig.RigViewModel
 import com.example.ui.theme.GhibliStudioTheme
 import com.example.ui.theme.ToonBg
 import com.example.ui.theme.ToonCyan
-import com.example.ui.theme.ToonEmerald
 import com.example.ui.theme.ToonOutline
 import com.example.ui.theme.ToonPrimaryLight
-import com.example.ui.theme.ToonSurface
 import com.example.ui.theme.ToonSurfaceVariant
 import com.example.ui.theme.ToonText
 import com.example.ui.theme.ToonTextMuted
 
 class MainActivity : ComponentActivity() {
-  private val viewModel: StudioViewModel by viewModels()
+  private val viewModel: RigViewModel by viewModels()
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -105,7 +84,7 @@ class MainActivity : ComponentActivity() {
     )
     setContent {
       GhibliStudioTheme {
-        ToonForgeApp(viewModel = viewModel)
+        RigLabApp(viewModel = viewModel)
       }
     }
   }
@@ -121,117 +100,58 @@ class MainActivity : ComponentActivity() {
   }
 }
 
+private enum class RigImportTarget(val title: String) {
+  CHARACTER("Impor Karakter (SVG / PNG / JPG)"),
+  BACKDROP("Impor Latar Belakang (SVG / PNG / JPG)"),
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ToonForgeApp(viewModel: StudioViewModel) {
+private fun RigLabApp(viewModel: RigViewModel) {
   val context = LocalContext.current
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   val engineReady by viewModel.engineReady.collectAsStateWithLifecycle()
-  val sceneStatus by viewModel.sceneStatus.collectAsStateWithLifecycle()
-  val renderPhase by viewModel.renderPhase.collectAsStateWithLifecycle()
-  val previewTimeSec by viewModel.previewTimeSec.collectAsStateWithLifecycle()
   val telemetry by viewModel.telemetry.collectAsStateWithLifecycle()
 
   val snackbarHostState = remember { SnackbarHostState() }
-  var pendingExportVideoUri by remember { mutableStateOf<Uri?>(null) }
+  var activeImportTarget by remember { mutableStateOf<RigImportTarget?>(null) }
+  var pendingPickerTarget by remember { mutableStateOf<RigImportTarget?>(null) }
 
-  BackHandler(enabled = uiState.bottomTab != BottomNavTab.CREATE || uiState.topTab != TopStudioTab.CREATE) {
-    if (uiState.bottomTab != BottomNavTab.CREATE) {
-      viewModel.selectBottomTab(BottomNavTab.CREATE)
-    } else {
-      viewModel.selectTopTab(TopStudioTab.CREATE)
-    }
+  BackHandler(enabled = uiState.activeSection != RigControlSection.MOTION) {
+    viewModel.selectSection(RigControlSection.MOTION)
   }
 
-  var notificationsGranted by remember {
-    mutableStateOf(
-      Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
-        PackageManager.PERMISSION_GRANTED,
-    )
-  }
-
-  val notifPermissionLauncher = rememberLauncherForActivityResult(
-    contract = ActivityResultContracts.RequestPermission(),
-  ) { granted ->
-    notificationsGranted = granted
-  }
-
-  var sheetImageTarget by remember { mutableStateOf<ImageImportTarget?>(null) }
-  var pendingPickerTarget by remember { mutableStateOf<ImageImportTarget?>(null) }
-
-  val handlePickedImageUri: (Uri, ImageImportTarget?) -> Unit = { uri, target ->
-    when (target) {
-      ImageImportTarget.CHARACTER_ASSET -> viewModel.importPngFromUri(uri, asBackground = false)
-      ImageImportTarget.BACKGROUND_ASSET -> viewModel.importPngFromUri(uri, asBackground = true)
-      ImageImportTarget.SCENE_REF -> viewModel.attachSceneRefImage(uri)
-      ImageImportTarget.ASSET_REF -> viewModel.attachAssetRefImage(uri)
-      null -> Unit
-    }
-  }
-
-  val openImageGalleryLauncher = rememberLauncherForActivityResult(
+  val openGalleryLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.PickVisualMedia(),
   ) { uri ->
     val target = pendingPickerTarget
     pendingPickerTarget = null
-    if (uri != null) handlePickedImageUri(uri, target)
+    if (uri != null) {
+      when (target) {
+        RigImportTarget.CHARACTER -> viewModel.importCharacterFromUri(uri)
+        RigImportTarget.BACKDROP -> viewModel.importBackdropFromUri(uri)
+        null -> Unit
+      }
+    }
   }
 
-  val openImageDocumentLauncher = rememberLauncherForActivityResult(
+  val openDocumentLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.OpenDocument(),
   ) { uri ->
     val target = pendingPickerTarget
     pendingPickerTarget = null
-    if (uri != null) handlePickedImageUri(uri, target)
-  }
-
-  val importAnyFileLauncher = rememberLauncherForActivityResult(
-    contract = ActivityResultContracts.OpenDocument(),
-  ) { uri -> uri?.let { viewModel.importAnyFileFromUri(it) } }
-
-  val importRenderFileLauncher = rememberLauncherForActivityResult(
-    contract = ActivityResultContracts.OpenDocument(),
-  ) { uri -> uri?.let { viewModel.importAnyFileFromUri(it, stayOnRenderTab = true) } }
-
-  val importLottieLauncher = rememberLauncherForActivityResult(
-    contract = ActivityResultContracts.OpenDocument(),
-  ) { uri -> uri?.let { viewModel.importLottieFromUri(it) } }
-
-  val importAudioLauncher = rememberLauncherForActivityResult(
-    contract = ActivityResultContracts.OpenDocument(),
-  ) { uri -> uri?.let { viewModel.importAudioFromUri(it) } }
-
-  val exportToonProjLauncher = rememberLauncherForActivityResult(
-    contract = ActivityResultContracts.CreateDocument("application/octet-stream"),
-  ) { uri -> uri?.let { viewModel.exportCurrentToonProjToUri(it) } }
-
-  val exportJsonLauncher = rememberLauncherForActivityResult(
-    contract = ActivityResultContracts.CreateDocument("application/json"),
-  ) { uri -> uri?.let { viewModel.exportActiveJsonToUri(it) } }
-
-  val saveVideoAsLauncher = rememberLauncherForActivityResult(
-    contract = ActivityResultContracts.CreateDocument("video/mp4"),
-  ) { destUri ->
-    val src = pendingExportVideoUri
-    if (destUri != null && src != null) {
-      viewModel.exportCompletedVideoToUri(src, destUri)
+    if (uri != null) {
+      when (target) {
+        RigImportTarget.CHARACTER -> viewModel.importCharacterFromUri(uri)
+        RigImportTarget.BACKDROP -> viewModel.importBackdropFromUri(uri)
+        null -> Unit
+      }
     }
-    pendingExportVideoUri = null
-  }
-
-  val launchExportToonProj = {
-    val slug = uiState.sceneSpec.title
-      .trim()
-      .lowercase()
-      .replace(Regex("[^a-z0-9]+"), "_")
-      .trim('_')
-      .ifBlank { "project" }
-    exportToonProjLauncher.launch("$slug.toonproj")
   }
 
   val activity = context as? Activity
-  DisposableEffect(uiState.isPreviewPlaying, activity) {
-    if (uiState.isPreviewPlaying) {
+  DisposableEffect(uiState.isPlaying, activity) {
+    if (uiState.isPlaying) {
       activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     } else {
       activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -244,7 +164,7 @@ private fun ToonForgeApp(viewModel: StudioViewModel) {
   LaunchedEffect(uiState.toastMessage) {
     val msg = uiState.toastMessage ?: return@LaunchedEffect
     snackbarHostState.showSnackbar(msg)
-    viewModel.clearMessage()
+    viewModel.clearToast()
   }
 
   Scaffold(
@@ -257,46 +177,12 @@ private fun ToonForgeApp(viewModel: StudioViewModel) {
           .background(ToonBg)
           .windowInsetsPadding(WindowInsets.statusBars),
       ) {
-        ToonStudioHeader(
-          isCloudSaved = uiState.isCloudSaved,
-          sourceType = uiState.sourceType,
-          sceneStatus = sceneStatus,
-          onSaveCloudClick = { viewModel.saveCurrentProject(uiState.sceneSpec.title) },
-          onShowStatusInfo = { viewModel.showMessage(sceneStatus) },
-          onOpenImportTab = { viewModel.selectTopTab(TopStudioTab.NODES) },
-          onExportToonProj = launchExportToonProj,
-          onExportJson = {
-            val fname = when (uiState.sourceType) {
-              AnimationSourceType.LOTTIE -> "animasi_lottie.json"
-              AnimationSourceType.THREEJS_SCRIPT -> "ghibli_scene.js"
-              AnimationSourceType.THREEJS_2D -> "toonforge_scene.json"
-            }
-            exportJsonLauncher.launch(fname)
-          },
-          onToggleSourceType = {
-            val next = when (uiState.sourceType) {
-              AnimationSourceType.THREEJS_2D -> AnimationSourceType.THREEJS_SCRIPT
-              AnimationSourceType.THREEJS_SCRIPT -> AnimationSourceType.LOTTIE
-              AnimationSourceType.LOTTIE -> AnimationSourceType.THREEJS_2D
-            }
-            viewModel.setSourceType(next)
-          },
-          onResetScene = { viewModel.resetToDefaultScene() },
+        RigTopBar(
+          onImportCharacter = { activeImportTarget = RigImportTarget.CHARACTER },
+          onToggleBones = { viewModel.toggleShowBones() },
+          showBones = uiState.config.showBones,
         )
-
-        if (uiState.bottomTab == BottomNavTab.CREATE) {
-          ToonTopModeTabs(
-            selectedTab = uiState.topTab,
-            onSelectTab = { viewModel.selectTopTab(it) },
-          )
-        }
       }
-    },
-    bottomBar = {
-      ToonBottomBar(
-        selectedTab = uiState.bottomTab,
-        onSelectTab = { viewModel.selectBottomTab(it) },
-      )
     },
   ) { innerPadding ->
     Box(
@@ -304,277 +190,94 @@ private fun ToonForgeApp(viewModel: StudioViewModel) {
         .fillMaxSize()
         .padding(innerPadding),
     ) {
-      when (uiState.bottomTab) {
-        BottomNavTab.PROJECTS -> ProjectsScreen(
-          uiState = uiState,
-          onCreateNewProject = { title, mode -> viewModel.createNewProject(title, mode) },
-          onSaveProject = { viewModel.saveCurrentProject(it) },
-          onLoadProject = { viewModel.loadProject(it) },
-          onDeleteProject = { viewModel.deleteProject(it) },
-          onImportToonProj = { importAnyFileLauncher.launch(arrayOf("*/*")) },
-          onExportToonProj = launchExportToonProj,
-        )
-        BottomNavTab.ASSETS -> AssetsScreen(
-          uiState = uiState,
-          onSelectFilter = { viewModel.selectAssetFilter(it) },
-          onSelectAsset = { asset ->
-            viewModel.applyAsset(asset)
-            viewModel.selectBottomTab(BottomNavTab.CREATE)
-          },
-          onDeleteAsset = { viewModel.deleteUserAsset(it) },
-          onOpenImportTab = { viewModel.selectTopTab(TopStudioTab.NODES) },
-          onSelectGenCategory = { viewModel.selectAssetGenCategory(it) },
-          onToggleAssetOriginalMode = { viewModel.setAssetUseOriginalImage(it) },
-          onGenNameChange = { viewModel.updateAssetGenName(it) },
-          onGenPromptChange = { viewModel.updateAssetGenPrompt(it) },
-          onAttachRefImage = {
-            sheetImageTarget = ImageImportTarget.ASSET_REF
-          },
-          onClearRefImage = { viewModel.clearAssetRefImage() },
-          onGenerateAiAsset = { viewModel.generateCustomAssetWithAi() },
-          onImportCharacterPng = {
-            sheetImageTarget = ImageImportTarget.CHARACTER_ASSET
-          },
-          onImportBackgroundPng = {
-            sheetImageTarget = ImageImportTarget.BACKGROUND_ASSET
-          },
-        )
-        BottomNavTab.EXPORT -> ExportScreen(
-          uiState = uiState,
-          renderPhase = renderPhase,
-          onStartRender = {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notificationsGranted) {
-              notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-            }
-            viewModel.startBackgroundRender()
-          },
-          onCancelRender = { viewModel.cancelBackgroundRender() },
-          onDismissResult = { viewModel.dismissRenderResult() },
-          onPlayVideo = { uri ->
-            val intent = Intent(Intent.ACTION_VIEW).apply {
-              setDataAndType(uri, "video/*")
-              addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            runCatching { context.startActivity(intent) }
-              .onFailure { viewModel.showMessage("No video player app available.") }
-          },
-          onShareVideo = { uri, name ->
-            val share = Intent(Intent.ACTION_SEND).apply {
-              type = "video/*"
-              putExtra(Intent.EXTRA_STREAM, uri)
-              putExtra(Intent.EXTRA_SUBJECT, name)
-              addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            context.startActivity(Intent.createChooser(share, "Share Rendered Video"))
-          },
-          onSaveVideoAs = { uri, name ->
-            pendingExportVideoUri = uri
-            saveVideoAsLauncher.launch(name)
-          },
-          onSaveToMovies = { uri, name -> viewModel.saveVideoToMovies(uri, name) },
-          onImportAudio = { importAudioLauncher.launch(arrayOf("audio/*")) },
-          onClearAudio = { viewModel.clearAudio() },
-          onImportFileForRender = { importRenderFileLauncher.launch(arrayOf("*/*")) },
-          onExportToonProj = launchExportToonProj,
-          onExportJson = {
-            val fname = when (uiState.sourceType) {
-              AnimationSourceType.LOTTIE -> "animasi_lottie.json"
-              AnimationSourceType.THREEJS_SCRIPT -> "ghibli_scene.js"
-              AnimationSourceType.THREEJS_2D -> "toonforge_scene.json"
-            }
-            exportJsonLauncher.launch(fname)
-          },
-          onSelectSourceType = { viewModel.setSourceType(it) },
-          onSelectResolution = { viewModel.setResolution(it) },
-          onSelectFps = { viewModel.setFps(it) },
-          onSelectRenderMode = { viewModel.setRenderMode(it) },
-          onSelectSsaa = { viewModel.setSsaa(it) },
-          onDurationChanged = { viewModel.setDurationText(it) },
-          onDurationCommit = { viewModel.commitDurationAndRun() },
-          onSelectLottieBg = { viewModel.setLottieBg(it) },
-        )
-        BottomNavTab.CREATE -> when (uiState.topTab) {
-          TopStudioTab.CREATE -> CreateScreen(
-            uiState = uiState,
-            engineReady = engineReady,
-            sceneStatus = sceneStatus,
-            previewTimeSec = previewTimeSec,
-            telemetry = telemetry,
-            onAttachPreview = { container, ctx -> viewModel.attachPreviewContainer(container, ctx) },
-            onPromptChange = { viewModel.updatePrompt(it) },
-            onEnhancePrompt = { viewModel.enhancePromptWithAi() },
-            onSelectStyle = { viewModel.selectStyle(it) },
-            onSelectMotion = { viewModel.selectMotion(it) },
-            onGenerateAnimation = { viewModel.generateAnimationWithAi() },
-            onOpenNodesTab = { viewModel.selectTopTab(TopStudioTab.NODES) },
-            onSaveAsset = { viewModel.saveCurrentAssetSnapshot() },
-            onSeeAllAssets = { viewModel.selectBottomTab(BottomNavTab.ASSETS) },
-            onSelectAsset = { viewModel.applyAsset(it) },
-            onTogglePlay = { viewModel.togglePreview() },
-            onSeekTime = { viewModel.seekPreview(it) },
-            onCycleCamera = { viewModel.cycleCameraMode() },
-            onToggleSyncAudio = { viewModel.setSyncPreviewAudio(!uiState.audioConfig.syncPreviewAudio) },
-            onEditDuration = { txt ->
-              viewModel.setDurationText(txt)
-              viewModel.commitDurationAndRun()
-            },
-            onAddKeyframe = { viewModel.addKeyframeAtPlayhead() },
-            onZoomTimeline = { viewModel.adjustTimelineZoom(it) },
-            onToggleSnap = { viewModel.toggleTimelineSnap() },
-            onImportAudio = { importAudioLauncher.launch(arrayOf("audio/*")) },
-            onImportLottie = { importLottieLauncher.launch(arrayOf("application/json", "text/*", "*/*")) },
-            onSynthesizeTts = { viewModel.synthesizeTtsToTimeline() },
-            onUpdateTtsText = { viewModel.updateTtsSpeechParams(text = it) },
-            onAttachSceneRefImage = {
-              sheetImageTarget = ImageImportTarget.SCENE_REF
-            },
-            onClearSceneRefImage = { viewModel.clearSceneRefImage() },
-          )
-          TopStudioTab.NODES -> NodesScreen(
-            uiState = uiState,
-            onImportAnyFile = { importAnyFileLauncher.launch(arrayOf("*/*")) },
-            onImportCharacterPng = {
-              sheetImageTarget = ImageImportTarget.CHARACTER_ASSET
-            },
-            onImportBackgroundPng = {
-              sheetImageTarget = ImageImportTarget.BACKGROUND_ASSET
-            },
-            onImportLottie = { importLottieLauncher.launch(arrayOf("application/json", "text/*", "*/*")) },
-            onImportAudio = { importAudioLauncher.launch(arrayOf("audio/*")) },
-            onExportToonProj = launchExportToonProj,
-            onSelectSourceType = { viewModel.setSourceType(it) },
-            onScriptChange = { viewModel.updateThreeJsScript(it) },
-            onRunScript = { viewModel.runThreeJsScript(it) },
-            onLoadGhibliPreset = { viewModel.loadGhibliDefaultPreset() },
-            onInsertSnippet = { viewModel.insertSnippetIntoScript(it) },
-            onUpdateNodeGraph = { viewModel.updateNodeGraph(it) },
-            onPreviewInCreate = { viewModel.selectTopTab(TopStudioTab.CREATE) },
-          )
-          TopStudioTab.SETTINGS -> SettingsScreen(
-            uiState = uiState,
-            onSaveGeminiSettings = { key, model -> viewModel.updateGeminiSettings(key, model) },
-            onSelectSourceType = { viewModel.setSourceType(it) },
-            onSelectResolution = { viewModel.setResolution(it) },
-            onSelectFps = { viewModel.setFps(it) },
-            onSelectSsaa = { viewModel.setSsaa(it) },
-            onDurationChanged = { viewModel.setDurationText(it) },
-            onDurationCommit = { viewModel.commitDurationAndRun() },
-            onSelectRenderMode = { viewModel.setRenderMode(it) },
-            onSelectBatchSize = { viewModel.setBatchSize(it) },
-            onSelectLottieBg = { viewModel.setLottieBg(it) },
-            onRefreshVoices = { viewModel.refreshSystemVoices() },
-            onSelectSystemVoice = { viewModel.selectSystemVoice(it) },
-            onUpdateTtsParams = { text, pitch, rate -> viewModel.updateTtsSpeechParams(text, pitch, rate) },
-            onSynthesizeTts = { viewModel.synthesizeTtsToTimeline() },
-          )
-        }
-      }
-    }
-
-    sheetImageTarget?.let { activeTarget ->
-      ImageImportSourceBottomSheet(
-        target = activeTarget,
-        onDismiss = { sheetImageTarget = null },
-        onPickFileExplorer = {
-          pendingPickerTarget = activeTarget
-          sheetImageTarget = null
-          openImageDocumentLauncher.launch(arrayOf("*/*"))
-        },
-        onPickGallery = {
-          pendingPickerTarget = activeTarget
-          sheetImageTarget = null
-          openImageGalleryLauncher.launch(
-            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-          )
-        },
-        onPickStudioFile = {
-          sheetImageTarget = null
-          importAnyFileLauncher.launch(arrayOf("*/*"))
-        },
+      RigStudioScreen(
+        uiState = uiState,
+        engineReady = engineReady,
+        telemetry = telemetry,
+        onAttachPreview = { container, ctx -> viewModel.attachPreviewContainer(container, ctx) },
+        onTogglePlay = { viewModel.togglePlay() },
+        onToggleShowBones = { viewModel.toggleShowBones() },
+        onToggleEditPinsMode = { viewModel.toggleEditPinsMode() },
+        onSelectSection = { viewModel.selectSection(it) },
+        onSelectMotion = { viewModel.selectMotion(it) },
+        onSelectExpression = { viewModel.selectExpression(it) },
+        onUpdateTuning = { viewModel.updateTuning(it) },
+        onSelectBone = { viewModel.selectBone(it) },
+        onUpdateBonePos = { u, v -> viewModel.updateSelectedBonePosition(u, v) },
+        onAutoDetectBones = { viewModel.autoDetectBonesFromActiveCharacter() },
+        onResetBones = { viewModel.resetBonesToDefault() },
+        onImportCharacter = { activeImportTarget = RigImportTarget.CHARACTER },
+        onImportBackdrop = { activeImportTarget = RigImportTarget.BACKDROP },
+        onLoadStarterHero = { viewModel.loadStarterHeroPreset() },
+        onLoadStarterMascot = { viewModel.loadStarterMascotPreset() },
+        onReprocessCutout = { mode, thresh -> viewModel.reprocessCutout(mode, thresh) },
+        onSelectBackdrop = { viewModel.selectBackdrop(it) },
       )
     }
-  }
-}
 
-private enum class ImageImportTarget(val title: String, val allowStudioFile: Boolean) {
-  CHARACTER_ASSET("Impor Karakter (SVG / PNG / JPG)", true),
-  BACKGROUND_ASSET("Impor Background (SVG / PNG / JPG)", true),
-  SCENE_REF("Gambar Referensi AI Prompt (SVG / PNG / JPG)", false),
-  ASSET_REF("Gambar Referensi Aset AI (SVG / PNG / JPG)", false),
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun ImageImportSourceBottomSheet(
-  target: ImageImportTarget,
-  onDismiss: () -> Unit,
-  onPickFileExplorer: () -> Unit,
-  onPickGallery: () -> Unit,
-  onPickStudioFile: () -> Unit,
-) {
-  ModalBottomSheet(
-    onDismissRequest = onDismiss,
-    containerColor = ToonSurfaceVariant,
-    contentColor = ToonText,
-  ) {
-    Column(
-      modifier = Modifier
-        .fillMaxWidth()
-        .windowInsetsPadding(WindowInsets.navigationBars)
-        .padding(horizontal = 20.dp)
-        .padding(bottom = 22.dp),
-      verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-      Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(
-          text = target.title,
-          color = ToonText,
-          style = MaterialTheme.typography.titleMedium,
-          fontWeight = FontWeight.SemiBold,
-        )
-        Text(
-          text = "Pilih Jelajah File untuk membuka folder & file .svg, atau Foto & Galeri.",
-          color = ToonTextMuted,
-          fontSize = 12.sp,
-        )
-      }
-
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-        verticalAlignment = Alignment.Top,
+    activeImportTarget?.let { target ->
+      ModalBottomSheet(
+        onDismissRequest = { activeImportTarget = null },
+        containerColor = ToonSurfaceVariant,
+        contentColor = ToonText,
       ) {
-        ImportSourceTile(
-          icon = Icons.Filled.FolderOpen,
-          iconTint = ToonCyan,
-          tileBg = Color(0xFF163547),
-          title = "Jelajah File",
-          subtitle = "SVG / PNG / JPG",
-          testTag = "btn_sheet_file_explorer",
-          onClick = onPickFileExplorer,
-          modifier = Modifier.weight(1f),
-        )
-        ImportSourceTile(
-          icon = Icons.Filled.PhotoLibrary,
-          iconTint = ToonPrimaryLight,
-          tileBg = Color(0xFF281F54),
-          title = "Foto & Galeri",
-          subtitle = "Gambar HP",
-          testTag = "btn_sheet_gallery",
-          onClick = onPickGallery,
-          modifier = Modifier.weight(1f),
-        )
-        if (target.allowStudioFile) {
-          ImportSourceTile(
-            icon = Icons.Filled.Description,
-            iconTint = ToonEmerald,
-            tileBg = Color(0xFF12382B),
-            title = "File Studio",
-            subtitle = ".toonproj / .js",
-            testTag = "btn_sheet_studio_file",
-            onClick = onPickStudioFile,
-            modifier = Modifier.weight(1f),
-          )
+        Column(
+          modifier = Modifier
+            .fillMaxWidth()
+            .windowInsetsPadding(WindowInsets.navigationBars)
+            .padding(horizontal = 20.dp)
+            .padding(bottom = 22.dp),
+          verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+          Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+              text = target.title,
+              color = ToonText,
+              style = MaterialTheme.typography.titleMedium,
+              fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+              text = "Pilih Jelajah File untuk folder & file .svg, atau Foto & Galeri.",
+              color = ToonTextMuted,
+              fontSize = 12.sp,
+            )
+          }
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+          ) {
+            ImportTile(
+              icon = Icons.Filled.FolderOpen,
+              iconTint = ToonCyan,
+              tileBg = Color(0xFF163547),
+              title = "Jelajah File",
+              subtitle = "SVG / PNG / JPG",
+              testTag = "btn_rig_file_explorer",
+              onClick = {
+                pendingPickerTarget = target
+                activeImportTarget = null
+                openDocumentLauncher.launch(arrayOf("*/*"))
+              },
+              modifier = Modifier.weight(1f),
+            )
+            ImportTile(
+              icon = Icons.Filled.PhotoLibrary,
+              iconTint = ToonPrimaryLight,
+              tileBg = Color(0xFF281F54),
+              title = "Foto & Galeri",
+              subtitle = "Gambar HP",
+              testTag = "btn_rig_gallery",
+              onClick = {
+                pendingPickerTarget = target
+                activeImportTarget = null
+                openGalleryLauncher.launch(
+                  PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                )
+              },
+              modifier = Modifier.weight(1f),
+            )
+          }
         }
       }
     }
@@ -582,7 +285,7 @@ private fun ImageImportSourceBottomSheet(
 }
 
 @Composable
-private fun ImportSourceTile(
+private fun ImportTile(
   icon: ImageVector,
   iconTint: Color,
   tileBg: Color,
@@ -608,26 +311,10 @@ private fun ImportSourceTile(
       modifier = Modifier.size(64.dp),
     ) {
       Box(contentAlignment = Alignment.Center) {
-        Icon(
-          imageVector = icon,
-          contentDescription = title,
-          tint = iconTint,
-          modifier = Modifier.size(28.dp),
-        )
+        Icon(icon, contentDescription = title, tint = iconTint, modifier = Modifier.size(28.dp))
       }
     }
-    Text(
-      text = title,
-      color = ToonText,
-      fontSize = 12.sp,
-      fontWeight = FontWeight.Medium,
-      textAlign = TextAlign.Center,
-    )
-    Text(
-      text = subtitle,
-      color = ToonTextMuted,
-      fontSize = 10.sp,
-      textAlign = TextAlign.Center,
-    )
+    Text(title, color = ToonText, fontSize = 12.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
+    Text(subtitle, color = ToonTextMuted, fontSize = 10.sp, textAlign = TextAlign.Center)
   }
 }
