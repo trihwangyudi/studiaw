@@ -8,6 +8,8 @@ import com.example.render.PendingRenderJob
 import com.example.render.RenderForegroundService
 import com.example.render.RenderPhase
 import com.example.render.ScriptRepository
+import com.example.render.ToonSceneSpec
+import com.example.tts.WavAudioUtils
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -21,12 +23,17 @@ import org.robolectric.annotation.Config
 class ExampleRobolectricTest {
 
   @Test
-  fun `app name and default scene assets load cleanly`() {
+  fun `app name starter assets and default lottie load cleanly`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     assertEquals("studiaw inc", context.getString(R.string.app_name))
     val repo = ScriptRepository(context)
-    val defaultScene = repo.loadDefaultScene()
-    assertTrue(defaultScene.contains("GhibliEngine"))
+    val starter = repo.starterAssets()
+    assertTrue(starter.any { it.name == "Creature_01" })
+    assertTrue(starter.any { it.name == "Forest_BG" })
+    assertTrue(starter.any { it.name == "Sparkle_FX" })
+    assertTrue(starter.any { it.name == "Roh_Putih.lottie" })
+    val defaultLottie = repo.loadDefaultLottie()
+    assertTrue(defaultLottie.contains("\"layers\""))
   }
 
   @Test
@@ -34,8 +41,7 @@ class ExampleRobolectricTest {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val host = EngineHost.get(context)
     host.pendingRenderJob = PendingRenderJob(
-      code = "return (t, i) => {};",
-      extCode = "",
+      code = ToonSceneSpec().toJsonString(),
       width = 1280,
       height = 720,
       ssaa = 1.0f,
@@ -64,34 +70,17 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `audio post processor preserves duration and writes valid wav`() {
+  fun `wav audio utils writes valid riff wav and extracts waveform`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val sampleRate = 22050
     val sine = FloatArray(sampleRate) { idx ->
-      kotlin.math.sin(2.0 * kotlin.math.PI * 220.0 * idx / sampleRate).toFloat() * 0.4f
+      kotlin.math.sin(2.0 * kotlin.math.PI * 220.0 * idx / sampleRate).toFloat() * 0.45f
     }
-    val shiftedNoTail = com.example.tts.AudioPostProcessor.processLine(
-      rawSamples = sine,
-      sampleRate = sampleRate,
-      pitchFactor = 1.25f,
-      eqPreset = com.example.tts.EqPreset.WARM,
-      reverbAmount = 0.0f,
-    )
-    assertEquals(sine.size, shiftedNoTail.size)
 
-    val shifted = com.example.tts.AudioPostProcessor.processLine(
-      rawSamples = sine,
-      sampleRate = sampleRate,
-      pitchFactor = 1.25f,
-      eqPreset = com.example.tts.EqPreset.WARM,
-      reverbAmount = 0.25f,
-    )
-    assertEquals(sine.size + (sampleRate * 0.35f).toInt(), shifted.size)
-
-    val wavFile = java.io.File(context.cacheDir, "test_tts_out.wav")
-    com.example.tts.AudioPostProcessor.writeWavFile(shifted, sampleRate, wavFile)
+    val wavFile = java.io.File(context.cacheDir, "test_toonforge_out.wav")
+    WavAudioUtils.writeWavFile(sine, sampleRate, wavFile)
     val bytes = wavFile.readBytes()
-    assertTrue(bytes.size == 44 + shifted.size * 2)
+    assertEquals(44 + sine.size * 2, bytes.size)
     assertEquals('R', bytes[0].toInt().toChar())
     assertEquals('I', bytes[1].toInt().toChar())
     assertEquals('F', bytes[2].toInt().toChar())
@@ -100,6 +89,9 @@ class ExampleRobolectricTest {
     assertEquals('A', bytes[9].toInt().toChar())
     assertEquals('V', bytes[10].toInt().toChar())
     assertEquals('E', bytes[11].toInt().toChar())
+
+    val bars = WavAudioUtils.downsampleWaveform(sine, 56)
+    assertEquals(56, bars.size)
     wavFile.delete()
   }
 }

@@ -1,10 +1,10 @@
 <resources>
     <string name="app_name">studiaw inc</string>
     <string name="notif_channel_render_name">Proses Render Video</string>
-    <string name="notif_channel_render_desc">Menampilkan progres render Three.js dan penggabungan audio di latar belakang</string>
+    <string name="notif_channel_render_desc">Menampilkan progres render 2D WebGL/Lottie dan penggabungan audio</string>
     <string name="action_cancel">Batal</string>
-    <string name="tab_studio">Studio</string>
-    <string name="tab_botol">Botol AI</string>
-    <string name="tab_tts">Suara TTS</string>
-    <string name="tab_engine">Ekstensi</string>
+    <string name="tab_projects">Projects</string>
+    <string name="tab_create">Create</string>
+    <string name="tab_assets">Assets</string>
+    <string name="tab_export">Export</string>
 </resources>

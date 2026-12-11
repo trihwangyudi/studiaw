@@ -46,27 +46,6 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: Ensure Sherpa-ONNX Android AAR
-        run: |
-          mkdir -p app/libs
-          if [ ! -f app/libs/sherpa-onnx-1.13.8.aar ]; then
-            curl -fsSL -L https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/sherpa-onnx-1.13.8.aar -o app/libs/sherpa-onnx-1.13.8.aar
-          fi
-
-      - name: Ensure Godot 4.4.1 Web Runtime
-        run: |
-          mkdir -p app/src/main/assets/godot_web
-          if [ ! -s app/src/main/assets/godot_web/godot.wasm ] || [ ! -s app/src/main/assets/godot_web/godot.js ]; then
-            echo "Mengunduh runtime Web resmi Godot 4.4.1-stable..."
-            curl -fsSL -L "https://github.com/godotengine/godot/releases/download/4.4.1-stable/Godot_v4.4.1-stable_export_templates.tpz" -o /tmp/godot_templates.tpz
-            unzip -p /tmp/godot_templates.tpz templates/web_nothreads_release.zip > /tmp/web_nothreads_release.zip
-            unzip -o /tmp/web_nothreads_release.zip godot.wasm godot.audio.worklet.js godot.audio.position.worklet.js -d app/src/main/assets/godot_web
-            if [ ! -s app/src/main/assets/godot_web/godot.js ]; then
-              unzip -o /tmp/web_nothreads_release.zip godot.js -d app/src/main/assets/godot_web
-            fi
-            rm -f /tmp/godot_templates.tpz /tmp/web_nothreads_release.zip
-          fi
-
       - name: Build signed Debug APK
         run: |
           GRADLE_BIN="/tmp/gradle/gradle-9.3.1/bin/gradle"
@@ -81,4 +60,3 @@ jobs:
         with:
           name: studiaw-inc-APK
           path: app/build/outputs/apk/debug/app-debug.apk
-

@@ -1,7 +1,12 @@
 package com.example.ui
 
 import android.app.Application
+import android.content.ContentValues
+import android.content.Context
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.widget.FrameLayout
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -11,315 +16,299 @@ import com.example.render.AudioPreviewPlayer
 import com.example.render.BatchSizeOption
 import com.example.render.EngineHost
 import com.example.render.FpsOption
-import com.example.render.GodotContentKind
-import com.example.render.GodotImportResult
-import com.example.render.GodotSceneImporter
+import com.example.render.GeminiAnimationService
 import com.example.render.LottieBgOption
 import com.example.render.LottieMeta
+import com.example.render.PreviewTelemetry
 import com.example.render.RenderForegroundService
 import com.example.render.RenderMode
 import com.example.render.RenderPhase
 import com.example.render.SavedScript
 import com.example.render.ScriptRepository
 import com.example.render.SsaaOption
+import com.example.render.TimelineClip
+import com.example.render.TimelineTrackType
+import com.example.render.ToonAssetCategory
+import com.example.render.ToonAssetItem
+import com.example.render.ToonMotion
+import com.example.render.ToonNodeGraph
+import com.example.render.ToonSceneSpec
+import com.example.render.ToonStyle
 import com.example.render.VideoResolution
 import com.example.tts.AndroidSystemTtsEngine
-import com.example.tts.CharacterVoiceProfile
-import com.example.tts.ClonedVoiceProfile
-import com.example.tts.DialogueLine
-import com.example.tts.EmotionPattern
-import com.example.tts.ExternalEngineSettings
-import com.example.tts.InstalledCloneModelState
-import com.example.tts.InstalledVoiceState
-import com.example.tts.ModelDownloadPhase
-import com.example.tts.NotasiKalimat
-import com.example.tts.NotationAcceptanceRunner
-import com.example.tts.NotationDefaults
-import com.example.tts.NotationRepository
-import com.example.tts.NotationSystemConfig
-import com.example.tts.PenyusunNotasi
-import com.example.tts.SFX_CATALOG
-import com.example.tts.SherpaTtsEngine
 import com.example.tts.SystemVoiceInfo
-import com.example.tts.TtsEngineType
-import com.example.tts.TtsModelRepository
-import com.example.tts.TtsScriptParser
-import com.example.tts.TtsSynthesisPhase
-import com.example.tts.VoiceCharacterPreset
-import com.example.tts.VoiceSampleRecorder
-import com.example.tts.VoiceWeight
-import kotlinx.coroutines.CancellationException
+import com.example.tts.WavAudioUtils
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
-import kotlin.math.ceil
-import kotlin.math.roundToInt
 
-data class TtsUiState(
-  val engineType: TtsEngineType = TtsEngineType.SYSTEM_NEURAL,
-  val systemVoices: List<SystemVoiceInfo> = emptyList(),
-  val selectedSystemVoiceName: String? = null,
-  val systemTtsLoading: Boolean = true,
-  val voices: List<InstalledVoiceState> = emptyList(),
-  val selectedVoiceId: String = TtsModelRepository.DEFAULT_VOICE_ID,
-  val cloneModels: List<InstalledCloneModelState> = emptyList(),
-  val selectedCloneModelId: String = TtsModelRepository.DEFAULT_CLONE_MODEL_ID,
-  val clonedVoices: List<ClonedVoiceProfile> = emptyList(),
-  val selectedClonedVoiceId: String? = null,
-  val recordingStatus: VoiceSampleRecorder.RecordingStatus = VoiceSampleRecorder.RecordingStatus(),
-  val playingClonedVoiceId: String? = null,
-  val cloneImporting: Boolean = false,
-  val downloadPhase: ModelDownloadPhase = ModelDownloadPhase.Idle,
-  val dialogueLines: List<DialogueLine> = emptyList(),
-  val synthesisPhase: TtsSynthesisPhase = TtsSynthesisPhase.Idle,
-  val isPreviewPlaying: Boolean = false,
-  val pendingCustomOnnxUri: Uri? = null,
-  val pendingCustomOnnxName: String = "",
-  val pendingCustomTokensUri: Uri? = null,
-  val pendingCustomTokensName: String = "",
-  val notationConfig: NotationSystemConfig = NotationSystemConfig(),
-  val characterProfiles: List<CharacterVoiceProfile> = NotationDefaults.defaultCharacterProfiles(),
-  val emotionPatterns: Map<String, EmotionPattern> = NotationDefaults.DEFAULT_EMOTION_PATTERNS,
-  val activeNotationLineId: String? = null,
-  val notationCacheStats: Pair<Int, Long> = 0 to 0L,
-  val acceptanceResults: List<NotationAcceptanceRunner.AcceptanceItem> = emptyList(),
-) {
-  val selectedVoice: InstalledVoiceState?
-    get() = voices.firstOrNull { it.spec.id == selectedVoiceId } ?: voices.firstOrNull()
+enum class TopStudioTab(val label: String) {
+  CREATE("Create"),
+  NODES("Nodes"),
+  SETTINGS("Settings"),
+}
 
-  val selectedCloneModel: InstalledCloneModelState?
-    get() = cloneModels.firstOrNull { it.spec.id == selectedCloneModelId } ?: cloneModels.firstOrNull()
-
-  val selectedClonedVoice: ClonedVoiceProfile?
-    get() = selectedClonedVoiceId?.let { id -> clonedVoices.firstOrNull { it.id == id } }
-
-  val hasIndonesianSystemVoice: Boolean
-    get() = systemVoices.any {
-      it.localeTag.startsWith("id", ignoreCase = true) ||
-        it.localeTag.startsWith("in", ignoreCase = true)
-    }
-
-  val selectedSystemVoice: SystemVoiceInfo?
-    get() = systemVoices.firstOrNull { it.name == selectedSystemVoiceName }
-      ?: systemVoices.firstOrNull {
-        it.localeTag.startsWith("id", ignoreCase = true) ||
-          it.localeTag.startsWith("in", ignoreCase = true)
-      }
+enum class BottomNavTab(val label: String) {
+  PROJECTS("Projects"),
+  CREATE("Create"),
+  ASSETS("Assets"),
+  EXPORT("Export"),
 }
 
 data class StudioUiState(
-  val sourceType: AnimationSourceType = AnimationSourceType.GODOT_2D,
-  val godot2dCode: String = "",
-  val godotContentKind: GodotContentKind = GodotContentKind.GDSCRIPT,
-  val godotPackBase64: String = "",
-  val godotPackName: String = "",
-  val code: String = "",
+  val topTab: TopStudioTab = TopStudioTab.CREATE,
+  val bottomTab: BottomNavTab = BottomNavTab.CREATE,
+  val sourceType: AnimationSourceType = AnimationSourceType.THREEJS_2D,
+  val sceneSpec: ToonSceneSpec = ToonSceneSpec(),
   val lottieJson: String = "",
-  val lottieBgOption: LottieBgOption = LottieBgOption.WHITE,
   val lottieMeta: LottieMeta? = null,
-  val customExtensionCode: String = "",
+  val lottieBg: LottieBgOption = LottieBgOption.DARK,
+  val assets: List<ToonAssetItem> = emptyList(),
+  val selectedAssetCategoryFilter: ToonAssetCategory? = null,
+  val savedProjects: List<SavedScript> = emptyList(),
+  val timelineClips: List<TimelineClip> = emptyList(),
+  val timelineZoom: Float = 1.0f,
+  val timelineSnap: Boolean = true,
   val resolution: VideoResolution = VideoResolution.FHD_1080,
-  val fpsOption: FpsOption = FpsOption.FPS_24,
-  val ssaaOption: SsaaOption = SsaaOption.SMOOTH_135X,
-  val durationSecText: String = "24",
+  val fpsOption: FpsOption = FpsOption.FPS_60,
+  val ssaaOption: SsaaOption = SsaaOption.FAST_1X,
+  val durationText: String = "8",
   val renderMode: RenderMode = RenderMode.OFFLINE_MP4,
   val batchSizeOption: BatchSizeOption = BatchSizeOption.BALANCED_5000,
+  val audioConfig: AudioBundleConfig = AudioBundleConfig(
+    waveformBars = WavAudioUtils.defaultOrganicWaveform(56),
+  ),
+  val geminiApiKey: String = "",
+  val geminiModelName: String = GeminiAnimationService.DEFAULT_MODEL,
+  val isAiBusy: Boolean = false,
+  val aiBusyLabel: String = "",
+  val systemVoices: List<SystemVoiceInfo> = emptyList(),
+  val selectedSystemVoiceName: String = "",
+  val ttsSpeechText: String = "Halo, aku siap berpetualang di hutan ajaib!",
+  val ttsPitch: Float = 1.05f,
+  val ttsRate: Float = 1.0f,
+  val isTtsBusy: Boolean = false,
   val isPreviewPlaying: Boolean = false,
-  val audioConfig: AudioBundleConfig = AudioBundleConfig(),
-  val savedScripts: List<SavedScript> = emptyList(),
+  val isCloudSaved: Boolean = true,
   val toastMessage: String? = null,
 ) {
   val durationSec: Int
-    get() = (durationSecText.toIntOrNull() ?: 24).coerceIn(1, 7200)
+    get() = durationText.toIntOrNull()?.coerceIn(3, 180) ?: sceneSpec.durationSec.coerceIn(3, 180)
 
-  val activeContent: String
-    get() = when (sourceType) {
-      AnimationSourceType.GODOT_2D -> godot2dCode
-      AnimationSourceType.LOTTIE -> lottieJson
-      AnimationSourceType.THREEJS -> code
-    }
+  val selectedStyle: ToonStyle
+    get() = ToonStyle.entries.firstOrNull { it.id.equals(sceneSpec.styleId, ignoreCase = true) } ?: ToonStyle.TOON
 
-  val activeGodotPayload: String
-    get() = if (godotContentKind == GodotContentKind.PCK) godotPackBase64 else godot2dCode
+  val selectedMotion: ToonMotion
+    get() = ToonMotion.entries.firstOrNull { it.id.equals(sceneSpec.motionId, ignoreCase = true) } ?: ToonMotion.WALK_CYCLE
+
+  val activeRenderPayload: String
+    get() = if (sourceType == AnimationSourceType.LOTTIE) lottieJson else sceneSpec.toJsonString()
 }
 
 class StudioViewModel(application: Application) : AndroidViewModel(application) {
+
   private val appContext = application.applicationContext
   private val repo = ScriptRepository(appContext)
-  private val ttsRepo = TtsModelRepository(appContext)
-  private val notationRepo = NotationRepository(appContext)
-  private val ttsEngine = SherpaTtsEngine(appContext)
-  private val systemTtsEngine = AndroidSystemTtsEngine(appContext)
-  private val voiceRecorder = VoiceSampleRecorder()
   private val engineHost = EngineHost.get(appContext)
-  private val audioPreview = AudioPreviewPlayer(appContext)
-  private var synthesisJob: Job? = null
-
-  private val initialGodot2d = repo.loadCurrentGodot2d()
-  private val initialLottie = repo.loadCurrentLottie()
-  private val initialLottieMeta = repo.parseLottieMeta(initialLottie)
-  private val initialSourceType = repo.loadSourceType()
-  private val initialDurationText = if (initialSourceType == AnimationSourceType.LOTTIE && initialLottieMeta != null) {
-    ceil(initialLottieMeta.cycleSec).toInt().coerceIn(1, 7200).toString()
-  } else {
-    "24"
-  }
-  private val _uiState = MutableStateFlow(
-    StudioUiState(
-      sourceType = initialSourceType,
-      godot2dCode = initialGodot2d,
-      godotContentKind = if (initialGodot2d.trimStart().startsWith("[gd_scene")) {
-        GodotContentKind.TSCN
-      } else {
-        GodotContentKind.GDSCRIPT
-      },
-      code = repo.loadCurrentCode(),
-      lottieJson = initialLottie,
-      lottieBgOption = LottieBgOption.DARK,
-      lottieMeta = initialLottieMeta,
-      customExtensionCode = repo.loadCustomExtension(),
-      durationSecText = initialDurationText,
-      savedScripts = repo.getSavedScripts(),
-    )
-  )
-  val uiState: StateFlow<StudioUiState> = _uiState.asStateFlow()
-
-  private val initialClonedVoices = ttsRepo.getClonedVoices()
-  private val initialDialogueLines = ttsRepo.loadDialogueDraft()
-  private val _ttsState = MutableStateFlow(
-    TtsUiState(
-      engineType = ttsRepo.getEngineType(),
-      selectedSystemVoiceName = ttsRepo.getSelectedSystemVoiceName(),
-      voices = ttsRepo.getAllVoiceStates(),
-      selectedVoiceId = ttsRepo.getSelectedVoiceId(),
-      cloneModels = ttsRepo.getAllCloneModelStates(),
-      selectedCloneModelId = ttsRepo.getSelectedCloneModelId(),
-      clonedVoices = initialClonedVoices,
-      selectedClonedVoiceId = ttsRepo.getSelectedClonedVoiceId(),
-      dialogueLines = initialDialogueLines,
-      notationConfig = notationRepo.loadConfig(),
-      characterProfiles = notationRepo.loadProfiles(initialClonedVoices),
-      emotionPatterns = notationRepo.loadEmotionPatterns(),
-      activeNotationLineId = initialDialogueLines.firstOrNull { !SherpaTtsEngine.isSfxLine(it) }?.id,
-      notationCacheStats = notationRepo.audioCache.statsSummary(),
-    )
-  )
-  val ttsState: StateFlow<TtsUiState> = _ttsState.asStateFlow()
-
-  init {
-    refreshSystemVoices()
-    viewModelScope.launch {
-      voiceRecorder.status.collect { rec ->
-        _ttsState.update { it.copy(recordingStatus = rec) }
-      }
-    }
-  }
+  private val audioPlayer = AudioPreviewPlayer(appContext)
+  private val ttsEngine = AndroidSystemTtsEngine(appContext)
 
   val engineReady: StateFlow<Boolean> = engineHost.engineReady
   val sceneStatus: StateFlow<String> = engineHost.sceneStatus
   val sceneHasError: StateFlow<Boolean> = engineHost.sceneHasError
   val renderPhase: StateFlow<RenderPhase> = engineHost.renderPhase
   val previewTimeSec: StateFlow<Float> = engineHost.previewTimeSec
+  val telemetry: StateFlow<PreviewTelemetry> = engineHost.telemetry
 
-  fun attachPreviewContainer(container: FrameLayout, activityContext: android.content.Context) {
-    engineHost.attachActivityContainer(container, activityContext)
-    val s = _uiState.value
-    engineHost.runScene(
-      sourceType = s.sourceType,
-      code = if (s.sourceType == AnimationSourceType.GODOT_2D) s.activeGodotPayload else s.activeContent,
-      extCode = s.customExtensionCode,
-      lottieBgHex = s.lottieBgOption.hex,
-      width = s.resolution.width,
-      height = s.resolution.height,
-      ssaa = s.ssaaOption.value,
-      durationSec = s.durationSec,
-      fps = s.fpsOption.fps,
-      godotKind = s.godotContentKind,
-      godotPackName = s.godotPackName,
+  private val _uiState = MutableStateFlow(StudioUiState())
+  val uiState: StateFlow<StudioUiState> = _uiState.asStateFlow()
+
+  init {
+    val initialSource = repo.loadSourceType()
+    val initialSpec = repo.loadToonScene()
+    val initialLottie = repo.loadCurrentLottie()
+    val initialMeta = repo.parseLottieMeta(initialLottie)
+    val dur = if (initialSource == AnimationSourceType.LOTTIE && initialMeta != null) {
+      initialMeta.cycleSec.toInt().coerceIn(4, 180)
+    } else {
+      initialSpec.durationSec
+    }
+
+    _uiState.value = StudioUiState(
+      sourceType = initialSource,
+      sceneSpec = initialSpec,
+      lottieJson = initialLottie,
+      lottieMeta = initialMeta,
+      assets = repo.getAllAssets(),
+      savedProjects = repo.getSavedScripts(),
+      timelineClips = buildTimelineFromSpec(initialSpec, dur, null),
+      durationText = dur.toString(),
+      geminiApiKey = repo.loadGeminiApiKey(),
+      geminiModelName = repo.loadGeminiModelName(),
+      ttsSpeechText = initialSpec.speechLine.ifBlank { "Halo, ayo jalan santai di jalur hutan!" },
+    )
+    refreshSystemVoices()
+  }
+
+  private fun buildTimelineFromSpec(
+    spec: ToonSceneSpec,
+    durSec: Int,
+    audioName: String?,
+  ): List<TimelineClip> {
+    val d = durSec.coerceAtLeast(4).toFloat()
+    val bgTitle = when {
+      spec.backgroundAssetId.contains("alt", ignoreCase = true) -> "Forest_Alt"
+      else -> "Forest_BG"
+    }
+    val charTitle = if (spec.characterMode == "sprite") "Custom PNG" else spec.characterAssetId.removePrefix("starter_")
+    return listOf(
+      TimelineClip("bg_1", TimelineTrackType.BACKGROUND, bgTitle, 0f, d, spec.backgroundAssetId),
+      TimelineClip("ch_1", TimelineTrackType.CHARACTER, charTitle, 0.2f, d * 0.96f, spec.characterAssetId, spec.motionId, hasKeyframe = true),
+      TimelineClip("fx_1", TimelineTrackType.EFFECTS, spec.fxTypes.joinToString("+").ifBlank { "sparkle" }, 0.4f, d * 0.92f, "fx"),
+      TimelineClip("au_1", TimelineTrackType.AUDIO, audioName ?: "Ambient Track", 0f, d, "audio"),
     )
   }
 
-  fun onActivityStart(activityContext: android.content.Context) {
+  fun selectTopTab(tab: TopStudioTab) {
+    _uiState.update { it.copy(bottomTab = BottomNavTab.CREATE, topTab = tab) }
+  }
+
+  fun selectBottomTab(tab: BottomNavTab) {
+    _uiState.update { it.copy(bottomTab = tab) }
+  }
+
+  fun attachPreviewContainer(container: FrameLayout, activityContext: Context) {
+    engineHost.attachActivityContainer(container, activityContext)
+    runScene()
+  }
+
+  fun onActivityStart(activityContext: Context) {
     engineHost.onActivityForegrounded(activityContext)
   }
 
   fun onActivityStop() {
     if (_uiState.value.isPreviewPlaying) {
-      togglePreview()
+      audioPlayer.stop()
+      _uiState.update { it.copy(isPreviewPlaying = false) }
+      engineHost.setPlaying(false, _uiState.value.durationSec, _uiState.value.fpsOption.fps)
     }
     engineHost.onActivityBackgrounded()
   }
 
-  fun seekPreview(timeSec: Float) {
-    engineHost.seekPreviewTime(timeSec)
+  fun updatePrompt(text: String) {
+    val clamped = text.take(300)
+    _uiState.update {
+      it.copy(
+        sceneSpec = it.sceneSpec.copy(prompt = clamped),
+        isCloudSaved = false,
+      )
+    }
+  }
+
+  fun selectStyle(style: ToonStyle) {
+    _uiState.update {
+      val updated = it.sceneSpec.copy(styleId = style.id)
+      repo.saveToonScene(updated)
+      it.copy(sceneSpec = updated, isCloudSaved = false)
+    }
+    runScene()
+  }
+
+  fun selectMotion(motion: ToonMotion) {
+    _uiState.update {
+      val updated = it.sceneSpec.copy(motionId = motion.id)
+      repo.saveToonScene(updated)
+      it.copy(sceneSpec = updated, isCloudSaved = false)
+    }
+    runScene()
+  }
+
+  fun cycleCameraMode() {
+    val modes = listOf("side_track", "pan_zoom", "closeup", "top_angle", "orbit_2d")
+    val current = _uiState.value.sceneSpec.cameraMode
+    val next = modes[(modes.indexOf(current) + 1) % modes.size]
+    _uiState.update {
+      val updated = it.sceneSpec.copy(cameraMode = next)
+      repo.saveToonScene(updated)
+      it.copy(
+        sceneSpec = updated,
+        toastMessage = "Camera: ${next.replace('_', ' ').uppercase()}",
+      )
+    }
+    runScene()
+  }
+
+  fun updateNodeGraph(transform: (ToonNodeGraph) -> ToonNodeGraph) {
+    _uiState.update {
+      val updated = it.sceneSpec.copy(nodeGraph = transform(it.sceneSpec.nodeGraph))
+      repo.saveToonScene(updated)
+      it.copy(sceneSpec = updated, isCloudSaved = false)
+    }
+    runScene()
   }
 
   fun setSourceType(type: AnimationSourceType) {
-    if (_uiState.value.sourceType == type) return
-    _uiState.update { it.copy(sourceType = type) }
     repo.saveSourceType(type)
+    _uiState.update {
+      val newDur = if (type == AnimationSourceType.LOTTIE && it.lottieMeta != null) {
+        it.lottieMeta.cycleSec.toInt().coerceIn(4, 180)
+      } else {
+        it.sceneSpec.durationSec
+      }
+      it.copy(
+        sourceType = type,
+        durationText = newDur.toString(),
+        isPreviewPlaying = false,
+      )
+    }
+    audioPlayer.stop()
     runScene()
   }
 
-  fun setLottieBg(option: LottieBgOption) {
-    _uiState.update { it.copy(lottieBgOption = option) }
-    if (_uiState.value.sourceType == AnimationSourceType.LOTTIE) {
-      runScene()
+  fun setLottieBg(bg: LottieBgOption) {
+    _uiState.update { it.copy(lottieBg = bg) }
+    runScene()
+  }
+
+  fun runScene() {
+    val s = _uiState.value
+    engineHost.runScene(
+      sourceType = s.sourceType,
+      code = s.activeRenderPayload,
+      lottieBgHex = s.lottieBg.hex,
+      width = s.resolution.width,
+      height = s.resolution.height,
+      ssaa = s.ssaaOption.value,
+      durationSec = s.durationSec,
+      fps = s.fpsOption.fps,
+    )
+    if (s.isPreviewPlaying) {
+      engineHost.setPlaying(true, s.durationSec, s.fpsOption.fps)
     }
   }
 
-  fun matchDurationToLottie() {
-    val meta = _uiState.value.lottieMeta ?: return
-    val sec = ceil(meta.cycleSec).toInt().coerceIn(1, 7200)
-    _uiState.update { it.copy(durationSecText = sec.toString()) }
-    runScene()
-    showMessage("Durasi disamakan dengan 1 siklus Lottie ($sec detik).")
-  }
-
-  fun updateCode(newText: String) {
-    when (_uiState.value.sourceType) {
-      AnimationSourceType.LOTTIE -> {
-        val meta = repo.parseLottieMeta(newText)
-        _uiState.update { it.copy(lottieJson = newText, lottieMeta = meta) }
-        repo.saveCurrentLottie(newText)
-      }
-      AnimationSourceType.GODOT_2D -> {
-        val kind = if (newText.trimStart().startsWith("[gd_scene")) {
-          GodotContentKind.TSCN
-        } else {
-          GodotContentKind.GDSCRIPT
-        }
-        _uiState.update {
-          it.copy(
-            godot2dCode = newText,
-            godotContentKind = kind,
-            godotPackBase64 = "",
-            godotPackName = "",
-          )
-        }
-        repo.saveCurrentGodot2d(newText)
-      }
-      AnimationSourceType.THREEJS -> {
-        _uiState.update { it.copy(code = newText) }
-        repo.saveCurrentCode(newText)
-      }
+  fun togglePreview() {
+    val s = _uiState.value
+    val next = !s.isPreviewPlaying
+    _uiState.update { it.copy(isPreviewPlaying = next) }
+    engineHost.setPlaying(next, s.durationSec, s.fpsOption.fps)
+    val uri = s.audioConfig.uri
+    if (next && uri != null && s.audioConfig.syncPreviewAudio) {
+      audioPlayer.start(uri, looping = s.audioConfig.loopIfShorter)
+    } else {
+      audioPlayer.stop()
     }
   }
 
-  fun updateExtensionCode(newExt: String) {
-    _uiState.update { it.copy(customExtensionCode = newExt) }
-    repo.saveCustomExtension(newExt)
-  }
-
-  fun applyAndRunExtension() {
-    runScene()
-    showMessage("Ekstensi engine diterapkan dan adegan dijalankan ulang.")
+  fun seekPreview(timeSec: Float) {
+    val clamped = timeSec.coerceIn(0f, _uiState.value.durationSec.toFloat())
+    engineHost.seekPreviewTime(clamped)
   }
 
   fun setResolution(res: VideoResolution) {
@@ -338,13 +327,21 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun setDurationText(text: String) {
-    val filtered = text.filter { it.isDigit() }.take(4)
-    _uiState.update { it.copy(durationSecText = filtered) }
+    val filtered = text.filter { it.isDigit() }.take(3)
+    _uiState.update { it.copy(durationText = filtered) }
   }
 
   fun commitDurationAndRun() {
-    val clamped = _uiState.value.durationSec.toString()
-    _uiState.update { it.copy(durationSecText = clamped) }
+    val d = _uiState.value.durationSec
+    _uiState.update {
+      val spec = it.sceneSpec.copy(durationSec = d)
+      repo.saveToonScene(spec)
+      it.copy(
+        durationText = d.toString(),
+        sceneSpec = spec,
+        timelineClips = buildTimelineFromSpec(spec, d, it.audioConfig.displayName.ifBlank { null }),
+      )
+    }
     runScene()
   }
 
@@ -352,304 +349,426 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     _uiState.update { it.copy(renderMode = mode) }
   }
 
-  fun setBatchSize(option: BatchSizeOption) {
-    _uiState.update { it.copy(batchSizeOption = option) }
+  fun setBatchSize(batch: BatchSizeOption) {
+    _uiState.update { it.copy(batchSizeOption = batch) }
   }
 
-  fun runScene() {
-    stopPreviewOnly()
-    val s = _uiState.value
-    when (s.sourceType) {
-      AnimationSourceType.LOTTIE -> repo.saveCurrentLottie(s.lottieJson)
-      AnimationSourceType.GODOT_2D -> repo.saveCurrentGodot2d(s.godot2dCode)
-      AnimationSourceType.THREEJS -> repo.saveCurrentCode(s.code)
+  // --- Asset Library Actions ---
+  fun selectAssetFilter(category: ToonAssetCategory?) {
+    _uiState.update { it.copy(selectedAssetCategoryFilter = category) }
+  }
+
+  fun applyAsset(asset: ToonAssetItem) {
+    when (asset.category) {
+      ToonAssetCategory.CHARACTER -> {
+        val isSprite = asset.isPngCutout && asset.assetUrl.isNotBlank()
+        _uiState.update {
+          val updated = it.sceneSpec.copy(
+            characterAssetId = asset.id,
+            characterUrl = asset.assetUrl,
+            characterMode = if (isSprite) "sprite" else "procedural",
+          )
+          repo.saveToonScene(updated)
+          it.copy(
+            sourceType = AnimationSourceType.THREEJS_2D,
+            sceneSpec = updated,
+            timelineClips = buildTimelineFromSpec(updated, it.durationSec, it.audioConfig.displayName.ifBlank { null }),
+            toastMessage = "Character: ${asset.name}",
+          )
+        }
+        repo.saveSourceType(AnimationSourceType.THREEJS_2D)
+        runScene()
+      }
+      ToonAssetCategory.BACKGROUND -> {
+        _uiState.update {
+          val updated = it.sceneSpec.copy(
+            backgroundAssetId = asset.id,
+            backgroundUrl = asset.assetUrl,
+          )
+          repo.saveToonScene(updated)
+          it.copy(
+            sourceType = AnimationSourceType.THREEJS_2D,
+            sceneSpec = updated,
+            timelineClips = buildTimelineFromSpec(updated, it.durationSec, it.audioConfig.displayName.ifBlank { null }),
+            toastMessage = "Background: ${asset.name}",
+          )
+        }
+        repo.saveSourceType(AnimationSourceType.THREEJS_2D)
+        runScene()
+      }
+      ToonAssetCategory.EFFECT -> {
+        val fxKey = asset.fxType.ifBlank { "sparkle" }
+        _uiState.update {
+          val currentFx = it.sceneSpec.fxTypes.toMutableList()
+          val added: Boolean
+          if (currentFx.contains(fxKey)) {
+            currentFx.remove(fxKey)
+            added = false
+          } else {
+            currentFx.add(fxKey)
+            added = true
+          }
+          val updated = it.sceneSpec.copy(
+            fxTypes = currentFx,
+            nodeGraph = it.sceneSpec.nodeGraph.copy(
+              enableSparkles = currentFx.contains("sparkle") || currentFx.contains("glow"),
+              enableWindFx = currentFx.contains("wind"),
+            ),
+          )
+          repo.saveToonScene(updated)
+          it.copy(
+            sceneSpec = updated,
+            timelineClips = buildTimelineFromSpec(updated, it.durationSec, it.audioConfig.displayName.ifBlank { null }),
+            toastMessage = if (added) "${asset.name} enabled" else "${asset.name} disabled",
+          )
+        }
+        runScene()
+      }
+      ToonAssetCategory.LOTTIE -> {
+        val json = asset.lottieJson.ifBlank { repo.loadDefaultLottie() }
+        val meta = repo.parseLottieMeta(json)
+        repo.saveCurrentLottie(json)
+        repo.saveSourceType(AnimationSourceType.LOTTIE)
+        val dur = meta?.cycleSec?.toInt()?.coerceIn(4, 180) ?: _uiState.value.durationSec
+        _uiState.update {
+          it.copy(
+            sourceType = AnimationSourceType.LOTTIE,
+            lottieJson = json,
+            lottieMeta = meta,
+            durationText = dur.toString(),
+            isPreviewPlaying = false,
+            toastMessage = "Lottie loaded: ${meta?.name ?: asset.name}",
+          )
+        }
+        runScene()
+      }
+      ToonAssetCategory.AUDIO -> {
+        showMessage("Gunakan tombol Import Audio atau TTS untuk mengganti trek audio.")
+      }
     }
-    engineHost.runScene(
-      sourceType = s.sourceType,
-      code = if (s.sourceType == AnimationSourceType.GODOT_2D) s.activeGodotPayload else s.activeContent,
-      extCode = s.customExtensionCode,
-      lottieBgHex = s.lottieBgOption.hex,
-      width = s.resolution.width,
-      height = s.resolution.height,
-      ssaa = s.ssaaOption.value,
-      durationSec = s.durationSec,
-      fps = s.fpsOption.fps,
-      godotKind = s.godotContentKind,
-      godotPackName = s.godotPackName,
+  }
+
+  fun importPngFromUri(uri: Uri, asBackground: Boolean = false) {
+    viewModelScope.launch {
+      try {
+        val cat = if (asBackground) ToonAssetCategory.BACKGROUND else ToonAssetCategory.CHARACTER
+        val item = withContext(Dispatchers.IO) { repo.importPngAssetFromUri(uri, cat) }
+        val allAssets = repo.getAllAssets()
+        _uiState.update { it.copy(assets = allAssets) }
+        applyAsset(item)
+      } catch (e: Exception) {
+        showMessage("Failed to import PNG: ${e.message}")
+      }
+    }
+  }
+
+  fun saveCurrentAssetSnapshot() {
+    val s = _uiState.value
+    val label = "${s.selectedStyle.label}_${s.selectedMotion.label.take(6)}"
+    val item = ToonAssetItem(
+      id = "preset_${UUID.randomUUID().toString().take(8)}",
+      name = label,
+      category = if (s.sourceType == AnimationSourceType.LOTTIE) ToonAssetCategory.LOTTIE else ToonAssetCategory.CHARACTER,
+      assetUrl = s.sceneSpec.characterUrl,
+      drawableResName = "img_mascot_creature_1796972703706",
+      isStarter = false,
+      isPngCutout = s.sceneSpec.characterMode == "sprite",
+      lottieJson = if (s.sourceType == AnimationSourceType.LOTTIE) s.lottieJson else "",
     )
-  }
-
-  fun togglePreview() {
-    stopTtsPreview()
-    val s = _uiState.value
-    val nextPlay = !s.isPreviewPlaying
-    _uiState.update { it.copy(isPreviewPlaying = nextPlay) }
-    engineHost.setPlaying(nextPlay, s.durationSec, s.fpsOption.fps)
-    if (nextPlay && s.audioConfig.uri != null && s.audioConfig.syncPreviewAudio) {
-      audioPreview.start(s.audioConfig.uri, s.audioConfig.loopIfShorter)
-    } else {
-      audioPreview.stop()
+    val updated = repo.saveCustomAssetItem(item)
+    _uiState.update {
+      it.copy(
+        assets = updated,
+        isCloudSaved = true,
+        toastMessage = "Saved '$label' to Asset Library",
+      )
     }
   }
 
-  private fun stopPreviewOnly() {
-    stopTtsPreview()
-    if (_uiState.value.isPreviewPlaying) {
-      _uiState.update { it.copy(isPreviewPlaying = false) }
-      engineHost.setPlaying(false, _uiState.value.durationSec, _uiState.value.fpsOption.fps)
-      audioPreview.stop()
+  fun deleteUserAsset(id: String) {
+    val updated = repo.deleteUserAsset(id)
+    _uiState.update { it.copy(assets = updated, toastMessage = "Asset removed.") }
+  }
+
+  // --- Timeline Actions ---
+  fun addKeyframeAtPlayhead() {
+    val t = previewTimeSec.value.coerceIn(0.2f, _uiState.value.durationSec - 0.2f)
+    val snapped = if (_uiState.value.timelineSnap) (kotlin.math.round(t * 2f) / 2f) else t
+    _uiState.update {
+      val nextKfs = (it.sceneSpec.keyframes + snapped).distinct().sorted()
+      val updated = it.sceneSpec.copy(keyframes = nextKfs)
+      repo.saveToonScene(updated)
+      it.copy(
+        sceneSpec = updated,
+        toastMessage = "Keyframe ◆ added at ${String.format("%.1fs", snapped)}",
+      )
+    }
+    runScene()
+  }
+
+  fun adjustTimelineZoom(delta: Float) {
+    _uiState.update {
+      it.copy(timelineZoom = (it.timelineZoom + delta).coerceIn(0.6f, 2.2f))
+    }
+  }
+
+  fun toggleTimelineSnap() {
+    _uiState.update {
+      val next = !it.timelineSnap
+      it.copy(timelineSnap = next, toastMessage = if (next) "Timeline Snap ON" else "Timeline Snap OFF")
+    }
+  }
+
+  // --- Gemini AI Actions ---
+  fun updateGeminiSettings(apiKey: String, modelName: String) {
+    repo.saveGeminiApiKey(apiKey)
+    repo.saveGeminiModelName(modelName)
+    _uiState.update {
+      it.copy(
+        geminiApiKey = apiKey.trim(),
+        geminiModelName = modelName.trim().ifBlank { GeminiAnimationService.DEFAULT_MODEL },
+        toastMessage = "Gemini settings saved.",
+      )
+    }
+  }
+
+  fun enhancePromptWithAi() {
+    val s = _uiState.value
+    if (s.isAiBusy) return
+    if (s.geminiApiKey.isBlank()) {
+      _uiState.update { it.copy(bottomTab = BottomNavTab.CREATE, topTab = TopStudioTab.SETTINGS, toastMessage = "Enter Gemini API Key in Settings first.") }
+      return
+    }
+    viewModelScope.launch {
+      _uiState.update { it.copy(isAiBusy = true, aiBusyLabel = "Enhancing prompt…") }
+      try {
+        val enhanced = GeminiAnimationService.enhancePrompt(
+          apiKey = s.geminiApiKey,
+          modelInput = s.geminiModelName,
+          rawPrompt = s.sceneSpec.prompt,
+          style = s.selectedStyle,
+          motion = s.selectedMotion,
+        )
+        _uiState.update {
+          val updated = it.sceneSpec.copy(prompt = enhanced)
+          repo.saveToonScene(updated)
+          it.copy(sceneSpec = updated, isAiBusy = false, toastMessage = "Prompt enhanced by Gemini.")
+        }
+      } catch (e: Exception) {
+        _uiState.update { it.copy(isAiBusy = false, toastMessage = e.message ?: "Enhance failed.") }
+      }
+    }
+  }
+
+  fun generateAnimationWithAi() {
+    val s = _uiState.value
+    if (s.isAiBusy) return
+    if (s.geminiApiKey.isBlank()) {
+      _uiState.update {
+        it.copy(
+          bottomTab = BottomNavTab.CREATE,
+          topTab = TopStudioTab.SETTINGS,
+          toastMessage = "Enter your Gemini API Key in Settings to run AI Generation.",
+        )
+      }
+      return
+    }
+    viewModelScope.launch {
+      _uiState.update { it.copy(isAiBusy = true, aiBusyLabel = "Generating 2D scene…") }
+      try {
+        val res = GeminiAnimationService.generateScene(
+          apiKey = s.geminiApiKey,
+          modelInput = s.geminiModelName,
+          prompt = s.sceneSpec.prompt,
+          style = s.selectedStyle,
+          motion = s.selectedMotion,
+          currentSpec = s.sceneSpec,
+        )
+        repo.saveToonScene(res.sceneSpec)
+        repo.saveSourceType(AnimationSourceType.THREEJS_2D)
+        _uiState.update {
+          it.copy(
+            sourceType = AnimationSourceType.THREEJS_2D,
+            sceneSpec = res.sceneSpec,
+            durationText = res.sceneSpec.durationSec.toString(),
+            timelineClips = buildTimelineFromSpec(
+              res.sceneSpec,
+              res.sceneSpec.durationSec,
+              it.audioConfig.displayName.ifBlank { null },
+            ),
+            ttsSpeechText = res.sceneSpec.speechLine.ifBlank { it.ttsSpeechText },
+            isAiBusy = false,
+            isCloudSaved = false,
+            toastMessage = res.summary,
+          )
+        }
+        runScene()
+        if (!s.isPreviewPlaying) {
+          togglePreview()
+        }
+      } catch (e: Exception) {
+        _uiState.update { it.copy(isAiBusy = false, toastMessage = e.message ?: "AI generation failed.") }
+      }
+    }
+  }
+
+  // --- Projects & Lottie I/O ---
+  fun saveCurrentProject(title: String) {
+    val s = _uiState.value
+    val updated = repo.saveScriptToLibrary(title, s.activeRenderPayload, s.sourceType)
+    _uiState.update {
+      it.copy(
+        savedProjects = updated,
+        isCloudSaved = true,
+        toastMessage = "Project '$title' saved.",
+      )
+    }
+  }
+
+  fun loadProject(item: SavedScript) {
+    audioPlayer.stop()
+    if (item.sourceType == AnimationSourceType.LOTTIE) {
+      val meta = repo.parseLottieMeta(item.code)
+      repo.saveCurrentLottie(item.code)
+      repo.saveSourceType(AnimationSourceType.LOTTIE)
+      val dur = meta?.cycleSec?.toInt()?.coerceIn(4, 180) ?: 12
+      _uiState.update {
+        it.copy(
+          bottomTab = BottomNavTab.CREATE,
+          topTab = TopStudioTab.CREATE,
+          sourceType = AnimationSourceType.LOTTIE,
+          lottieJson = item.code,
+          lottieMeta = meta,
+          durationText = dur.toString(),
+          isPreviewPlaying = false,
+          toastMessage = "Loaded Lottie: ${item.title}",
+        )
+      }
+    } else {
+      val spec = ToonSceneSpec.fromJsonString(item.code) ?: ToonSceneSpec(title = item.title)
+      repo.saveToonScene(spec)
+      repo.saveSourceType(AnimationSourceType.THREEJS_2D)
+      _uiState.update {
+        it.copy(
+          bottomTab = BottomNavTab.CREATE,
+          topTab = TopStudioTab.CREATE,
+          sourceType = AnimationSourceType.THREEJS_2D,
+          sceneSpec = spec,
+          durationText = spec.durationSec.toString(),
+          timelineClips = buildTimelineFromSpec(spec, spec.durationSec, it.audioConfig.displayName.ifBlank { null }),
+          isPreviewPlaying = false,
+          toastMessage = "Loaded: ${item.title}",
+        )
+      }
+    }
+    runScene()
+  }
+
+  fun deleteProject(id: String) {
+    val updated = repo.deleteScriptFromLibrary(id)
+    _uiState.update { it.copy(savedProjects = updated, toastMessage = "Project deleted.") }
+  }
+
+  fun importLottieFromUri(uri: Uri) {
+    viewModelScope.launch {
+      try {
+        val text = withContext(Dispatchers.IO) { repo.readTextFromUri(uri) }
+        val meta = repo.parseLottieMeta(text)
+          ?: throw IllegalArgumentException("File JSON bukan animasi Lottie yang valid.")
+        repo.saveCurrentLottie(text)
+        repo.saveSourceType(AnimationSourceType.LOTTIE)
+        val asset = ToonAssetItem(
+          id = "lottie_${UUID.randomUUID().toString().take(8)}",
+          name = meta.name.take(18),
+          category = ToonAssetCategory.LOTTIE,
+          isStarter = false,
+          lottieJson = text,
+        )
+        val allAssets = repo.saveCustomAssetItem(asset)
+        val dur = meta.cycleSec.toInt().coerceIn(4, 180)
+        _uiState.update {
+          it.copy(
+            sourceType = AnimationSourceType.LOTTIE,
+            lottieJson = text,
+            lottieMeta = meta,
+            assets = allAssets,
+            durationText = dur.toString(),
+            isPreviewPlaying = false,
+            toastMessage = "Lottie '${meta.name}' (${dur}s) loaded.",
+          )
+        }
+        runScene()
+      } catch (e: Exception) {
+        showMessage("Failed to import Lottie: ${e.message}")
+      }
+    }
+  }
+
+  fun exportActiveJsonToUri(uri: Uri) {
+    viewModelScope.launch(Dispatchers.IO) {
+      runCatching {
+        repo.writeTextToUri(uri, _uiState.value.activeRenderPayload)
+        withContext(Dispatchers.Main) { showMessage("Scene/Lottie JSON exported.") }
+      }.onFailure {
+        withContext(Dispatchers.Main) { showMessage("Export failed: ${it.message}") }
+      }
     }
   }
 
   fun resetToDefaultScene() {
-    when (_uiState.value.sourceType) {
-      AnimationSourceType.LOTTIE -> {
-        val defLottie = repo.loadDefaultLottie()
-        val defMeta = repo.parseLottieMeta(defLottie)
-        updateCode(defLottie)
-        if (defMeta != null) {
-          val sec = ceil(defMeta.cycleSec).toInt().coerceIn(1, 7200)
-          _uiState.update { it.copy(durationSecText = sec.toString()) }
-        }
-        runScene()
-        showMessage("Contoh Lottie bawaan dimuat.")
-      }
-      AnimationSourceType.GODOT_2D -> {
-        val defGodot = repo.loadDefaultGodot2d()
-        _uiState.update {
-          it.copy(
-            godot2dCode = defGodot,
-            godotContentKind = GodotContentKind.GDSCRIPT,
-            godotPackBase64 = "",
-            godotPackName = "",
-            durationSecText = "24",
-          )
-        }
-        repo.saveCurrentGodot2d(defGodot)
-        runScene()
-        showMessage("Adegan default Godot 4.4.1 Resmi (Ghibli Valley) dimuat.")
-      }
-      AnimationSourceType.THREEJS -> {
-        val defCode = repo.loadDefaultScene()
-        updateCode(defCode)
-        runScene()
-        showMessage("Adegan default Three.js dimuat.")
-      }
-    }
-  }
-
-  fun importGodotFromUri(uri: Uri) {
-    try {
-      val (bytes, fileName) = repo.readBytesAndNameFromUri(uri)
-      when (val result = GodotSceneImporter.importBytes(bytes, fileName)) {
-        is GodotImportResult.ReadyGdScript -> {
-          _uiState.update {
-            it.copy(
-              sourceType = AnimationSourceType.GODOT_2D,
-              godot2dCode = result.gdCode,
-              godotContentKind = GodotContentKind.GDSCRIPT,
-              godotPackBase64 = "",
-              godotPackName = "",
-            )
-          }
-          repo.saveSourceType(AnimationSourceType.GODOT_2D)
-          repo.saveCurrentGodot2d(result.gdCode)
-          runScene()
-          showMessage(result.summaryMessage)
-        }
-        is GodotImportResult.ReadyTscn -> {
-          _uiState.update {
-            it.copy(
-              sourceType = AnimationSourceType.GODOT_2D,
-              godot2dCode = result.tscnText,
-              godotContentKind = GodotContentKind.TSCN,
-              godotPackBase64 = "",
-              godotPackName = "",
-            )
-          }
-          repo.saveSourceType(AnimationSourceType.GODOT_2D)
-          repo.saveCurrentGodot2d(result.tscnText)
-          runScene()
-          showMessage(result.summaryMessage)
-        }
-        is GodotImportResult.ReadyPckBase64 -> {
-          _uiState.update {
-            it.copy(
-              sourceType = AnimationSourceType.GODOT_2D,
-              godotContentKind = GodotContentKind.PCK,
-              godotPackBase64 = result.base64,
-              godotPackName = result.fileName,
-            )
-          }
-          repo.saveSourceType(AnimationSourceType.GODOT_2D)
-          runScene()
-          showMessage(result.summaryMessage)
-        }
-        is GodotImportResult.Unsupported -> {
-          showMessage(result.reason)
-        }
-      }
-    } catch (e: Exception) {
-      showMessage("Gagal mengimpor file Godot: ${e.message}")
-    }
-  }
-
-  fun importScriptFromUri(uri: Uri) {
-    try {
-      val text = repo.readTextFromUri(uri)
-      val trimmed = text.trimStart()
-      if (trimmed.startsWith("[gd_scene") ||
-        Regex("""^\s*(extends\s+\w+|class_name\s+\w+|func\s+_ready|func\s+_apply_time)\b""", RegexOption.MULTILINE)
-          .containsMatchIn(trimmed)
-      ) {
-        val kind = if (trimmed.startsWith("[gd_scene")) GodotContentKind.TSCN else GodotContentKind.GDSCRIPT
-        _uiState.update {
-          it.copy(
-            sourceType = AnimationSourceType.GODOT_2D,
-            godot2dCode = text,
-            godotContentKind = kind,
-            godotPackBase64 = "",
-            godotPackName = "",
-          )
-        }
-        repo.saveSourceType(AnimationSourceType.GODOT_2D)
-        repo.saveCurrentGodot2d(text)
-        runScene()
-        showMessage("Skrip Godot (.gd/.tscn) berhasil diimpor dan dijalankan.")
-      } else {
-        _uiState.update { it.copy(sourceType = AnimationSourceType.THREEJS, code = text) }
-        repo.saveSourceType(AnimationSourceType.THREEJS)
-        repo.saveCurrentCode(text)
-        runScene()
-        showMessage("Skrip Three.js (.js) berhasil diimpor dan dijalankan.")
-      }
-    } catch (e: Exception) {
-      showMessage("Gagal mengimpor skrip: ${e.message}")
-    }
-  }
-
-  fun importLottieFromUri(uri: Uri) {
-    try {
-      val text = repo.readTextFromUri(uri)
-      val meta = repo.parseLottieMeta(text)
-        ?: throw IllegalArgumentException("File bukan format Lottie JSON yang valid.")
-      _uiState.update {
-        it.copy(
-          sourceType = AnimationSourceType.LOTTIE,
-          lottieJson = text,
-          lottieMeta = meta,
-        )
-      }
-      repo.saveSourceType(AnimationSourceType.LOTTIE)
-      repo.saveCurrentLottie(text)
-      runScene()
-      showMessage("Lottie '${meta.name}' (${meta.width}x${meta.height}) dimuat.")
-    } catch (e: Exception) {
-      showMessage("Gagal mengimpor Lottie: ${e.message}")
-    }
-  }
-
-  fun exportScriptToUri(uri: Uri) {
-    try {
-      repo.writeTextToUri(uri, _uiState.value.activeContent)
-      val label = when (_uiState.value.sourceType) {
-        AnimationSourceType.LOTTIE -> "Lottie .json"
-        AnimationSourceType.GODOT_2D -> if (_uiState.value.godotContentKind == GodotContentKind.TSCN) {
-          "Scene Godot .tscn"
-        } else {
-          "Skrip GDScript .gd"
-        }
-        AnimationSourceType.THREEJS -> "Skrip Three.js .js"
-      }
-      showMessage("$label berhasil diekspor.")
-    } catch (e: Exception) {
-      showMessage("Gagal mengekspor file: ${e.message}")
-    }
-  }
-
-  fun importExtensionFromUri(uri: Uri) {
-    try {
-      val text = repo.readTextFromUri(uri)
-      updateExtensionCode(text)
-      runScene()
-      showMessage("Ekstensi engine .js dimuat.")
-    } catch (e: Exception) {
-      showMessage("Gagal memuat ekstensi: ${e.message}")
-    }
-  }
-
-  fun saveToLocalLibrary(title: String) {
-    val s = _uiState.value
-    val updated = repo.saveScriptToLibrary(title, s.activeContent, s.sourceType)
-    _uiState.update { it.copy(savedScripts = updated) }
-    showMessage("Disimpan ke pustaka adegan.")
-  }
-
-  fun loadFromLocalLibrary(item: SavedScript) {
-    when (item.sourceType) {
-      AnimationSourceType.LOTTIE -> {
-        val meta = repo.parseLottieMeta(item.code)
-        _uiState.update {
-          it.copy(
-            sourceType = AnimationSourceType.LOTTIE,
-            lottieJson = item.code,
-            lottieMeta = meta,
-          )
-        }
-        repo.saveSourceType(AnimationSourceType.LOTTIE)
-        repo.saveCurrentLottie(item.code)
-      }
-      AnimationSourceType.GODOT_2D -> {
-        val kind = if (item.code.trimStart().startsWith("[gd_scene")) {
-          GodotContentKind.TSCN
-        } else {
-          GodotContentKind.GDSCRIPT
-        }
-        _uiState.update {
-          it.copy(
-            sourceType = AnimationSourceType.GODOT_2D,
-            godot2dCode = item.code,
-            godotContentKind = kind,
-            godotPackBase64 = "",
-            godotPackName = "",
-          )
-        }
-        repo.saveSourceType(AnimationSourceType.GODOT_2D)
-        repo.saveCurrentGodot2d(item.code)
-      }
-      AnimationSourceType.THREEJS -> {
-        _uiState.update { it.copy(sourceType = AnimationSourceType.THREEJS, code = item.code) }
-        repo.saveSourceType(AnimationSourceType.THREEJS)
-        repo.saveCurrentCode(item.code)
-      }
-    }
-    runScene()
-    showMessage("Adegan '${item.title}' dimuat.")
-  }
-
-  fun deleteFromLocalLibrary(id: String) {
-    val updated = repo.deleteScriptFromLibrary(id)
-    _uiState.update { it.copy(savedScripts = updated) }
-  }
-
-  fun importAudioFromUri(uri: Uri) {
-    val info = repo.inspectAudioUri(uri)
-    _uiState.update { state ->
-      state.copy(
-        audioConfig = state.audioConfig.copy(
-          uri = info.uri,
-          displayName = info.displayName,
-          durationMs = info.durationMs,
-          isTtsGenerated = false,
-        )
+    audioPlayer.stop()
+    val defSpec = ToonSceneSpec()
+    repo.saveToonScene(defSpec)
+    repo.saveSourceType(AnimationSourceType.THREEJS_2D)
+    _uiState.update {
+      it.copy(
+        sourceType = AnimationSourceType.THREEJS_2D,
+        sceneSpec = defSpec,
+        durationText = defSpec.durationSec.toString(),
+        timelineClips = buildTimelineFromSpec(defSpec, defSpec.durationSec, it.audioConfig.displayName.ifBlank { null }),
+        isPreviewPlaying = false,
+        toastMessage = "Reset to Forest Walk 2D starter scene.",
       )
     }
-    showMessage("Audio '${info.displayName}' siap digabungkan.")
+    runScene()
+  }
+
+  // --- Audio & System TTS ---
+  fun importAudioFromUri(uri: Uri) {
+    viewModelScope.launch {
+      try {
+        val cfg = withContext(Dispatchers.IO) { repo.inspectAudioUri(uri) }
+        _uiState.update {
+          it.copy(
+            audioConfig = cfg.copy(
+              loopIfShorter = it.audioConfig.loopIfShorter,
+              fadeOutEnd = it.audioConfig.fadeOutEnd,
+              syncPreviewAudio = it.audioConfig.syncPreviewAudio,
+            ),
+            timelineClips = buildTimelineFromSpec(it.sceneSpec, it.durationSec, cfg.displayName),
+            toastMessage = "Audio imported: ${cfg.displayName}",
+          )
+        }
+      } catch (e: Exception) {
+        showMessage("Failed to import audio: ${e.message}")
+      }
+    }
   }
 
   fun clearAudio() {
-    audioPreview.stop()
-    _uiState.update { it.copy(audioConfig = AudioBundleConfig()) }
+    audioPlayer.stop()
+    _uiState.update {
+      it.copy(
+        audioConfig = AudioBundleConfig(waveformBars = WavAudioUtils.defaultOrganicWaveform(56)),
+        timelineClips = buildTimelineFromSpec(it.sceneSpec, it.durationSec, null),
+        toastMessage = "Audio track cleared.",
+      )
+    }
+  }
+
+  fun setSyncPreviewAudio(sync: Boolean) {
+    _uiState.update { it.copy(audioConfig = it.audioConfig.copy(syncPreviewAudio = sync)) }
+    if (!sync) audioPlayer.stop()
   }
 
   fun setAudioLoop(loop: Boolean) {
@@ -660,34 +779,88 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     _uiState.update { it.copy(audioConfig = it.audioConfig.copy(fadeOutEnd = fade)) }
   }
 
-  fun setSyncPreviewAudio(sync: Boolean) {
-    _uiState.update { it.copy(audioConfig = it.audioConfig.copy(syncPreviewAudio = sync)) }
-    if (!sync) audioPreview.stop()
+  fun refreshSystemVoices() {
+    viewModelScope.launch {
+      val voices = ttsEngine.loadAvailableVoices()
+      _uiState.update {
+        val chosen = it.selectedSystemVoiceName.ifBlank { voices.firstOrNull()?.name.orEmpty() }
+        it.copy(systemVoices = voices, selectedSystemVoiceName = chosen)
+      }
+    }
   }
 
-  fun matchDurationToAudio() {
-    val durMs = _uiState.value.audioConfig.durationMs
-    if (durMs <= 0L) return
-    val sec = (durMs / 1000.0).roundToInt().coerceIn(1, 7200)
-    _uiState.update { it.copy(durationSecText = sec.toString()) }
-    runScene()
-    showMessage("Durasi video disamakan dengan audio ($sec detik).")
+  fun selectSystemVoice(name: String) {
+    _uiState.update { it.copy(selectedSystemVoiceName = name) }
   }
 
-  fun startBackgroundRender() {
-    stopPreviewOnly()
+  fun updateTtsSpeechParams(text: String? = null, pitch: Float? = null, rate: Float? = null) {
+    _uiState.update {
+      it.copy(
+        ttsSpeechText = text ?: it.ttsSpeechText,
+        ttsPitch = pitch ?: it.ttsPitch,
+        ttsRate = rate ?: it.ttsRate,
+      )
+    }
+  }
+
+  fun synthesizeTtsToTimeline() {
     val s = _uiState.value
-    when (s.sourceType) {
-      AnimationSourceType.LOTTIE -> repo.saveCurrentLottie(s.lottieJson)
-      AnimationSourceType.GODOT_2D -> repo.saveCurrentGodot2d(s.godot2dCode)
-      AnimationSourceType.THREEJS -> repo.saveCurrentCode(s.code)
+    if (s.isTtsBusy) return
+    val text = s.ttsSpeechText.trim()
+    if (text.isBlank()) {
+      showMessage("Enter voiceover dialogue text first.")
+      return
+    }
+    viewModelScope.launch {
+      _uiState.update { it.copy(isTtsBusy = true) }
+      try {
+        val outFile = File(appContext.filesDir, "tts_voiceover_${System.currentTimeMillis()}.wav")
+        val (wavFile, bars) = ttsEngine.synthesizeToWavFile(
+          text = text,
+          voiceName = s.selectedSystemVoiceName.ifBlank { null },
+          pitch = s.ttsPitch,
+          speechRate = s.ttsRate,
+          outFile = outFile,
+        )
+        val uri = Uri.fromFile(wavFile)
+        val inspected = withContext(Dispatchers.IO) { repo.inspectAudioUri(uri) }
+        _uiState.update {
+          it.copy(
+            isTtsBusy = false,
+            audioConfig = AudioBundleConfig(
+              uri = uri,
+              displayName = "TTS Voiceover",
+              durationMs = inspected.durationMs,
+              loopIfShorter = false,
+              fadeOutEnd = true,
+              syncPreviewAudio = true,
+              isTtsGenerated = true,
+              waveformBars = bars,
+            ),
+            timelineClips = buildTimelineFromSpec(it.sceneSpec, it.durationSec, "TTS Voiceover"),
+            toastMessage = "TTS Voiceover added to Audio track!",
+          )
+        }
+        audioPlayer.start(uri, looping = false)
+      } catch (e: Exception) {
+        _uiState.update { it.copy(isTtsBusy = false, toastMessage = e.message ?: "TTS synthesis failed.") }
+      }
+    }
+  }
+
+  // --- MP4 Render / Export ---
+  fun startBackgroundRender() {
+    val s = _uiState.value
+    if (s.isPreviewPlaying) {
+      audioPlayer.stop()
+      _uiState.update { it.copy(isPreviewPlaying = false) }
+      engineHost.setPlaying(false, s.durationSec, s.fpsOption.fps)
     }
     RenderForegroundService.startRender(
       context = appContext,
       sourceType = s.sourceType,
-      code = if (s.sourceType == AnimationSourceType.GODOT_2D) s.activeGodotPayload else s.activeContent,
-      extCode = s.customExtensionCode,
-      lottieBgHex = s.lottieBgOption.hex,
+      code = s.activeRenderPayload,
+      lottieBgHex = s.lottieBg.hex,
       width = s.resolution.width,
       height = s.resolution.height,
       ssaa = s.ssaaOption.value,
@@ -696,8 +869,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
       modeCode = s.renderMode.code,
       batchSizeFrames = s.batchSizeOption.frames,
       audioConfig = if (s.audioConfig.uri != null) s.audioConfig else null,
-      godotKind = s.godotContentKind,
-      godotPackName = s.godotPackName,
     )
   }
 
@@ -710,762 +881,42 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun exportCompletedVideoToUri(sourceUri: Uri, destUri: Uri) {
-    try {
-      appContext.contentResolver.openInputStream(sourceUri)?.use { input ->
-        appContext.contentResolver.openOutputStream(destUri)?.use { output ->
-          input.copyTo(output)
-        }
-      }
-      showMessage("Video MP4 berhasil disalin ke folder pilihan.")
-    } catch (e: Exception) {
-      showMessage("Gagal menyalin video: ${e.message}")
-    }
-  }
-
-  // --- Dual Engine TTS Studio (Google / Sistem HP Neural & Sherpa-ONNX Offline) ---
-
-  fun selectTtsEngineType(type: TtsEngineType) {
-    ttsRepo.saveEngineType(type)
-    _ttsState.update { it.copy(engineType = type) }
-    if (type != TtsEngineType.SHERPA_OFFLINE && _ttsState.value.systemVoices.isEmpty()) {
-      refreshSystemVoices()
-    }
-  }
-
-  fun selectSystemVoice(voiceName: String) {
-    ttsRepo.saveSelectedSystemVoiceName(voiceName)
-    _ttsState.update { it.copy(selectedSystemVoiceName = voiceName) }
-  }
-
-  private fun isIndonesianLocale(localeTag: String): Boolean {
-    return localeTag.startsWith("id", ignoreCase = true) ||
-      localeTag.startsWith("in", ignoreCase = true)
-  }
-
-  fun refreshSystemVoices() {
-    _ttsState.update { it.copy(systemTtsLoading = true) }
     viewModelScope.launch(Dispatchers.IO) {
-      val loaded = runCatching { systemTtsEngine.loadAvailableVoices() }.getOrDefault(emptyList())
-      val stored = _ttsState.value.selectedSystemVoiceName
-      val storedVoice = stored?.let { name -> loaded.firstOrNull { it.name == name } }
-      val chosen = if (storedVoice != null && isIndonesianLocale(storedVoice.localeTag)) {
-        storedVoice.name
-      } else {
-        loaded.firstOrNull { isIndonesianLocale(it.localeTag) && it.isLocal && it.isLikelyMale }?.name
-          ?: loaded.firstOrNull { isIndonesianLocale(it.localeTag) && it.isLikelyMale }?.name
-          ?: loaded.firstOrNull { isIndonesianLocale(it.localeTag) && it.isLocal }?.name
-          ?: loaded.firstOrNull { isIndonesianLocale(it.localeTag) }?.name
-      }
-      ttsRepo.saveSelectedSystemVoiceName(chosen)
-      _ttsState.update { state ->
-        val fallbackToSherpa = loaded.isEmpty() &&
-          state.engineType == TtsEngineType.SYSTEM_NEURAL &&
-          state.selectedVoice?.isInstalled == true
-        state.copy(
-          systemVoices = loaded,
-          selectedSystemVoiceName = chosen,
-          systemTtsLoading = false,
-          engineType = if (fallbackToSherpa) TtsEngineType.SHERPA_OFFLINE else state.engineType,
-        )
-      }
-    }
-  }
-
-  fun selectTtsVoice(voiceId: String) {
-    ttsRepo.saveSelectedVoiceId(voiceId)
-    _ttsState.update { it.copy(selectedVoiceId = voiceId) }
-  }
-
-  fun downloadTtsVoice(voiceId: String) {
-    if (_ttsState.value.downloadPhase is ModelDownloadPhase.Downloading) return
-    val target = _ttsState.value.voices.firstOrNull { it.spec.id == voiceId } ?: return
-    viewModelScope.launch(Dispatchers.IO) {
-      _ttsState.update {
-        it.copy(downloadPhase = ModelDownloadPhase.Downloading(voiceId, "Menyiapkan unduhan…", 0.02f))
-      }
-      try {
-        ttsRepo.downloadBuiltInVoice(target.spec) { progress, label ->
-          _ttsState.update {
-            it.copy(downloadPhase = ModelDownloadPhase.Downloading(voiceId, label, progress))
+      runCatching {
+        appContext.contentResolver.openInputStream(sourceUri)?.use { input ->
+          appContext.contentResolver.openOutputStream(destUri)?.use { output ->
+            input.copyTo(output)
           }
         }
-        ttsRepo.saveSelectedVoiceId(voiceId)
-        _ttsState.update {
-          it.copy(
-            voices = ttsRepo.getAllVoiceStates(),
-            selectedVoiceId = voiceId,
-            downloadPhase = ModelDownloadPhase.Idle,
-          )
-        }
-        showMessage("Model suara '${target.spec.name}' siap dipakai offline!")
-      } catch (e: Exception) {
-        _ttsState.update {
-          it.copy(
-            voices = ttsRepo.getAllVoiceStates(),
-            downloadPhase = ModelDownloadPhase.Error(
-              "Gagal mengunduh model: ${e.message ?: "Periksa koneksi internet Anda."}"
-            ),
-          )
-        }
+        withContext(Dispatchers.Main) { showMessage("Video saved to selected folder.") }
+      }.onFailure {
+        withContext(Dispatchers.Main) { showMessage("Save failed: ${it.message}") }
       }
     }
   }
 
-  fun setPendingCustomOnnxUri(uri: Uri) {
-    val label = uri.lastPathSegment?.substringAfterLast('/') ?: "model.onnx"
-    _ttsState.update { it.copy(pendingCustomOnnxUri = uri, pendingCustomOnnxName = label) }
-  }
-
-  fun setPendingCustomTokensUri(uri: Uri) {
-    val label = uri.lastPathSegment?.substringAfterLast('/') ?: "tokens.txt"
-    _ttsState.update { it.copy(pendingCustomTokensUri = uri, pendingCustomTokensName = label) }
-  }
-
-  fun clearPendingCustomModel() {
-    _ttsState.update {
-      it.copy(
-        pendingCustomOnnxUri = null,
-        pendingCustomOnnxName = "",
-        pendingCustomTokensUri = null,
-        pendingCustomTokensName = "",
-      )
-    }
-  }
-
-  fun importCustomTtsModel(onnxUri: Uri, tokensUri: Uri, displayName: String) {
-    if (_ttsState.value.downloadPhase is ModelDownloadPhase.Downloading) return
-    clearPendingCustomModel()
+  fun saveVideoToMovies(sourceUri: Uri, fileName: String) {
     viewModelScope.launch(Dispatchers.IO) {
-      _ttsState.update {
-        it.copy(downloadPhase = ModelDownloadPhase.Downloading("custom", "Mengimpor model lokal…", 0.1f))
-      }
-      try {
-        val spec = ttsRepo.importCustomModel(onnxUri, tokensUri, displayName) { p, label ->
-          _ttsState.update {
-            it.copy(downloadPhase = ModelDownloadPhase.Downloading("custom", label, p))
+      runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+          val values = ContentValues().apply {
+            put(MediaStore.Video.Media.DISPLAY_NAME, fileName)
+            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+            put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/studiaw inc")
           }
-        }
-        ttsRepo.saveSelectedVoiceId(spec.id)
-        _ttsState.update {
-          it.copy(
-            voices = ttsRepo.getAllVoiceStates(),
-            selectedVoiceId = spec.id,
-            downloadPhase = ModelDownloadPhase.Idle,
-          )
-        }
-        showMessage("Model kustom '${spec.name}' siap dipakai offline!")
-      } catch (e: Exception) {
-        _ttsState.update {
-          it.copy(
-            downloadPhase = ModelDownloadPhase.Error("Gagal impor model: ${e.message ?: "Kesalahan file"}"),
-          )
-        }
-      }
-    }
-  }
-
-  fun deleteTtsVoice(voiceId: String) {
-    ttsEngine.release()
-    ttsRepo.deleteVoice(voiceId)
-    val updated = ttsRepo.getAllVoiceStates()
-    val nextSelected = if (_ttsState.value.selectedVoiceId == voiceId) {
-      updated.firstOrNull { it.isInstalled }?.spec?.id ?: TtsModelRepository.DEFAULT_VOICE_ID
-    } else {
-      _ttsState.value.selectedVoiceId
-    }
-    ttsRepo.saveSelectedVoiceId(nextSelected)
-    _ttsState.update { it.copy(voices = updated, selectedVoiceId = nextSelected) }
-    showMessage("File model suara dihapus.")
-  }
-
-  fun dismissTtsDownloadError() {
-    _ttsState.update { it.copy(downloadPhase = ModelDownloadPhase.Idle) }
-  }
-
-  // --- Voice Cloning (Mic Recording, Multi-Format Audio Import & Pocket TTS Model) ---
-
-  fun downloadCloneModel(modelId: String) {
-    if (_ttsState.value.downloadPhase is ModelDownloadPhase.Downloading) return
-    val target = _ttsState.value.cloneModels.firstOrNull { it.spec.id == modelId } ?: return
-    viewModelScope.launch(Dispatchers.IO) {
-      _ttsState.update {
-        it.copy(downloadPhase = ModelDownloadPhase.Downloading(modelId, "Menyiapkan unduhan model kloning…", 0.02f))
-      }
-      try {
-        ttsRepo.downloadCloneModel(target.spec) { progress, label ->
-          _ttsState.update {
-            it.copy(downloadPhase = ModelDownloadPhase.Downloading(modelId, label, progress))
-          }
-        }
-        ttsRepo.saveSelectedCloneModelId(modelId)
-        _ttsState.update {
-          it.copy(
-            cloneModels = ttsRepo.getAllCloneModelStates(),
-            selectedCloneModelId = modelId,
-            downloadPhase = ModelDownloadPhase.Idle,
-          )
-        }
-        showMessage("Model kloning '${target.spec.name}' siap digunakan!")
-      } catch (e: Exception) {
-        _ttsState.update {
-          it.copy(
-            cloneModels = ttsRepo.getAllCloneModelStates(),
-            downloadPhase = ModelDownloadPhase.Error(
-              "Gagal mengunduh model kloning: ${e.message ?: "Periksa koneksi internet Anda."}"
-            ),
-          )
-        }
-      }
-    }
-  }
-
-  fun deleteCloneModel(modelId: String) {
-    ttsEngine.release()
-    ttsRepo.deleteCloneModel(modelId)
-    _ttsState.update { it.copy(cloneModels = ttsRepo.getAllCloneModelStates()) }
-    showMessage("Model kloning suara dihapus.")
-  }
-
-  fun startCloneRecording(onAutoStop: () -> Unit = {}) {
-    stopTtsPreview()
-    voiceRecorder.startRecording(
-      scope = viewModelScope,
-      maxDurationMs = 14_000L,
-      onAutoStopReady = onAutoStop,
-      onError = { err -> showMessage(err) },
-    )
-  }
-
-  fun stopAndSaveCloneRecording(profileName: String) {
-    viewModelScope.launch(Dispatchers.IO) {
-      try {
-        val tempWav = ttsRepo.createTempRecordingWavFile()
-        val decoded = voiceRecorder.stopAndWriteWav(tempWav)
-        val saved = ttsRepo.saveRecordedClonedVoice(tempWav, decoded, profileName)
-        _ttsState.update {
-          it.copy(
-            clonedVoices = ttsRepo.getClonedVoices(),
-            selectedClonedVoiceId = saved.id,
-          )
-        }
-        showMessage("Suara kloning '${saved.name}' (~${saved.estimatedF0Hz.toInt()} Hz) tersimpan & aktif.")
-      } catch (e: Exception) {
-        showMessage("Gagal menyimpan rekaman suara: ${e.message ?: "Pastikan berbicara minimal 1 detik"}")
-      }
-    }
-  }
-
-  fun cancelCloneRecording() {
-    voiceRecorder.cancelRecording()
-  }
-
-  fun importClonedVoiceFromUri(uri: Uri, customName: String? = null) {
-    if (_ttsState.value.cloneImporting) return
-    _ttsState.update { it.copy(cloneImporting = true) }
-    viewModelScope.launch(Dispatchers.IO) {
-      try {
-        val saved = ttsRepo.saveClonedVoiceFromUri(uri, customName)
-        _ttsState.update {
-          it.copy(
-            cloneImporting = false,
-            clonedVoices = ttsRepo.getClonedVoices(),
-            selectedClonedVoiceId = saved.id,
-          )
-        }
-        showMessage("Audio '${saved.name}' (~${saved.estimatedF0Hz.toInt()} Hz) diimpor & aktif untuk dubbing!")
-      } catch (e: Exception) {
-        _ttsState.update { it.copy(cloneImporting = false) }
-        showMessage("Gagal impor audio referensi: ${e.message ?: "Format tidak terbaca"}")
-      }
-    }
-  }
-
-  fun selectClonedVoice(voiceId: String?) {
-    val nextId = if (_ttsState.value.selectedClonedVoiceId == voiceId) null else voiceId
-    ttsRepo.saveSelectedClonedVoiceId(nextId)
-    _ttsState.update { it.copy(selectedClonedVoiceId = nextId) }
-    if (nextId != null) {
-      val name = _ttsState.value.clonedVoices.firstOrNull { it.id == nextId }?.name ?: "Kloning"
-      showMessage("Profil suara global '$name' aktif (terkunci stabil untuk dubbing).")
-    } else {
-      showMessage("Profil global dinonaktifkan (kartu tetap memakai profil terkunci masing-masing jika dipilih).")
-    }
-  }
-
-  fun toggleClonedVoiceLock(voiceId: String) {
-    val updated = ttsRepo.toggleClonedVoiceLock(voiceId) ?: return
-    _ttsState.update { it.copy(clonedVoices = ttsRepo.getClonedVoices()) }
-    showMessage(
-      if (updated.isLocked) {
-        "Profil '${updated.name}' dikunci stabil: 1 profil = 1 suara & logat konsisten per kalimat."
-      } else {
-        "Kunci '${updated.name}' dibuka (izinkan variasi intonasi bebas)."
-      },
-    )
-  }
-
-  fun setClonedVoiceEmotionResponsiveness(
-    voiceId: String,
-    mode: com.example.tts.EmotionResponsiveness,
-  ) {
-    val updated = ttsRepo.setClonedVoiceEmotionResponsiveness(voiceId, mode) ?: return
-    _ttsState.update { it.copy(clonedVoices = ttsRepo.getClonedVoices()) }
-    val cal = com.example.tts.AudioPostProcessor.calibrateCharacterEmotion(
-      profile = updated.toAcousticProfile(),
-      emotion = com.example.tts.VoiceEmotion.KAGET,
-      responsiveness = mode,
-    )
-    showMessage(
-      String.format(
-        java.util.Locale.US,
-        "Emosi '${updated.name}': %s (batas %+.1f s/d %+.1f st, timbre tetap terkunci).",
-        mode.label,
-        cal.maxDownSemitones,
-        cal.maxUpSemitones,
-      ),
-    )
-  }
-
-  fun selectLineClonedVoice(lineId: String, clonedVoiceId: String?) {
-    updateDialogueLine(lineId) { it.copy(clonedVoiceId = clonedVoiceId) }
-    val msg = when (clonedVoiceId) {
-      null -> "Baris mengikuti profil global."
-      com.example.tts.DialogueLine.CLONE_NONE -> "Baris memakai suara preset biasa (tanpa kloning)."
-      else -> {
-        val name = _ttsState.value.clonedVoices.firstOrNull { it.id == clonedVoiceId }?.name ?: "Profil"
-        "Baris dikunci ke suara '$name' secara stabil."
-      }
-    }
-    showMessage(msg)
-  }
-
-  fun deleteClonedVoice(voiceId: String) {
-    stopTtsPreview()
-    ttsRepo.deleteClonedVoice(voiceId)
-    val updatedLines = _ttsState.value.dialogueLines.map { line ->
-      if (line.clonedVoiceId == voiceId) line.copy(clonedVoiceId = null) else line
-    }
-    ttsRepo.saveDialogueDraft(updatedLines)
-    _ttsState.update {
-      it.copy(
-        clonedVoices = ttsRepo.getClonedVoices(),
-        selectedClonedVoiceId = ttsRepo.getSelectedClonedVoiceId(),
-        dialogueLines = updatedLines,
-      )
-    }
-    showMessage("Profil suara kloning dihapus.")
-  }
-
-  fun togglePlayClonedVoice(profile: ClonedVoiceProfile) {
-    if (_ttsState.value.playingClonedVoiceId == profile.id) {
-      audioPreview.stop()
-      _ttsState.update { it.copy(playingClonedVoiceId = null) }
-    } else {
-      stopPreviewOnly()
-      val uri = Uri.fromFile(File(profile.wavPath))
-      _ttsState.update { it.copy(playingClonedVoiceId = profile.id, isPreviewPlaying = false) }
-      audioPreview.start(uri, looping = false) {
-        _ttsState.update { it.copy(playingClonedVoiceId = null) }
-      }
-    }
-  }
-
-  fun addDialogueLine(preset: VoiceCharacterPreset = VoiceCharacterPreset.NARATOR) {
-    val updated = _ttsState.value.dialogueLines + DialogueLine(
-      id = UUID.randomUUID().toString(),
-      speakerName = preset.defaultTag,
-      preset = preset,
-    )
-    saveAndPublishDialogue(updated)
-  }
-
-  fun addSfxLine() {
-    val cue = SFX_CATALOG[2] // Meong Tanya as inviting default SFX
-    val updated = _ttsState.value.dialogueLines + DialogueLine(
-      id = UUID.randomUUID().toString(),
-      speakerName = "SFX • ${cue.label}",
-      preset = VoiceCharacterPreset.NARATOR,
-      text = "@sfx:${cue.tag}",
-      speed = cue.defaultSpeed,
-      pitchFactor = cue.defaultPitch,
-      reverbAmount = cue.defaultReverb,
-      eqPreset = cue.defaultEq,
-      pauseAfterMs = cue.defaultPauseMs,
-      includeBreath = false,
-    )
-    saveAndPublishDialogue(updated)
-  }
-
-  fun removeDialogueLine(lineId: String) {
-    val current = _ttsState.value.dialogueLines
-    if (current.size <= 1) {
-      showMessage("Minimal harus ada 1 baris dialog.")
-      return
-    }
-    saveAndPublishDialogue(current.filterNot { it.id == lineId })
-  }
-
-  fun moveDialogueLine(lineId: String, direction: Int) {
-    val current = _ttsState.value.dialogueLines.toMutableList()
-    val idx = current.indexOfFirst { it.id == lineId }
-    if (idx < 0) return
-    val targetIdx = idx + direction
-    if (targetIdx !in current.indices) return
-    val item = current.removeAt(idx)
-    current.add(targetIdx, item)
-    saveAndPublishDialogue(current)
-  }
-
-  fun updateDialogueLine(lineId: String, transform: (DialogueLine) -> DialogueLine) {
-    val current = _ttsState.value.dialogueLines
-    var autoSplitCount = 0
-    val updated = buildList {
-      for (line in current) {
-        if (line.id != lineId) {
-          add(line)
-        } else {
-          val next = transform(line)
-          if (next.text != line.text && TtsScriptParser.looksLikeStructuredScript(next.text)) {
-            val parsed = TtsScriptParser.parseScriptLines(next.text)
-            if (parsed.size >= 2) {
-              addAll(parsed)
-              autoSplitCount = parsed.size
-              continue
-            }
-          }
-          add(next)
-        }
-      }
-    }
-    saveAndPublishDialogue(updated)
-    if (autoSplitCount > 0) {
-      showMessage("Skrip otomatis dipisahkan menjadi $autoSplitCount baris perintah & ucapan.")
-    }
-  }
-
-  fun applyDialoguePreset(lineId: String, preset: VoiceCharacterPreset) {
-    updateDialogueLine(lineId) { it.withPreset(preset) }
-  }
-
-  fun resetSampleDialogue() {
-    saveAndPublishDialogue(TtsModelRepository.catStoryboard40sDialogue())
-    showMessage("Skrip suara adegan kucing 40 detik dimuat.")
-  }
-
-  fun importScriptToDialogueLines(scriptText: String) {
-    val parsed = parseScriptLines(scriptText)
-    if (parsed.isEmpty()) {
-      showMessage("Teks skrip kosong.")
-      return
-    }
-    val profiles = _ttsState.value.clonedVoices
-    val bound = if (profiles.isEmpty()) {
-      parsed
-    } else {
-      parsed.map { line ->
-        val matched = profiles.firstOrNull { p ->
-          p.name.equals(line.speakerName.trim(), ignoreCase = true)
-        }
-        if (matched != null) line.copy(clonedVoiceId = matched.id, lockVoice = true) else line
-      }
-    }
-    saveAndPublishDialogue(bound)
-    showMessage("${bound.size} baris suara berhasil dimuat beserta penguncian profil & kontrol efek.")
-  }
-
-  private fun saveAndPublishDialogue(lines: List<DialogueLine>) {
-    _ttsState.update { it.copy(dialogueLines = lines) }
-    ttsRepo.saveDialogueDraft(lines)
-  }
-
-  fun generateDialogueAudio() {
-    val state = _ttsState.value
-    if (state.synthesisPhase is TtsSynthesisPhase.Generating) return
-    val validLines = state.dialogueLines.filter { it.text.isNotBlank() }
-    if (validLines.isEmpty()) {
-      _ttsState.update {
-        it.copy(synthesisPhase = TtsSynthesisPhase.Error("Tuliskan minimal satu baris teks atau @sfx:."))
-      }
-      return
-    }
-    val voice = state.selectedVoice
-    val cloneModel = state.selectedCloneModel
-    val clonedVoice = state.selectedClonedVoice
-    val isSherpaOnly = state.engineType == TtsEngineType.SHERPA_OFFLINE
-    val isCloneOnly = state.engineType == TtsEngineType.CLONE_ZERO_SHOT
-    val needsSpeechModel = validLines.any { !SherpaTtsEngine.isSfxLine(it) }
-    if (needsSpeechModel && isSherpaOnly && (voice == null || !voice.isInstalled)) {
-      _ttsState.update {
-        it.copy(synthesisPhase = TtsSynthesisPhase.Error("Unduh atau pilih model suara Sherpa-ONNX terlebih dahulu, atau ganti ke Hibrida / Google HP."))
-      }
-      return
-    }
-    val hasAnyLineClone = clonedVoice != null || validLines.any { line ->
-      !SherpaTtsEngine.isSfxLine(line) &&
-        line.clonedVoiceId != null &&
-        line.clonedVoiceId != DialogueLine.CLONE_NONE &&
-        state.clonedVoices.any { it.id == line.clonedVoiceId }
-    }
-    if (needsSpeechModel && isCloneOnly) {
-      if (cloneModel == null || !cloneModel.isInstalled) {
-        _ttsState.update {
-          it.copy(synthesisPhase = TtsSynthesisPhase.Error("Unduh Model Kloning AI (Pocket TTS) terlebih dahulu di bagian Kloning Suara."))
-        }
-        return
-      }
-      if (!hasAnyLineClone) {
-        _ttsState.update {
-          it.copy(synthesisPhase = TtsSynthesisPhase.Error("Rekam atau impor audio referensi (.wav/.mp3/.m4a) dan aktifkan profil kloning."))
-        }
-        return
-      }
-    }
-
-    stopPreviewOnly()
-    synthesisJob?.cancel()
-    val useNotationBeta = state.notationConfig.jalurNotasiBeta &&
-      state.engineType != TtsEngineType.CLONE_ZERO_SHOT
-    synthesisJob = viewModelScope.launch(Dispatchers.IO) {
-      _ttsState.update {
-        it.copy(
-          isPreviewPlaying = false,
-          playingClonedVoiceId = null,
-          synthesisPhase = TtsSynthesisPhase.Generating(
-            0.05f,
-            when {
-              !needsSpeechModel -> "Menyiapkan sintesis suara DSP…"
-              useNotationBeta -> "Menjalankan Jalur Notasi Suku Kata & Voice Changer Penyatu…"
-              isCloneOnly -> "Menyiapkan kloning zero-shot Pocket TTS…"
-              state.engineType == TtsEngineType.HYBRID_AUTO -> "Menyiapkan sintesis Hibrida (suara terkunci stabil)…"
-              isSherpaOnly -> "Memuat mesin lokal Sherpa-ONNX…"
-              else -> "Menyintesis kalimat dengan suara Google Indo HP…"
-            },
-          ),
-        )
-      }
-      try {
-        val result = if (useNotationBeta) {
-          ttsEngine.synthesizeNotationDialogueToWav(
-            allVoices = state.voices,
-            defaultVoice = voice,
-            lines = validLines,
-            profiles = state.characterProfiles,
-            emotionPatterns = state.emotionPatterns,
-            notationConfig = state.notationConfig,
-            notationRepo = notationRepo,
-            systemEngine = systemTtsEngine,
-            systemVoiceName = state.selectedSystemVoiceName,
-          ) { progress, detail ->
-            _ttsState.update {
-              it.copy(synthesisPhase = TtsSynthesisPhase.Generating(progress, detail))
-            }
-          }
-        } else {
-          ttsEngine.synthesizeDialogueToWav(
-            voice = voice,
-            lines = validLines,
-            engineType = state.engineType,
-            systemEngine = systemTtsEngine,
-            systemVoiceName = state.selectedSystemVoiceName,
-            cloneModel = cloneModel,
-            clonedVoice = clonedVoice,
-            allClonedVoices = state.clonedVoices,
-          ) { progress, detail ->
-            _ttsState.update {
-              it.copy(synthesisPhase = TtsSynthesisPhase.Generating(progress, detail))
+          val outUri = appContext.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+          if (outUri != null) {
+            appContext.contentResolver.openInputStream(sourceUri)?.use { input ->
+              appContext.contentResolver.openOutputStream(outUri)?.use { output ->
+                input.copyTo(output)
+              }
             }
           }
         }
-        _ttsState.update {
-          it.copy(
-            characterProfiles = if (useNotationBeta) notationRepo.loadProfiles(it.clonedVoices) else it.characterProfiles,
-            notationCacheStats = notationRepo.audioCache.statsSummary(),
-            synthesisPhase = TtsSynthesisPhase.Ready(
-              wavUri = result.uri,
-              fileName = result.fileName,
-              durationMs = result.durationMs,
-              sizeBytes = result.sizeBytes,
-              voiceName = result.engineUsedLabel,
-              lineCount = validLines.size,
-            ),
-          )
-        }
-      } catch (_: CancellationException) {
-        _ttsState.update { it.copy(synthesisPhase = TtsSynthesisPhase.Idle) }
-      } catch (e: Exception) {
-        _ttsState.update {
-          it.copy(
-            synthesisPhase = TtsSynthesisPhase.Error(
-              "Gagal memproses suara: ${e.message ?: "Kesalahan sintesis"}"
-            )
-          )
-        }
+        withContext(Dispatchers.Main) { showMessage("Saved to Movies/studiaw inc") }
+      }.onFailure {
+        withContext(Dispatchers.Main) { showMessage("Gallery save error: ${it.message}") }
       }
-    }
-  }
-
-  fun cancelDialogueSynthesis() {
-    synthesisJob?.cancel()
-    synthesisJob = null
-    _ttsState.update { it.copy(synthesisPhase = TtsSynthesisPhase.Idle) }
-    showMessage("Pembuatan suara dibatalkan.")
-  }
-
-  // --- Sistem Notasi Suara & Voice Changer Penyatu (L1-L7, additive default OFF) ---
-
-  fun setJalurNotasiBeta(enabled: Boolean) {
-    val updated = _ttsState.value.notationConfig.copy(jalurNotasiBeta = enabled)
-    notationRepo.saveConfig(updated)
-    _ttsState.update { it.copy(notationConfig = updated) }
-    showMessage(
-      if (enabled) {
-        "Jalur Notasi (Beta) aktif: kontrol suku kata, bobot suara & ruang bersama -16 LUFS."
-      } else {
-        "Jalur Notasi (Beta) dimatikan: kembali ke jalur suara klasik 100%."
-      },
-    )
-  }
-
-  fun setRuangBersamaWet(wet: Float) {
-    val updated = _ttsState.value.notationConfig.copy(ruangBersamaWet = wet.coerceIn(0.10f, 0.20f))
-    notationRepo.saveConfig(updated)
-    _ttsState.update { it.copy(notationConfig = updated) }
-  }
-
-  fun updateExternalEngineSettings(ext: ExternalEngineSettings) {
-    val updated = _ttsState.value.notationConfig.copy(externalEngine = ext)
-    notationRepo.saveConfig(updated)
-    _ttsState.update { it.copy(notationConfig = updated) }
-    showMessage(
-      if (ext.enabled && ext.endpointUrl.isNotBlank()) {
-        "Adaptor mesin eksternal HTTP diaktifkan (cadangan otomatis ke Sherpa/HP)."
-      } else {
-        "Setelan mesin eksternal disimpan."
-      },
-    )
-  }
-
-  fun clearNotationCache() {
-    notationRepo.audioCache.clearAll()
-    _ttsState.update { it.copy(notationCacheStats = notationRepo.audioCache.statsSummary()) }
-    showMessage("Cache audio notasi dibersihkan.")
-  }
-
-  fun upsertCharacterProfile(profile: CharacterVoiceProfile) {
-    val list = _ttsState.value.characterProfiles.toMutableList()
-    val idx = list.indexOfFirst { it.id == profile.id }
-    if (idx >= 0) list[idx] = profile else list.add(profile)
-    notationRepo.saveProfiles(list)
-    _ttsState.update { it.copy(characterProfiles = list) }
-    showMessage("Profil tokoh '${profile.nama}' disimpan.")
-  }
-
-  fun deleteCharacterProfile(profileId: String) {
-    val current = _ttsState.value.characterProfiles
-    if (current.size <= 1) {
-      showMessage("Minimal harus tersisa 1 profil tokoh.")
-      return
-    }
-    val updated = current.filterNot { it.id == profileId }
-    notationRepo.saveProfiles(updated)
-    _ttsState.update { it.copy(characterProfiles = updated) }
-    showMessage("Profil tokoh dihapus.")
-  }
-
-  fun updateEmotionPattern(pattern: EmotionPattern) {
-    val updated = _ttsState.value.emotionPatterns.toMutableMap()
-    updated[pattern.nama] = pattern
-    notationRepo.saveEmotionPatterns(updated)
-    _ttsState.update { it.copy(emotionPatterns = updated) }
-  }
-
-  fun resetEmotionPatterns() {
-    val defaults = NotationDefaults.DEFAULT_EMOTION_PATTERNS
-    notationRepo.saveEmotionPatterns(defaults)
-    _ttsState.update { it.copy(emotionPatterns = defaults) }
-    showMessage("Pola 6 emosi dikembalikan ke setelan bawaan.")
-  }
-
-  fun selectLineForNotationEditor(lineId: String?) {
-    _ttsState.update { it.copy(activeNotationLineId = lineId) }
-  }
-
-  fun updateLineNotation(lineId: String, notasi: NotasiKalimat) {
-    val cleanJson = notasi.copy(isManualEdited = true).toJsonString(pretty = false)
-    updateDialogueLine(lineId) { it.copy(customNotationJson = cleanJson) }
-  }
-
-  fun resetLineNotationToAuto(lineId: String) {
-    updateDialogueLine(lineId) { it.copy(customNotationJson = null) }
-    showMessage("Notasi baris dikembalikan ke penyusun otomatis.")
-  }
-
-  fun runNotationAcceptanceSuite() {
-    viewModelScope.launch(Dispatchers.Default) {
-      val results = NotationAcceptanceRunner.runUnitLevelChecks()
-      _ttsState.update { it.copy(acceptanceResults = results) }
-      val passCount = results.count { it.passed }
-      showMessage("Uji Notasi U1–U6 selesai: $passCount/${results.size} lolos.")
-    }
-  }
-
-  fun togglePlayGeneratedTts() {
-    val ready = _ttsState.value.synthesisPhase as? TtsSynthesisPhase.Ready ?: return
-    if (_ttsState.value.isPreviewPlaying) {
-      audioPreview.stop()
-      _ttsState.update { it.copy(isPreviewPlaying = false) }
-    } else {
-      stopPreviewOnly()
-      _ttsState.update { it.copy(isPreviewPlaying = true, playingClonedVoiceId = null) }
-      audioPreview.start(ready.wavUri, looping = false) {
-        _ttsState.update { it.copy(isPreviewPlaying = false) }
-      }
-    }
-  }
-
-  fun stopTtsPreview() {
-    if (_ttsState.value.isPreviewPlaying || _ttsState.value.playingClonedVoiceId != null) {
-      audioPreview.stop()
-      _ttsState.update { it.copy(isPreviewPlaying = false, playingClonedVoiceId = null) }
-    }
-  }
-
-  fun applyGeneratedTtsToStudio(matchVideoDuration: Boolean) {
-    val ready = _ttsState.value.synthesisPhase as? TtsSynthesisPhase.Ready ?: return
-    stopTtsPreview()
-    val durSec = (ready.durationMs / 1000.0).roundToInt().coerceIn(1, 7200)
-    _uiState.update { state ->
-      state.copy(
-        durationSecText = if (matchVideoDuration) durSec.toString() else state.durationSecText,
-        audioConfig = state.audioConfig.copy(
-          uri = ready.wavUri,
-          displayName = "${ready.fileName} (TTS)",
-          durationMs = ready.durationMs,
-          loopIfShorter = false,
-          fadeOutEnd = true,
-          syncPreviewAudio = true,
-          isTtsGenerated = true,
-        ),
-      )
-    }
-    if (matchVideoDuration) {
-      runScene()
-      showMessage("Suara TTS terpasang & durasi video disesuaikan ke $durSec dtk.")
-    } else {
-      showMessage("Suara TTS siap digabungkan di tab Studio.")
-    }
-  }
-
-  fun exportTtsWavToUri(sourceUri: Uri, destUri: Uri) {
-    try {
-      appContext.contentResolver.openInputStream(sourceUri)?.use { input ->
-        appContext.contentResolver.openOutputStream(destUri)?.use { output ->
-          input.copyTo(output)
-        }
-      }
-      showMessage("File audio WAV berhasil disimpan.")
-    } catch (e: Exception) {
-      showMessage("Gagal menyimpan audio WAV: ${e.message}")
     }
   }
 
@@ -1478,17 +929,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   override fun onCleared() {
-    synthesisJob?.cancel()
-    voiceRecorder.cancelRecording()
-    audioPreview.stop()
+    audioPlayer.stop()
     ttsEngine.release()
-    systemTtsEngine.release()
     super.onCleared()
-  }
-
-  companion object {
-    fun parseScriptLines(scriptText: String): List<DialogueLine> {
-      return TtsScriptParser.parseScriptLines(scriptText)
-    }
   }
 }

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="id">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
@@ -9,7 +9,7 @@
     padding: 0;
     width: 100%;
     height: 100%;
-    background: #0d0f0e;
+    background: #0b0a14;
     overflow: hidden;
     display: flex;
     align-items: center;
@@ -20,13 +20,12 @@
     max-width: 100%;
     max-height: 100%;
     object-fit: contain;
-    background: #090a09;
+    background: #0b0a14;
   }
 </style>
 <script src="lib/three.min.js"></script>
 <script src="lib/mp4-muxer.js"></script>
 <script src="lib/lottie_engine.js"></script>
-<script src="ghibli_engine.js"></script>
 </head>
 <body>
 <canvas id="cv"></canvas>
@@ -36,24 +35,51 @@
   const cv = document.getElementById("cv");
   const cvLottie = document.getElementById("cvLottie");
   let activeCanvas = cv;
-  let lottieCtx = cvLottie.getContext("2d");
+  const lottieCtx = cvLottie.getContext("2d");
   let ssaaCanvas = null;
   let ssaaCtx = null;
   let renderer = null;
   let frameFn = null;
+  let sceneCleanup = null;
   let playing = false;
   let rendering = false;
   let cancelRequested = false;
-  let curW = 1920, curH = 1080, curFps = 24, curDur = 24, curSsaa = 1.35;
+  let curW = 1920, curH = 1080, curFps = 60, curDur = 8, curSsaa = 1.0;
   let previewTimeOffset = 0;
   let previewStart = 0;
   let rafId = 0;
   let lastReportedTime = -1;
+  let fpsWindowStart = 0;
+  let fpsFrameCount = 0;
+  let lastRenderMs = 2.4;
+
+  const textureCache = new Map();
+  const textureLoader = new THREE.TextureLoader();
+
+  function loadTextureCached(url, onReady) {
+    if (!url) return null;
+    if (textureCache.has(url)) {
+      const tex = textureCache.get(url);
+      if (onReady && tex.image) onReady(tex);
+      return tex;
+    }
+    const tex = textureLoader.load(url, (loaded) => {
+      loaded.encoding = THREE.sRGBEncoding;
+      loaded.needsUpdate = true;
+      if (onReady) onReady(loaded);
+      if (!playing && frameFn) {
+        try { frameFn(previewTimeOffset, Math.round(previewTimeOffset * curFps)); } catch (e) {}
+      }
+    });
+    tex.encoding = THREE.sRGBEncoding;
+    textureCache.set(url, tex);
+    return tex;
+  }
 
   function initRenderer() {
     if (renderer) return true;
     if (!window.THREE) {
-      notifyStatus(false, "three.min.js gagal dimuat.");
+      notifyStatus(false, "three.min.js failed to load.");
       return false;
     }
     renderer = new THREE.WebGLRenderer({
@@ -63,7 +89,7 @@
       powerPreference: "high-performance"
     });
     renderer.setPixelRatio(1);
-    renderer.autoClear = false;
+    renderer.autoClear = true;
     renderer.outputEncoding = THREE.sRGBEncoding;
     return true;
   }
@@ -75,9 +101,24 @@
   }
 
   function reportPreviewTime(t) {
-    if (Math.abs(t - lastReportedTime) >= 0.08 && window.AndroidBridge && window.AndroidBridge.onPreviewTime) {
+    if (Math.abs(t - lastReportedTime) >= 0.05 && window.AndroidBridge && window.AndroidBridge.onPreviewTime) {
       lastReportedTime = t;
       window.AndroidBridge.onPreviewTime(t);
+    }
+  }
+
+  function reportTelemetry(now, frameCostMs) {
+    lastRenderMs = lastRenderMs * 0.8 + frameCostMs * 0.2;
+    if (!fpsWindowStart) fpsWindowStart = now;
+    fpsFrameCount++;
+    const span = now - fpsWindowStart;
+    if (span >= 450) {
+      const measuredFps = Math.max(1, Math.min(curFps, Math.round((fpsFrameCount * 1000) / span)));
+      if (window.AndroidBridge && window.AndroidBridge.onTelemetry) {
+        window.AndroidBridge.onTelemetry(measuredFps, Number(lastRenderMs.toFixed(1)));
+      }
+      fpsWindowStart = now;
+      fpsFrameCount = 0;
     }
   }
 
@@ -120,88 +161,528 @@
     if (!playing || !frameFn || rendering) return;
     const elapsed = (now - previewStart) / 1000;
     const t = (previewTimeOffset + elapsed) % curDur;
+    const t0 = performance.now();
     try {
       frameFn(t, Math.round(t * curFps));
       reportPreviewTime(t);
     } catch (e) {
       playing = false;
-      notifyStatus(false, "Galat pratinjau: " + e.message);
+      notifyStatus(false, "Preview error: " + e.message);
       return;
     }
+    reportTelemetry(now, performance.now() - t0);
     rafId = requestAnimationFrame(previewLoop);
   }
 
-  window.AndroidStudio = {
-    applyExtension(extCode) {
-      if (!extCode || !extCode.trim()) return true;
-      try {
-        const fn = new Function("THREE", "GhibliEngine", "AnimeEngine", extCode);
-        fn(THREE, window.GhibliEngine, window.AnimeEngine);
-        return true;
-      } catch (e) {
-        notifyStatus(false, "Galat ekstensi JS: " + e.message);
-        return false;
-      }
-    },
+  // Build crisp 2D CanvasTextures for the articulated forest wolf creature
+  function makeWolfPartTexture(drawFn, size) {
+    const c = document.createElement("canvas");
+    c.width = size;
+    c.height = size;
+    const ctx = c.getContext("2d");
+    drawFn(ctx, size);
+    const tex = new THREE.CanvasTexture(c);
+    tex.encoding = THREE.sRGBEncoding;
+    tex.needsUpdate = true;
+    return tex;
+  }
 
-    loadAndRun(code, extCode, w, h, ssaa, dur, fps, isPreview) {
+  function createProceduralWolfRig() {
+    const root = new THREE.Group();
+
+    const legTex = makeWolfPartTexture((ctx, s) => {
+      ctx.clearRect(0, 0, s, s);
+      const grad = ctx.createLinearGradient(0, s * 0.1, 0, s * 0.9);
+      grad.addColorStop(0, "#1d202b");
+      grad.addColorStop(0.65, "#2b2f3d");
+      grad.addColorStop(1, "#e2e6ef");
+      ctx.fillStyle = grad;
+      ctx.strokeStyle = "#0e1017";
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.roundRect(s * 0.34, s * 0.12, s * 0.32, s * 0.66, 16);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#e8ecf4";
+      ctx.beginPath();
+      ctx.ellipse(s * 0.54, s * 0.80, s * 0.22, s * 0.11, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }, 128);
+
+    const tailTex = makeWolfPartTexture((ctx, s) => {
+      ctx.clearRect(0, 0, s, s);
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = "#10121a";
+      const grad = ctx.createLinearGradient(0, s * 0.85, s * 0.8, s * 0.1);
+      grad.addColorStop(0, "#1c1f2b");
+      grad.addColorStop(0.55, "#2a2f3e");
+      grad.addColorStop(0.7, "#e5eaf3");
+      grad.addColorStop(1, "#ffffff");
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(s * 0.22, s * 0.78);
+      ctx.bezierCurveTo(s * 0.05, s * 0.45, s * 0.18, s * 0.12, s * 0.56, s * 0.12);
+      ctx.bezierCurveTo(s * 0.86, s * 0.14, s * 0.92, s * 0.46, s * 0.64, s * 0.68);
+      ctx.bezierCurveTo(s * 0.48, s * 0.80, s * 0.32, s * 0.86, s * 0.22, s * 0.78);
+      ctx.fill();
+      ctx.stroke();
+    }, 256);
+
+    const torsoTex = makeWolfPartTexture((ctx, s) => {
+      ctx.clearRect(0, 0, s, s);
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = "#0e1018";
+      ctx.fillStyle = "#1e222e";
+      ctx.beginPath();
+      ctx.ellipse(s * 0.48, s * 0.54, s * 0.34, s * 0.24, -0.08, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Fluffy silver chest ruff
+      ctx.fillStyle = "#e6ebf3";
+      ctx.beginPath();
+      ctx.moveTo(s * 0.56, s * 0.34);
+      ctx.quadraticCurveTo(s * 0.84, s * 0.42, s * 0.76, s * 0.66);
+      ctx.lineTo(s * 0.64, s * 0.76);
+      ctx.lineTo(s * 0.54, s * 0.68);
+      ctx.lineTo(s * 0.46, s * 0.74);
+      ctx.quadraticCurveTo(s * 0.42, s * 0.50, s * 0.56, s * 0.34);
+      ctx.fill();
+      ctx.stroke();
+    }, 256);
+
+    const drawHead = (emotion) => makeWolfPartTexture((ctx, s) => {
+      ctx.clearRect(0, 0, s, s);
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = "#0e1018";
+
+      // Back ear
+      ctx.fillStyle = "#1c202c";
+      ctx.beginPath();
+      ctx.moveTo(s * 0.34, s * 0.30);
+      ctx.lineTo(s * 0.28, s * 0.06);
+      ctx.lineTo(s * 0.46, s * 0.22);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Head dome
+      ctx.fillStyle = "#222634";
+      ctx.beginPath();
+      ctx.ellipse(s * 0.50, s * 0.50, s * 0.28, s * 0.25, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Silver cheeks & muzzle
+      ctx.fillStyle = "#ebeff7";
+      ctx.beginPath();
+      ctx.moveTo(s * 0.32, s * 0.56);
+      ctx.quadraticCurveTo(s * 0.56, s * 0.48, s * 0.80, s * 0.54);
+      ctx.quadraticCurveTo(s * 0.82, s * 0.70, s * 0.60, s * 0.74);
+      ctx.quadraticCurveTo(s * 0.38, s * 0.74, s * 0.32, s * 0.56);
+      ctx.fill();
+      ctx.stroke();
+
+      // Front ear with silver inner fluff
+      ctx.fillStyle = "#1d212d";
+      ctx.beginPath();
+      ctx.moveTo(s * 0.46, s * 0.30);
+      ctx.lineTo(s * 0.54, s * 0.04);
+      ctx.lineTo(s * 0.64, s * 0.28);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = "#dde3ef";
+      ctx.beginPath();
+      ctx.moveTo(s * 0.50, s * 0.27);
+      ctx.lineTo(s * 0.54, s * 0.11);
+      ctx.lineTo(s * 0.60, s * 0.26);
+      ctx.closePath();
+      ctx.fill();
+
+      // Cute nose
+      ctx.fillStyle = "#11131b";
+      ctx.beginPath();
+      ctx.ellipse(s * 0.78, s * 0.56, s * 0.045, s * 0.032, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Expressive anime eye
+      const ex = s * 0.60, ey = s * 0.46;
+      ctx.fillStyle = "#ffffff";
+      ctx.beginPath();
+      ctx.ellipse(ex, ey, s * 0.075, emotion === "scared" ? s * 0.085 : s * 0.070, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = "#1d1838";
+      ctx.beginPath();
+      ctx.arc(ex + 3, ey, emotion === "scared" ? s * 0.025 : s * 0.042, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = "#ffffff";
+      ctx.beginPath();
+      ctx.arc(ex + 6, ey - 5, s * 0.016, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Eyebrow / emotion accent
+      if (emotion === "angry") {
+        ctx.strokeStyle = "#11131b";
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        ctx.moveTo(ex - 16, ey - 18);
+        ctx.lineTo(ex + 14, ey - 9);
+        ctx.stroke();
+      } else if (emotion === "scared") {
+        // Sweat drop
+        ctx.fillStyle = "#38bdf8";
+        ctx.beginPath();
+        ctx.moveTo(s * 0.40, s * 0.34);
+        ctx.quadraticCurveTo(s * 0.46, s * 0.44, s * 0.40, s * 0.47);
+        ctx.quadraticCurveTo(s * 0.34, s * 0.44, s * 0.40, s * 0.34);
+        ctx.fill();
+      } else {
+        // Warm rosy cheek
+        ctx.fillStyle = "rgba(244, 114, 182, 0.45)";
+        ctx.beginPath();
+        ctx.ellipse(s * 0.54, s * 0.58, s * 0.05, s * 0.03, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }, 256);
+
+    function makeSpritePlane(tex, w, h, z) {
+      const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false });
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+      mesh.position.z = z;
+      return mesh;
+    }
+
+    const tail = makeSpritePlane(tailTex, 1.35, 1.35, -0.04);
+    tail.position.set(-0.78, 0.48, -0.04);
+
+    const backLeg = makeSpritePlane(legTex, 0.72, 0.72, -0.03);
+    backLeg.position.set(-0.34, -0.45, -0.03);
+
+    const frontLegBack = makeSpritePlane(legTex, 0.72, 0.72, -0.02);
+    frontLegBack.position.set(0.30, -0.45, -0.02);
+
+    const torso = makeSpritePlane(torsoTex, 1.55, 1.55, 0.0);
+    torso.position.set(0, 0.05, 0.0);
+
+    const backLegFront = makeSpritePlane(legTex, 0.72, 0.72, 0.02);
+    backLegFront.position.set(-0.22, -0.47, 0.02);
+
+    const frontLegFront = makeSpritePlane(legTex, 0.72, 0.72, 0.03);
+    frontLegFront.position.set(0.42, -0.47, 0.03);
+
+    const headMat = new THREE.MeshBasicMaterial({ map: drawHead("happy"), transparent: true, depthWrite: false });
+    const head = new THREE.Mesh(new THREE.PlaneGeometry(1.45, 1.45), headMat);
+    head.position.set(0.50, 0.58, 0.05);
+
+    root.add(tail, backLeg, frontLegBack, torso, backLegFront, frontLegFront, head);
+
+    let lastEmotion = "happy";
+    return {
+      root,
+      setEmotion(em) {
+        const clean = em || "happy";
+        if (clean !== lastEmotion) {
+          lastEmotion = clean;
+          headMat.map.dispose();
+          headMat.map = drawHead(clean);
+          headMat.needsUpdate = true;
+        }
+      },
+      update(t, spec, isSitting) {
+        const ng = spec.nodeGraph || {};
+        const bounceAmp = ng.bounceAmplitude != null ? ng.bounceAmplitude : 0.72;
+        const motion = (spec.motionId || "Walk Cycle").toLowerCase();
+        let speed = 5.2;
+        if (motion.includes("sprint") || motion.includes("run")) speed = 10.5;
+        else if (motion.includes("bounce") || motion.includes("idle")) speed = 3.2;
+        else if (motion.includes("float")) speed = 2.4;
+
+        const phase = t * speed;
+        const stride = isSitting ? 0.06 : (motion.includes("bounce") ? 0.14 : 0.48);
+        const bob = Math.abs(Math.sin(phase)) * 0.12 * bounceAmp;
+
+        backLeg.rotation.z = Math.sin(phase) * stride;
+        frontLegFront.rotation.z = Math.sin(phase) * stride;
+        backLegFront.rotation.z = -Math.sin(phase) * stride;
+        frontLegBack.rotation.z = -Math.sin(phase) * stride;
+
+        if (isSitting) {
+          torso.position.y = -0.10 + Math.sin(t * 2.6) * 0.03;
+          torso.rotation.z = 0.24;
+          head.position.set(0.46, 0.48 + Math.sin(t * 2.6) * 0.04, 0.05);
+        } else if (motion.includes("leap") || motion.includes("jump")) {
+          const hop = Math.max(0, Math.sin(phase * 0.7));
+          root.position.y = -0.55 + hop * 0.75 * bounceAmp;
+          torso.rotation.z = hop * 0.16;
+          head.position.set(0.50, 0.58 + hop * 0.06, 0.05);
+        } else if (motion.includes("float")) {
+          root.position.y = -0.35 + Math.sin(t * 2.4) * 0.25 * bounceAmp;
+          torso.rotation.z = Math.sin(t * 1.8) * 0.07;
+          head.position.set(0.50, 0.58 + Math.sin(t * 2.4) * 0.04, 0.05);
+        } else {
+          root.position.y = -0.55 + bob;
+          torso.position.y = 0.05;
+          torso.rotation.z = Math.sin(phase * 2) * 0.035;
+          head.position.set(0.50, 0.58 + bob * 0.4, 0.05);
+        }
+
+        tail.rotation.z = Math.sin(t * (speed * 0.9)) * 0.26;
+        head.rotation.z = Math.sin(t * 2.2) * 0.06;
+      },
+      dispose() {
+        [legTex, tailTex, torsoTex, headMat.map].forEach(tx => tx && tx.dispose());
+      }
+    };
+  }
+
+  window.AndroidStudio = {
+    loadAndRunToonScene(specJson, w, h, ssaa, dur, fps, isPreview) {
       if (!initRenderer()) return false;
       playing = false;
-      if (rafId) {
-        cancelAnimationFrame(rafId);
-        rafId = 0;
-      }
+      if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+      if (sceneCleanup) { try { sceneCleanup(); } catch (e) {} sceneCleanup = null; }
+
       activeCanvas = cv;
       cv.style.display = "block";
       cvLottie.style.display = "none";
-      if (lottieCtx) lottieCtx.clearRect(0, 0, cvLottie.width, cvLottie.height);
 
-      curDur = Math.max(1, dur || 24);
-      curFps = Math.max(1, fps || 24);
+      let spec;
+      try {
+        spec = typeof specJson === "string" ? JSON.parse(specJson) : specJson;
+      } catch (e) {
+        notifyStatus(false, "Invalid ToonScene JSON: " + e.message);
+        return false;
+      }
 
-      // Keep live preview responsive on mobile GPUs while preserving full resolution/SSAA for actual render
+      curDur = Math.max(1, dur || spec.durationSec || 8);
+      curFps = Math.max(1, fps || 60);
+
       let runW = w || 1920;
       let runH = h || 1080;
-      let runSsaa = ssaa || 1.35;
       if (isPreview) {
         const maxSide = 960;
         const scale = Math.min(1, maxSide / Math.max(runW, runH));
         runW = Math.max(2, Math.round((runW * scale) / 2) * 2);
         runH = Math.max(2, Math.round((runH * scale) / 2) * 2);
-        runSsaa = 1.0;
       }
-      curSsaa = runSsaa;
+      curSsaa = ssaa || 1.0;
 
       try {
-        window.GhibliEngine.cleanup();
-        if (extCode && extCode.trim()) {
-          const extFn = new Function("THREE", "GhibliEngine", "AnimeEngine", extCode);
-          extFn(THREE, window.GhibliEngine, window.AnimeEngine);
-        }
         resizeCanvas(runW, runH);
-        renderer.clear(true, true, true);
-        const fn = new Function(
-          "THREE", "renderer", "W", "H", "AnimeEngine", "GhibliEngine", "SSAA", "DURATION",
-          code
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x0b0a14);
+
+        const ng = spec.nodeGraph || {};
+        const fov = ng.cameraFovDeg || 42;
+        const cam = new THREE.PerspectiveCamera(fov, runW / runH, 0.1, 100);
+        cam.position.set(0, 0.05, 5.4);
+
+        // 1. Parallax 2D Background Plane
+        const bgUrl = spec.backgroundUrl || "https://appassets.androidplatform.net/starter/forest_bg.jpg";
+        const bgTex = loadTextureCached(bgUrl);
+        const bgGroup = new THREE.Group();
+        const bgMat = new THREE.MeshBasicMaterial({
+          map: bgTex,
+          color: spec.styleId === "Neon" ? 0xc4b5fd : (spec.styleId === "Painterly" ? 0xfff3df : 0xffffff)
+        });
+        const aspect = runW / runH;
+        const bgW = Math.max(9.6, 5.4 * aspect * 1.45);
+        const bgH = bgW * 0.62;
+        const bgMesh = new THREE.Mesh(new THREE.PlaneGeometry(bgW, bgH), bgMat);
+        bgMesh.position.set(0, 0.05, -2.5);
+        bgGroup.add(bgMesh);
+
+        // Ground shadow ellipse
+        const shadowCanvas = document.createElement("canvas");
+        shadowCanvas.width = 128; shadowCanvas.height = 64;
+        const sctx = shadowCanvas.getContext("2d");
+        const rg = sctx.createRadialGradient(64, 32, 6, 64, 32, 58);
+        rg.addColorStop(0, "rgba(7, 8, 18, 0.62)");
+        rg.addColorStop(1, "rgba(7, 8, 18, 0.0)");
+        sctx.fillStyle = rg;
+        sctx.fillRect(0, 0, 128, 64);
+        const shadowTex = new THREE.CanvasTexture(shadowCanvas);
+        const shadowMesh = new THREE.Mesh(
+          new THREE.PlaneGeometry(2.1, 0.55),
+          new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false })
         );
-        frameFn = fn(
-          THREE, renderer, curW, curH,
-          window.AnimeEngine, window.GhibliEngine, curSsaa, curDur
-        );
-        if (typeof frameFn !== "function") {
-          throw new Error("Kode harus mengembalikan fungsi (t, i).");
+        shadowMesh.position.set(0, -1.16, -0.3);
+
+        scene.add(bgGroup);
+        scene.add(shadowMesh);
+
+        // 2. Character Layer (User PNG Cutout OR Procedural 2D Forest Wolf Rig)
+        let customSpriteMesh = null;
+        let wolfRig = null;
+        const isCustomSprite = spec.characterMode === "sprite" && !!spec.characterUrl;
+        if (isCustomSprite) {
+          const spTex = loadTextureCached(spec.characterUrl, (loaded) => {
+            if (loaded.image && customSpriteMesh) {
+              const imgRatio = loaded.image.width / Math.max(1, loaded.image.height);
+              customSpriteMesh.scale.set(imgRatio, 1, 1);
+            }
+          });
+          const spMat = new THREE.MeshBasicMaterial({ map: spTex, transparent: true, depthWrite: false });
+          customSpriteMesh = new THREE.Mesh(new THREE.PlaneGeometry(2.1, 2.1), spMat);
+          customSpriteMesh.position.set(0, -0.22, 0.1);
+          scene.add(customSpriteMesh);
+        } else {
+          wolfRig = createProceduralWolfRig();
+          wolfRig.setEmotion(spec.emotion || "happy");
+          wolfRig.root.position.set(-0.1, -0.55, 0.1);
+          scene.add(wolfRig.root);
         }
-        // Render slightly past t=0 for preview thumbnail so scenes with intro fade-in are clearly visible
-        const initialT = isPreview && curDur > 2 ? Math.min(1.8, curDur * 0.12) : 0;
+
+        // 3. Particle Effects (Sparkle_FX / Fireflies + Wind Streaks)
+        const fxList = Array.isArray(spec.fxTypes) ? spec.fxTypes : ["sparkle"];
+        const wantSparkles = (ng.enableSparkles !== false) && (fxList.includes("sparkle") || fxList.includes("glow"));
+        const wantWind = (ng.enableWindFx !== false) && fxList.includes("wind");
+
+        let particles = null;
+        let particleSeeds = null;
+        if (wantSparkles) {
+          const count = Math.max(16, Math.round(90 * (ng.particleDensity != null ? ng.particleDensity : 0.6)));
+          const pos = new Float32Array(count * 3);
+          particleSeeds = new Float32Array(count * 3);
+          for (let i = 0; i < count; i++) {
+            const x = (Math.random() - 0.5) * 8.5;
+            const y = (Math.random() - 0.45) * 4.5;
+            const z = 0.2 + Math.random() * 0.9;
+            pos[i * 3] = x; pos[i * 3 + 1] = y; pos[i * 3 + 2] = z;
+            particleSeeds[i * 3] = Math.random() * Math.PI * 2;
+            particleSeeds[i * 3 + 1] = 0.35 + Math.random() * 0.7;
+            particleSeeds[i * 3 + 2] = x;
+          }
+          const pGeo = new THREE.BufferGeometry();
+          pGeo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+          const pColor = spec.styleId === "Neon" ? 0x22d3ee : 0xfff3a8;
+          const pMat = new THREE.PointsMaterial({
+            color: pColor,
+            size: 0.11,
+            transparent: true,
+            opacity: 0.85,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false
+          });
+          particles = new THREE.Points(pGeo, pMat);
+          scene.add(particles);
+        }
+
+        const windLines = [];
+        if (wantWind) {
+          for (let wIdx = 0; wIdx < 6; wIdx++) {
+            const wMat = new THREE.MeshBasicMaterial({
+              color: 0xa5f3fc,
+              transparent: true,
+              opacity: 0.26,
+              depthWrite: false
+            });
+            const wMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.4 + (wIdx % 3) * 0.4, 0.025), wMat);
+            wMesh.position.set(-4 + wIdx * 1.4, -0.7 + (wIdx % 4) * 0.55, 0.45);
+            wMesh.userData = { speed: 2.2 + (wIdx % 3) * 0.8, y0: wMesh.position.y };
+            scene.add(wMesh);
+            windLines.push(wMesh);
+          }
+        }
+
+        const keyframes = Array.isArray(spec.keyframes) ? spec.keyframes : [];
+        const isSitting = String(spec.characterAssetId || "").includes("sit");
+
+        frameFn = (t, i) => {
+          const normT = (t % curDur) / curDur;
+          const pDepth = ng.parallaxDepth != null ? ng.parallaxDepth : 0.65;
+          const panZoom = ng.cameraPanZoom != null ? ng.cameraPanZoom : 0.45;
+          const bounceAmp = ng.bounceAmplitude != null ? ng.bounceAmplitude : 0.72;
+
+          // Parallax background scroll
+          const scrollSpeed = (spec.motionId || "").toLowerCase().includes("sprint") ? 0.55 : 0.22;
+          bgGroup.position.x = -Math.sin(normT * Math.PI * 2) * 0.65 * pDepth - ((t * scrollSpeed * pDepth) % 1.2) + 0.5;
+          bgGroup.position.y = Math.cos(normT * Math.PI * 2) * 0.08 * pDepth;
+
+          // Keyframe pop factor near ◆ markers
+          let kfBoost = 0;
+          for (let k = 0; k < keyframes.length; k++) {
+            const d = Math.abs(t - keyframes[k]);
+            if (d < 0.35) kfBoost = Math.max(kfBoost, 1 - d / 0.35);
+          }
+
+          if (wolfRig) {
+            wolfRig.update(t, spec, isSitting);
+            const walkX = Math.sin(normT * Math.PI * 2) * 0.42;
+            wolfRig.root.position.x = -0.05 + walkX;
+            const sPop = 1 + kfBoost * 0.08;
+            wolfRig.root.scale.set(sPop, sPop, 1);
+            shadowMesh.position.x = wolfRig.root.position.x;
+            shadowMesh.scale.setScalar(1.0 - Math.max(0, wolfRig.root.position.y + 0.55) * 0.35);
+          } else if (customSpriteMesh) {
+            const spd = (spec.motionId || "").toLowerCase().includes("sprint") ? 10.0 : 5.0;
+            const hop = Math.abs(Math.sin(t * spd)) * 0.16 * bounceAmp;
+            customSpriteMesh.position.y = -0.25 + hop;
+            customSpriteMesh.position.x = Math.sin(normT * Math.PI * 2) * 0.45;
+            customSpriteMesh.rotation.z = Math.sin(t * spd) * 0.05;
+            const squash = 1 + Math.sin(t * spd * 2) * 0.04 * bounceAmp + kfBoost * 0.08;
+            customSpriteMesh.scale.y = squash;
+            shadowMesh.position.x = customSpriteMesh.position.x;
+          }
+
+          if (particles && particleSeeds) {
+            const attr = particles.geometry.attributes.position;
+            const arr = attr.array;
+            for (let p = 0; p < arr.length / 3; p++) {
+              const s0 = particleSeeds[p * 3];
+              const sp = particleSeeds[p * 3 + 1];
+              const x0 = particleSeeds[p * 3 + 2];
+              arr[p * 3] = x0 + Math.sin(t * sp + s0) * 0.35;
+              arr[p * 3 + 1] += 0.004 * sp;
+              if (arr[p * 3 + 1] > 2.3) arr[p * 3 + 1] = -2.0;
+            }
+            attr.needsUpdate = true;
+          }
+
+          windLines.forEach((wl, idx) => {
+            wl.position.x = ((wl.position.x - 0.06 * wl.userData.speed + 5.5) % 11) - 5.5;
+            wl.position.y = wl.userData.y0 + Math.sin(t * 3 + idx) * 0.12;
+          });
+
+          // Camera mode presets
+          const cMode = spec.cameraMode || "side_track";
+          if (cMode === "orbit_2d" || ng.cameraOrbit360) {
+            const ang = Math.sin(normT * Math.PI * 2) * 0.42;
+            cam.position.set(Math.sin(ang) * 5.2, 0.25 + Math.cos(normT * Math.PI * 2) * 0.2, Math.cos(ang) * 5.2);
+          } else if (cMode === "top_angle") {
+            cam.position.set(Math.sin(t * 0.5) * 0.5 * panZoom, 1.35, 5.1);
+          } else if (cMode === "closeup") {
+            cam.position.set(Math.sin(t * 0.7) * 0.25 * panZoom, 0.18, 3.65);
+          } else {
+            cam.position.set(Math.sin(t * 0.6) * 0.35 * panZoom, 0.05 + Math.cos(t * 0.45) * 0.1 * panZoom, 5.4 - Math.sin(normT * Math.PI) * 0.35 * panZoom);
+          }
+          cam.lookAt(0, -0.05, 0);
+
+          renderer.render(scene, cam);
+        };
+
+        sceneCleanup = () => {
+          if (wolfRig) wolfRig.dispose();
+          shadowTex.dispose();
+          if (particles) particles.geometry.dispose();
+          bgMesh.geometry.dispose();
+          bgMat.dispose();
+        };
+
+        const initialT = isPreview && curDur > 2 ? 1.2 : 0;
         previewTimeOffset = initialT;
         frameFn(initialT, Math.round(initialT * curFps));
         reportPreviewTime(initialT);
-        const labelRes = (w || runW) + "x" + (h || runH);
-        notifyStatus(true, "Three.js Siap (" + labelRes + " @ " + curFps + " FPS)");
+        notifyStatus(true, "WebGL • Real-time (" + (w || runW) + "x" + (h || runH) + " @ " + curFps + " FPS)");
         return true;
       } catch (e) {
         frameFn = null;
-        notifyStatus(false, "Galat skrip: " + e.message);
+        notifyStatus(false, "Scene error: " + e.message);
         return false;
       }
     },
@@ -233,9 +714,8 @@
       curSsaa = runSsaa;
 
       try {
-        window.GhibliEngine && window.GhibliEngine.cleanup();
         if (!window.StudiawLottie) {
-          throw new Error("lottie_engine.js gagal dimuat.");
+          throw new Error("lottie_engine.js failed to load.");
         }
         const data = JSON.parse(jsonStr);
         const player = new window.StudiawLottie.LottiePlayer(data);
@@ -253,7 +733,7 @@
           ssaaCtx = ssaaCanvas.getContext("2d");
         }
 
-        const bg = bgColor || "#FFFFFF";
+        const bg = bgColor || "#0B0A14";
         frameFn = (t, i) => {
           lottieCtx.clearRect(0, 0, runW, runH);
           if (useSupersample && ssaaCtx) {
@@ -270,11 +750,11 @@
         frameFn(0, 0);
         reportPreviewTime(0);
         const labelRes = (w || runW) + "x" + (h || runH);
-        notifyStatus(true, "Lottie Siap: " + player.name + " (" + labelRes + " @ " + curFps + " FPS)");
+        notifyStatus(true, "Lottie Ready: " + player.name + " (" + labelRes + " @ " + curFps + " FPS)");
         return true;
       } catch (e) {
         frameFn = null;
-        notifyStatus(false, "Galat Lottie JSON: " + e.message);
+        notifyStatus(false, "Lottie JSON error: " + e.message);
         return false;
       }
     },
@@ -289,6 +769,8 @@
       }
       playing = !!shouldPlay && !!frameFn;
       if (playing) {
+        fpsWindowStart = 0;
+        fpsFrameCount = 0;
         previewStart = performance.now();
         rafId = requestAnimationFrame(previewLoop);
       }
@@ -309,7 +791,7 @@
       cancelRequested = true;
     },
 
-    async startRender(sourceType, codeOrJson, extCode, lottieBg, w, h, ssaa, dur, fps, mode, batchSize) {
+    async startRender(sourceType, codeOrJson, lottieBg, w, h, ssaa, dur, fps, mode, batchSize) {
       if (rendering) return;
       rendering = true;
       cancelRequested = false;
@@ -324,10 +806,10 @@
         if (sourceType === "LOTTIE") {
           ok = this.loadAndRunLottie(codeOrJson, lottieBg, w, h, ssaa, dur, fps, false);
         } else {
-          ok = this.loadAndRun(codeOrJson, extCode, w, h, ssaa, dur, fps, false);
+          ok = this.loadAndRunToonScene(codeOrJson, w, h, ssaa, dur, fps, false);
         }
         if (!ok || !frameFn) {
-          throw new Error("Perbaiki galat adegan sebelum merender.");
+          throw new Error("Fix scene error before rendering.");
         }
 
         const f = curFps;
@@ -358,7 +840,7 @@
     const effectiveBatch = (batchSize && batchSize > 0) ? Math.max(240, batchSize) : total;
     const totalBatches = Math.max(1, Math.ceil(total / effectiveBatch));
 
-    const bitrate = Math.min(16_000_000, Math.max(5_000_000, Math.round(curW * curH * f * 0.12)));
+    const bitrate = Math.min(16_000_000, Math.max(5_000_000, Math.round(curW * curH * f * 0.10)));
     const baseCfg = {
       width: curW,
       height: curH,
@@ -379,7 +861,7 @@
       } catch (e) {}
     }
     if (!cfg) {
-      throw new Error("Encoder H.264 tidak didukung pada resolusi ini. Coba turunkan ke 1280x720 atau gunakan mode Real-time.");
+      throw new Error("H.264 encoder unsupported at this resolution. Try 720p or Real-time mode.");
     }
 
     const tStart = performance.now();
@@ -455,7 +937,6 @@
 
       window.AndroidBridge.finishVideoBatch(b, "mp4");
 
-      // Yield briefly between batches so Chromium GC & hardware encoder release RAM cleanly
       if (b < totalBatches - 1) {
         await new Promise(r => setTimeout(r, 220));
       }
@@ -470,7 +951,7 @@
       "video/webm;codecs=vp9",
       "video/webm"
     ].find(t => window.MediaRecorder && MediaRecorder.isTypeSupported(t));
-    if (!mime) throw new Error("Perekam video tidak didukung di WebView perangkat ini.");
+    if (!mime) throw new Error("MediaRecorder is not supported on this WebView.");
 
     const mr = new MediaRecorder(activeCanvas.captureStream(f), {
       mimeType: mime,

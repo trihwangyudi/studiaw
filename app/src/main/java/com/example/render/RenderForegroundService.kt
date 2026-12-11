@@ -43,8 +43,8 @@ class RenderForegroundService : Service() {
 
   private var activeWidth = 1920
   private var activeHeight = 1080
-  private var activeFps = 24
-  private var activeDuration = 24
+  private var activeFps = 30
+  private var activeDuration = 8
   private var activeAudioConfig: AudioBundleConfig? = null
 
   override fun onCreate() {
@@ -55,10 +55,9 @@ class RenderForegroundService : Service() {
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-    // Always satisfy startForeground contract immediately to prevent ForegroundServiceDidNotStartInTimeException
     val initialNotif = buildProgressNotification(
-      title = "Menyiapkan Render Video…",
-      detail = "Layar boleh dimatikan, proses berjalan di latar belakang",
+      title = "Preparing MP4 Render…",
+      detail = "Rendering continues smoothly in the background",
       progress = 0,
       indeterminate = true,
     )
@@ -70,7 +69,7 @@ class RenderForegroundService : Service() {
       }
       ServiceCompat.startForeground(this, NOTIF_ID_PROGRESS, initialNotif, fgsType)
     } catch (t: Throwable) {
-      engineHost.updateRenderPhase(RenderPhase.Error("Gagal memulai layanan latar belakang: ${t.message}"))
+      engineHost.updateRenderPhase(RenderPhase.Error("Failed to start background service: ${t.message}"))
       stopSelf()
       return START_NOT_STICKY
     }
@@ -83,7 +82,7 @@ class RenderForegroundService : Service() {
 
     val job = engineHost.pendingRenderJob
     if (job == null) {
-      cleanupAndStop(RenderPhase.Error("Data adegan render tidak tersedia. Silakan coba jalankan ulang."))
+      cleanupAndStop(RenderPhase.Error("Render job data is unavailable. Please try again."))
       return START_NOT_STICKY
     }
     engineHost.pendingRenderJob = null
@@ -98,7 +97,7 @@ class RenderForegroundService : Service() {
       acquireWakeLock()
       setupVirtualDisplayHost()
 
-      engineHost.updateRenderPhase(RenderPhase.Preparing("Menyiapkan kanvas & encoder latar belakang…"))
+      engineHost.updateRenderPhase(RenderPhase.Preparing("Preparing WebGL/Lottie canvas & encoder…"))
       engineHost.renderCallbacks = object : EngineHost.RenderCallbacks {
         override fun onProgress(
           progress: Float,
@@ -109,14 +108,14 @@ class RenderForegroundService : Service() {
           totalBatches: Int,
         ) {
           val pct = (progress * 100).toInt().coerceIn(0, 100)
-          val etaTxt = if (etaSec >= 0) " • Sisa ~${etaSec} dtk" else ""
+          val etaTxt = if (etaSec >= 0) " • ~${etaSec}s left" else ""
           val batchTxt = if (totalBatches > 1) "Batch $currentBatch/$totalBatches • " else ""
           runCatching {
             notificationManager.notify(
               NOTIF_ID_PROGRESS,
               buildProgressNotification(
-                title = "Merender Animasi ($pct%)",
-                detail = "${batchTxt}Frame $frame/$total$etaTxt (Layar padam aman)",
+                title = "Rendering Animation ($pct%)",
+                detail = "${batchTxt}Frame $frame/$total$etaTxt",
                 progress = pct,
                 indeterminate = false,
               ),
@@ -142,7 +141,7 @@ class RenderForegroundService : Service() {
                   notificationManager.notify(
                     NOTIF_ID_PROGRESS,
                     buildProgressNotification(
-                      title = "Menyatukan & Menyimpan MP4",
+                      title = "Muxing MP4 & Audio",
                       detail = msg,
                       progress = (pct * 100).toInt(),
                       indeterminate = false,
@@ -162,7 +161,7 @@ class RenderForegroundService : Service() {
               cleanupAndStop(completed)
             } catch (t: Throwable) {
               batchFiles.forEach { runCatching { it.delete() } }
-              cleanupAndStop(RenderPhase.Error("Gagal menggabungkan MP4/Audio: ${t.message}"))
+              cleanupAndStop(RenderPhase.Error("Failed to mux MP4/Audio: ${t.message}"))
             }
           }
         }
@@ -178,7 +177,7 @@ class RenderForegroundService : Service() {
 
       engineHost.startRenderInWebView(job)
     } catch (t: Throwable) {
-      cleanupAndStop(RenderPhase.Error("Gagal memulai proses render: ${t.message}"))
+      cleanupAndStop(RenderPhase.Error("Failed to start render: ${t.message}"))
     }
 
     return START_NOT_STICKY
@@ -216,7 +215,6 @@ class RenderForegroundService : Service() {
       presentation = pres
       engineHost.attachOffscreenContainer(pres.container)
     } catch (_: Throwable) {
-      // Fallback safely: PARTIAL_WAKE_LOCK + ForegroundService still keep CPU alive
       teardownVirtualDisplayHost()
     }
   }
@@ -269,7 +267,7 @@ class RenderForegroundService : Service() {
 
       val doneCh = NotificationChannel(
         CHANNEL_ID_DONE,
-        "Render Selesai",
+        "Render Complete",
         NotificationManager.IMPORTANCE_DEFAULT,
       )
       notificationManager.createNotificationChannel(doneCh)
@@ -318,7 +316,7 @@ class RenderForegroundService : Service() {
       },
       PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
-    val audioBadge = if (hasAudio) " + Audio tergabung" else ""
+    val audioBadge = if (hasAudio) " + Audio" else ""
     val notif = NotificationCompat.Builder(this, CHANNEL_ID_DONE)
       .setSmallIcon(android.R.drawable.stat_sys_download_done)
       .setContentTitle("Render Selesai!")
@@ -353,7 +351,6 @@ class RenderForegroundService : Service() {
       context: Context,
       sourceType: AnimationSourceType,
       code: String,
-      extCode: String,
       lottieBgHex: String,
       width: Int,
       height: Int,
@@ -363,16 +360,11 @@ class RenderForegroundService : Service() {
       modeCode: String,
       batchSizeFrames: Int,
       audioConfig: AudioBundleConfig?,
-      godotKind: GodotContentKind = GodotContentKind.GDSCRIPT,
-      godotPackName: String = "",
     ) {
       val host = EngineHost.get(context)
       host.pendingRenderJob = PendingRenderJob(
         sourceType = sourceType,
-        godotKind = godotKind,
-        godotPackName = godotPackName,
         code = code,
-        extCode = extCode,
         lottieBgHex = lottieBgHex,
         width = width,
         height = height,
