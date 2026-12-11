@@ -275,20 +275,26 @@ class ExampleUnitTest {
     assertTrue(html.contains("SEGMENTS"))
     assertTrue(html.contains("onBoneDragged"))
     assertTrue(html.contains("rasterizeSvg"))
+    assertTrue(html.contains("startRigRender"))
+    assertTrue(html.contains("mp4-muxer.js"))
+
+    val presets = com.example.rig.RigMotionPreset.entries.map { it.id }
+    assertEquals(listOf("bergoyang", "jalan", "lari", "lompat", "ceria", "sedih"), presets)
+    assertTrue(com.example.rig.CutoutMode.entries.contains(com.example.rig.CutoutMode.CHROMA_GLOBAL))
 
     val cfg = com.example.rig.RigCharacterConfig(
       characterName = "Tester",
-      motion = com.example.rig.RigMotionPreset.WAVE,
+      motion = com.example.rig.RigMotionPreset.CERIA,
       expression = com.example.rig.RigExpressionOverlay.SWEAT_DROP,
     )
-    assertEquals("wave", cfg.motion.id)
+    assertEquals("ceria", cfg.motion.id)
     assertEquals("sweat_drop", cfg.expression.id)
     assertEquals(11, cfg.bones.size)
     assertTrue(cfg.bones.containsKey(com.example.rig.RigBoneId.SHOULDER_L))
     assertTrue(cfg.bones.containsKey(com.example.rig.RigBoneId.FOOT_R))
     val modelsSrc = File("src/main/java/com/example/rig/RigModels.kt").readText()
     assertTrue(modelsSrc.contains("toEngineConfigJson"))
-    assertTrue(modelsSrc.contains("meshFlexibility"))
+    assertTrue(modelsSrc.contains("RigRenderState"))
   }
 
   @Test

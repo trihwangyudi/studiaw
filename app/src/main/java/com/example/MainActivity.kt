@@ -1,6 +1,8 @@
 package com.example
 
 import android.app.Activity
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -116,6 +118,7 @@ private fun RigLabApp(viewModel: RigViewModel) {
   val snackbarHostState = remember { SnackbarHostState() }
   var activeImportTarget by remember { mutableStateOf<RigImportTarget?>(null) }
   var pendingPickerTarget by remember { mutableStateOf<RigImportTarget?>(null) }
+  var pendingSaveVideoUri by remember { mutableStateOf<Uri?>(null) }
 
   BackHandler(enabled = uiState.activeSection != RigControlSection.MOTION) {
     viewModel.selectSection(RigControlSection.MOTION)
@@ -146,6 +149,22 @@ private fun RigLabApp(viewModel: RigViewModel) {
         RigImportTarget.BACKDROP -> viewModel.importBackdropFromUri(uri)
         null -> Unit
       }
+    }
+  }
+
+  val exportPngLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.CreateDocument("image/png"),
+  ) { destUri ->
+    if (destUri != null) viewModel.exportCutoutPngToUri(destUri)
+  }
+
+  val saveVideoAsLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.CreateDocument("video/mp4"),
+  ) { destUri ->
+    val src = pendingSaveVideoUri
+    pendingSaveVideoUri = null
+    if (destUri != null && src != null) {
+      viewModel.saveVideoToUri(src, destUri)
     }
   }
 
@@ -212,6 +231,36 @@ private fun RigLabApp(viewModel: RigViewModel) {
         onLoadStarterMascot = { viewModel.loadStarterMascotPreset() },
         onReprocessCutout = { mode, thresh -> viewModel.reprocessCutout(mode, thresh) },
         onSelectBackdrop = { viewModel.selectBackdrop(it) },
+        onExportCutoutPng = {
+          val slug = uiState.config.characterName.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').ifBlank { "karakter" }
+          exportPngLauncher.launch("${slug}_cutout.png")
+        },
+        onSetRenderDuration = { viewModel.setRenderDuration(it) },
+        onSetRenderFps = { viewModel.setRenderFps(it) },
+        onToggleIncludeBonesRender = { viewModel.toggleIncludeBonesInRender() },
+        onStartRenderVideo = { viewModel.startRenderVideo() },
+        onCancelRenderVideo = { viewModel.cancelRenderVideo() },
+        onDismissRenderResult = { viewModel.dismissRenderResult() },
+        onPlayVideo = { uri ->
+          val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "video/*")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+          }
+          runCatching { context.startActivity(intent) }
+        },
+        onSaveVideoAs = { uri, name ->
+          pendingSaveVideoUri = uri
+          saveVideoAsLauncher.launch(name)
+        },
+        onShareVideo = { uri, name ->
+          val share = Intent(Intent.ACTION_SEND).apply {
+            type = "video/*"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, name)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+          }
+          context.startActivity(Intent.createChooser(share, "Bagikan Video Rig"))
+        },
       )
     }
 
@@ -237,7 +286,7 @@ private fun RigLabApp(viewModel: RigViewModel) {
               fontWeight = FontWeight.SemiBold,
             )
             Text(
-              text = "Pilih Jelajah File untuk folder & file .svg, atau Foto & Galeri.",
+              text = "Gambar JPG otomatis dihapus latarnya agar hanya tokoh yang bergerak.",
               color = ToonTextMuted,
               fontSize = 12.sp,
             )

@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import java.io.File
+import java.io.RandomAccessFile
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -45,7 +46,6 @@ class RigEngineHost private constructor(private val appContext: Context) {
   private val contextWrapper = MutableContextWrapper(appContext)
   private var webView: WebView? = null
   private var hostLoaded = false
-  private var activityContainer: FrameLayout? = null
 
   private val _engineReady = MutableStateFlow(false)
   val engineReady: StateFlow<Boolean> = _engineReady.asStateFlow()
@@ -60,6 +60,21 @@ class RigEngineHost private constructor(private val appContext: Context) {
   private var pendingPlaying: Boolean = true
   private val pendingSvgTasks = ConcurrentHashMap<String, CompletableDeferred<ByteArray>>()
   private val queuedSvgCalls = mutableListOf<() -> Unit>()
+
+  private val batchesDir by lazy { File(appContext.cacheDir, "rig_render_batches") }
+  private val completedBatchFiles = mutableListOf<File>()
+  private var streamFile: File? = null
+  private var streamRaf: RandomAccessFile? = null
+  private val streamLock = Any()
+
+  var renderCallbacks: RenderCallbacks? = null
+
+  interface RenderCallbacks {
+    fun onProgress(progress: Float, frame: Int, total: Int)
+    fun onBatchesReady(batchFiles: List<File>, ext: String)
+    fun onError(message: String)
+    fun onCancelled()
+  }
 
   val rigAssetsDir: File by lazy { File(appContext.filesDir, "rig_assets").apply { mkdirs() } }
 
@@ -202,7 +217,6 @@ class RigEngineHost private constructor(private val appContext: Context) {
 
   fun attachPreviewContainer(container: FrameLayout, activityContext: Context) {
     mainHandler.post {
-      activityContainer = container
       contextWrapper.baseContext = activityContext
       val wv = ensureWebView()
       val parent = wv.parent as? ViewGroup
@@ -262,6 +276,31 @@ class RigEngineHost private constructor(private val appContext: Context) {
     }
   }
 
+  fun startRigRender(width: Int, height: Int, fps: Int, durationSec: Int, includeBones: Boolean) {
+    mainHandler.post {
+      val wv = ensureWebView()
+      wv.onResume()
+      wv.resumeTimers()
+      if (!_engineReady.value) {
+        renderCallbacks?.onError("Engine WebGL belum siap.")
+        return@post
+      }
+      wv.evaluateJavascript(
+        "window.RigEngine && window.RigEngine.startRigRender($width, $height, $fps, $durationSec, $includeBones);",
+        null,
+      )
+    }
+  }
+
+  fun cancelRigRender() {
+    mainHandler.post {
+      webView?.evaluateJavascript(
+        "window.RigEngine && window.RigEngine.cancelRender();",
+        null,
+      )
+    }
+  }
+
   suspend fun rasterizeSvgToPng(svgBytes: ByteArray, maxDim: Int = 1024): ByteArray {
     val reqId = UUID.randomUUID().toString()
     val deferred = CompletableDeferred<ByteArray>()
@@ -290,6 +329,17 @@ class RigEngineHost private constructor(private val appContext: Context) {
       withTimeout(12_000L) { deferred.await() }
     } finally {
       pendingSvgTasks.remove(reqId)
+    }
+  }
+
+  private fun cleanupBatchesLocked() {
+    synchronized(streamLock) {
+      try { streamRaf?.close() } catch (_: Exception) {}
+      streamRaf = null
+      streamFile = null
+      completedBatchFiles.forEach { runCatching { it.delete() } }
+      completedBatchFiles.clear()
+      batchesDir.listFiles()?.forEach { runCatching { it.delete() } }
     }
   }
 
@@ -346,6 +396,81 @@ class RigEngineHost private constructor(private val appContext: Context) {
         liveFps = fps.coerceIn(1, 120),
         renderTimeMs = renderMs.coerceIn(0.1f, 999f),
       )
+    }
+
+    @JavascriptInterface
+    fun beginVideoBatch(batchIndex: Int, ext: String) {
+      synchronized(streamLock) {
+        try { streamRaf?.close() } catch (_: Exception) {}
+        streamRaf = null
+        streamFile = null
+        if (batchIndex == 0) {
+          completedBatchFiles.clear()
+          batchesDir.listFiles()?.forEach { it.delete() }
+        }
+        batchesDir.mkdirs()
+        val cleanExt = if (ext.equals("webm", ignoreCase = true)) "webm" else "mp4"
+        val outFile = File(batchesDir, String.format(Locale.US, "rig_batch_%04d.%s", batchIndex, cleanExt))
+        if (outFile.exists()) outFile.delete()
+        streamFile = outFile
+        streamRaf = RandomAccessFile(outFile, "rw")
+      }
+    }
+
+    @JavascriptInterface
+    fun writeVideoChunk(base64Data: String, position: Long) {
+      synchronized(streamLock) {
+        val raf = streamRaf ?: return
+        val bytes = Base64.decode(base64Data, Base64.DEFAULT)
+        if (position >= 0L) raf.seek(position)
+        raf.write(bytes)
+      }
+    }
+
+    @JavascriptInterface
+    fun finishVideoBatch(batchIndex: Int, ext: String) {
+      synchronized(streamLock) {
+        try { streamRaf?.fd?.sync() } catch (_: Exception) {}
+        try { streamRaf?.close() } catch (_: Exception) {}
+        streamRaf = null
+        val ready = streamFile
+        streamFile = null
+        if (ready != null && ready.exists() && ready.length() > 0L) {
+          completedBatchFiles.add(ready)
+        }
+      }
+    }
+
+    @JavascriptInterface
+    fun finishAllVideoBatches(ext: String) {
+      val files = synchronized(streamLock) {
+        try { streamRaf?.close() } catch (_: Exception) {}
+        streamRaf = null
+        streamFile = null
+        completedBatchFiles.filter { it.exists() && it.length() > 0L }
+      }
+      if (files.isNotEmpty()) {
+        renderCallbacks?.onBatchesReady(files, ext)
+      } else {
+        renderCallbacks?.onError("Hasil render video kosong.")
+      }
+    }
+
+    @JavascriptInterface
+    fun onRenderProgress(progress: Float, frame: Int, total: Int) {
+      renderCallbacks?.onProgress(progress.coerceIn(0f, 1f), frame, total)
+    }
+
+    @JavascriptInterface
+    fun onRenderError(message: String) {
+      cleanupBatchesLocked()
+      renderCallbacks?.onError(message)
+    }
+
+    @JavascriptInterface
+    fun onRenderCancelled() {
+      cleanupBatchesLocked()
+      renderCallbacks?.onCancelled()
     }
   }
 

@@ -2,9 +2,7 @@ package com.example.rig
 
 import android.graphics.Bitmap
 import android.graphics.Color
-import kotlin.math.abs
 import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.sqrt
 
 data class CutoutResult(
@@ -29,32 +27,35 @@ object BitmapCutoutProcessor {
       var x = 0
       while (x < w) {
         total++
-        val a = Color.alpha(bitmap.getPixel(x, y))
-        if (a < 235) transparent++
+        if (Color.alpha(bitmap.getPixel(x, y)) < 235) transparent++
         x += stepX
       }
       y += stepY
     }
-    if (total == 0) return false
-    return transparent.toFloat() / total.toFloat() >= 0.03f
+    return total > 0 && (transparent.toFloat() / total.toFloat()) >= 0.03f
   }
 
   fun processCharacterBitmap(
     source: Bitmap,
     mode: CutoutMode,
-    threshold: Int = 38,
+    threshold: Int = 42,
   ): CutoutResult {
-    val argb = if (source.config == Bitmap.Config.ARGB_8888) {
-      source.copy(Bitmap.Config.ARGB_8888, true)
-    } else {
-      source.copy(Bitmap.Config.ARGB_8888, true)
-    }
-
+    val argb = source.copy(Bitmap.Config.ARGB_8888, true)
     val existingAlpha = hasMeaningfulAlpha(argb)
     var removedCount = 0
 
-    if (mode == CutoutMode.AUTO_BORDER && !existingAlpha) {
-      removedCount = removeBorderBackground(argb, threshold)
+    when (mode) {
+      CutoutMode.AUTO_BORDER -> {
+        if (!existingAlpha) {
+          removedCount = removeBackgroundPixels(argb, threshold = threshold, globalPass = false)
+        }
+      }
+      CutoutMode.CHROMA_GLOBAL -> {
+        removedCount = removeBackgroundPixels(argb, threshold = threshold, globalPass = true)
+      }
+      CutoutMode.TRANSPARENT_AS_IS,
+      CutoutMode.FULL_IMAGE,
+      -> Unit
     }
 
     val bones = estimateBonesFromBitmap(argb)
@@ -66,11 +67,60 @@ object BitmapCutoutProcessor {
     )
   }
 
-  /**
-   * Multi-seed perceptual border flood fill with edge-barrier check + soft 1px alpha feathering.
-   * Preserves interior colors (e.g. white shirts/eyes inside dark anime outlines).
-   */
-  internal fun removeBorderBackground(bitmap: Bitmap, threshold: Int): Int {
+  private fun sampleDominantBorderColor(pixels: IntArray, w: Int, h: Int): FloatArray {
+    val samples = ArrayList<Int>(256)
+    val insets = intArrayOf(0, 2, 5, 10)
+    for (m in insets) {
+      if (m >= w / 3 || m >= h / 3) continue
+      val stepX = max(1, w / 28)
+      val stepY = max(1, h / 28)
+      var x = m
+      while (x < w - m) {
+        samples.add(pixels[m * w + x])
+        samples.add(pixels[(h - 1 - m) * w + x])
+        x += stepX
+      }
+      var y = m
+      while (y < h - m) {
+        samples.add(pixels[y * w + m])
+        samples.add(pixels[y * w + (w - 1 - m)])
+        y += stepY
+      }
+    }
+    if (samples.isEmpty()) return floatArrayOf(255f, 255f, 255f)
+
+    // Quantize into 16-level buckets to find the true dominant background color
+    // (immune to thin dark screenshot edges or shoes touching bottom center).
+    val counts = HashMap<Int, Int>()
+    val sumR = HashMap<Int, Long>()
+    val sumG = HashMap<Int, Long>()
+    val sumB = HashMap<Int, Long>()
+    for (c in samples) {
+      if (Color.alpha(c) < 128) continue
+      val r = Color.red(c)
+      val g = Color.green(c)
+      val b = Color.blue(c)
+      val key = ((r shr 4) shl 8) or ((g shr 4) shl 4) or (b shr 4)
+      counts[key] = (counts[key] ?: 0) + 1
+      sumR[key] = (sumR[key] ?: 0L) + r
+      sumG[key] = (sumG[key] ?: 0L) + g
+      sumB[key] = (sumB[key] ?: 0L) + b
+    }
+
+    val bestKey = counts.maxByOrNull { it.value }?.key ?: return floatArrayOf(255f, 255f, 255f)
+    val cnt = (counts[bestKey] ?: 1).toFloat()
+    return floatArrayOf(
+      (sumR[bestKey] ?: 255L) / cnt,
+      (sumG[bestKey] ?: 255L) / cnt,
+      (sumB[bestKey] ?: 255L) / cnt,
+    )
+  }
+
+  internal fun removeBackgroundPixels(
+    bitmap: Bitmap,
+    threshold: Int,
+    globalPass: Boolean,
+  ): Int {
     val w = bitmap.width
     val h = bitmap.height
     if (w < 4 || h < 4) return 0
@@ -78,29 +128,15 @@ object BitmapCutoutProcessor {
     val pixels = IntArray(w * h)
     bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
 
-    // Estimate dominant border color(s) by sampling perimeter
-    val borderSamples = mutableListOf<Int>()
-    val stepX = max(1, w / 24)
-    val stepY = max(1, h / 24)
-    var x = 0
-    while (x < w) {
-      borderSamples.add(pixels[x])
-      borderSamples.add(pixels[(h - 1) * w + x])
-      x += stepX
-    }
-    var y = 0
-    while (y < h) {
-      borderSamples.add(pixels[y * w])
-      borderSamples.add(pixels[y * w + (w - 1)])
-      y += stepY
-    }
+    val bg = sampleDominantBorderColor(pixels, w, h)
+    val bgR = bg[0]
+    val bgG = bg[1]
+    val bgB = bg[2]
+    val bgLum = (bgR * 299f + bgG * 587f + bgB * 114f) / 1000f
 
-    val avgR = borderSamples.map { Color.red(it) }.average().toFloat()
-    val avgG = borderSamples.map { Color.green(it) }.average().toFloat()
-    val avgB = borderSamples.map { Color.blue(it) }.average().toFloat()
-
-    val maxColorDist = threshold.coerceIn(10, 120).toFloat() * 1.85f
-    val maxNeighborGrad = (threshold.coerceIn(10, 120) * 1.15f).coerceAtLeast(18f)
+    val cleanThresh = threshold.coerceIn(10, 100).toFloat()
+    val maxColorDist = cleanThresh * 1.65f + 10f
+    val maxNeighborGrad = (cleanThresh * 1.10f).coerceAtLeast(20f)
 
     val visited = BooleanArray(w * h)
     val isBg = BooleanArray(w * h)
@@ -109,30 +145,44 @@ object BitmapCutoutProcessor {
     var tail = 0
 
     fun trySeed(idx: Int) {
-      if (visited[idx]) return
+      if (idx < 0 || idx >= pixels.size || visited[idx]) return
       val c = pixels[idx]
-      val dist = colorDist(c, avgR, avgG, avgB)
-      if (dist <= maxColorDist * 1.25f) {
+      if (Color.alpha(c) < 128) {
+        visited[idx] = true
+        isBg[idx] = true
+        queue[tail++] = idx
+        return
+      }
+      if (colorDist(c, bgR, bgG, bgB) <= maxColorDist * 1.15f) {
         visited[idx] = true
         isBg[idx] = true
         queue[tail++] = idx
       }
     }
 
-    for (bx in 0 until w) {
-      trySeed(bx)
-      trySeed((h - 1) * w + bx)
-    }
-    for (by in 0 until h) {
-      trySeed(by * w)
-      trySeed(by * w + (w - 1))
+    // Seed outer rim AND inset rings (prevents 1-6px screenshot/frame borders from blocking flood fill)
+    val rings = intArrayOf(0, 2, 4, 6)
+    for (r in rings) {
+      if (r >= w / 4 || r >= h / 4) continue
+      for (x in r until w - r) {
+        trySeed(r * w + x)
+        trySeed((h - 1 - r) * w + x)
+      }
+      for (y in r until h - r) {
+        trySeed(y * w + r)
+        trySeed(y * w + (w - 1 - r))
+      }
     }
 
+    // Flood fill connected background
     while (head < tail) {
       val cur = queue[head++]
       val cx = cur % w
       val cy = cur / w
       val curCol = pixels[cur]
+      val curR = Color.red(curCol).toFloat()
+      val curG = Color.green(curCol).toFloat()
+      val curB = Color.blue(curCol).toFloat()
 
       val neighbors = intArrayOf(
         if (cx > 0) cur - 1 else -1,
@@ -143,16 +193,50 @@ object BitmapCutoutProcessor {
       for (n in neighbors) {
         if (n < 0 || visited[n]) continue
         val ncol = pixels[n]
-        val dGlobal = colorDist(ncol, avgR, avgG, avgB)
-        val dLocal = colorDist(ncol, Color.red(curCol).toFloat(), Color.green(curCol).toFloat(), Color.blue(curCol).toFloat())
-        // Stop at strong outline / subject edge
+        if (Color.alpha(ncol) < 80) {
+          visited[n] = true
+          isBg[n] = true
+          queue[tail++] = n
+          continue
+        }
+        val dGlobal = colorDist(ncol, bgR, bgG, bgB)
+        val dLocal = colorDist(ncol, curR, curG, curB)
         val lum = (Color.red(ncol) * 299 + Color.green(ncol) * 587 + Color.blue(ncol) * 114) / 1000
-        val bgLum = (avgR * 299f + avgG * 587f + avgB * 114f) / 1000f
-        val hitsDarkOutline = bgLum > 120f && lum < 65 && dLocal > 28f
+        val hitsDarkOutline = bgLum > 125f && lum < 85 && dLocal > 26f
         if (!hitsDarkOutline && dGlobal <= maxColorDist && dLocal <= maxNeighborGrad) {
           visited[n] = true
           isBg[n] = true
           queue[tail++] = n
+        }
+      }
+    }
+
+    // Clean any thin outer 1..4px frame border left outside flooded white region
+    val borderMax = minOf(5, w / 20, h / 20)
+    for (y in 0 until h) {
+      for (x in 0 until w) {
+        if (x < borderMax || x >= w - borderMax || y < borderMax || y >= h - borderMax) {
+          val idx = y * w + x
+          if (!isBg[idx]) {
+            val innerX = x.coerceIn(borderMax, w - 1 - borderMax)
+            val innerY = y.coerceIn(borderMax, h - 1 - borderMax)
+            if (isBg[innerY * w + innerX]) {
+              isBg[idx] = true
+            }
+          }
+        }
+      }
+    }
+
+    // Optional global pass (handles enclosed gaps between arms & legs)
+    if (globalPass) {
+      val globalThresh = maxColorDist * 0.72f
+      for (i in pixels.indices) {
+        if (!isBg[i]) {
+          val d = colorDist(pixels[i], bgR, bgG, bgB)
+          if (d <= globalThresh) {
+            isBg[i] = true
+          }
         }
       }
     }
@@ -165,7 +249,7 @@ object BitmapCutoutProcessor {
       }
     }
 
-    // 1-pixel soft anti-aliased edge feathering along foreground/background boundary
+    // 1px soft anti-aliased edge feathering along character contour
     val outPixels = pixels.copyOf()
     for (py in 1 until h - 1) {
       for (px in 1 until w - 1) {
@@ -178,9 +262,9 @@ object BitmapCutoutProcessor {
         if (isBg[idx + w]) bgNeighbors++
         if (bgNeighbors > 0) {
           val c = pixels[idx]
-          val d = colorDist(c, avgR, avgG, avgB)
+          val d = colorDist(c, bgR, bgG, bgB)
           if (d < maxColorDist * 1.1f) {
-            val alpha = ((1f - (bgNeighbors / 5f)) * 255f).toInt().coerceIn(48, 220)
+            val alpha = ((1f - (bgNeighbors / 5f)) * 255f).toInt().coerceIn(55, 225)
             outPixels[idx] = Color.argb(alpha, Color.red(c), Color.green(c), Color.blue(c))
           }
         }
@@ -212,10 +296,6 @@ object BitmapCutoutProcessor {
     return estimateBonesFromOpaqueMask(opaqueMask, w, h)
   }
 
-  /**
-   * Pure silhouette-based bone estimation in UV space (u: 0..1 left-to-right, v: 0..1 bottom-to-top).
-   * Unit-testable without native Bitmap pixel buffers.
-   */
   fun estimateBonesFromOpaqueMask(mask: BooleanArray, w: Int, h: Int): Map<RigBoneId, RigBonePoint> {
     if (w <= 0 || h <= 0 || mask.size < w * h) return RigCharacterConfig.defaultBonesMap()
 
@@ -282,7 +362,6 @@ object BitmapCutoutProcessor {
     val handLU = (armSpan?.first?.plus(0.03f) ?: (chestU - torsoHalfSpan * 1.45f)).coerceIn(0.06f, chestU - 0.06f)
     val handRU = (armSpan?.second?.minus(0.03f) ?: (chestU + torsoHalfSpan * 1.45f)).coerceIn(chestU + 0.06f, 0.94f)
 
-    // Split lower legs around hipU to locate left/right foot centroids cleanly
     var leftFootSumX = 0L
     var leftFootCnt = 0
     var rightFootSumX = 0L
